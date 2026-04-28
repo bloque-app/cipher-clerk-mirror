@@ -67,4 +67,13 @@ pub trait LedgerState {
     /// kernel after a successful transfer carrying one. Hosts back this
     /// with a Merkle insert (or whatever set structure they prefer).
     fn mark_external_id(&mut self, eid: &ExternalId, w: &mut dyn Witness);
+
+    /// Has the referenced transfer already been voided? Used to prevent
+    /// double-voids without mutating the original transfer record.
+    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Witness) -> bool;
+
+    /// Mark a prior transfer as voided. Append-only: the original
+    /// transfer record itself is not modified; the host stores the
+    /// "voided" set as a separate index alongside the transfers.
+    fn mark_transfer_voided(&mut self, id: &TransferId, w: &mut dyn Witness);
 }

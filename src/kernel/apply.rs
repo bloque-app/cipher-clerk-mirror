@@ -141,12 +141,29 @@ fn apply_one<L: LedgerState, W: Witness>(
         return EventStatus::TimestampMustBeZero;
     }
 
-    // Features deferred to follow-up commits.
-    if event.flags.contains(TransferFlags::ISSUANCE)
-        || event.flags.contains(TransferFlags::IMPORTED)
-        || event.void_of.is_some()
-    {
+    // Features still deferred.
+    if event.flags.contains(TransferFlags::IMPORTED) {
         return EventStatus::IssuanceRequiresIssuerFlag;
+    }
+
+    // ----- void semantics -----
+    // If this is a void, validate the original transfer exists, isn't
+    // already voided, and that this transfer's entries mirror it
+    // (same accounts/ledger/layer/amount, flipped directions).
+    if let Some(orig_id) = event.void_of {
+        let original = match state.get_transfer(&orig_id, witness) {
+            Some(t) => t,
+            None => return EventStatus::TransferNotFound,
+        };
+        if state.transfer_voided(&orig_id, witness) {
+            return EventStatus::ExternalIdAlreadyUsed; // reuse: "this op was already done"
+        }
+        if original.journal_id != event.journal_id {
+            return EventStatus::AccountsMustHaveSameJournal;
+        }
+        if let Err(s) = check_void_mirrors(&event.entries, &original.entries) {
+            return s;
+        }
     }
 
     // ----- entry-level structural checks -----
@@ -288,8 +305,48 @@ fn apply_one<L: LedgerState, W: Witness>(
     if let Some(eid) = &event.external_id {
         state.mark_external_id(eid, witness);
     }
+    if let Some(orig_id) = event.void_of {
+        state.mark_transfer_voided(&orig_id, witness);
+    }
 
     EventStatus::Created
+}
+
+/// Verify that `void_entries` is a permutation of `original_entries`
+/// with all directions flipped. Account ids, ledger, layer, and the
+/// amount commitment must match exactly per pair.
+fn check_void_mirrors(
+    void_entries: &[crate::types::Entry],
+    original_entries: &[crate::types::Entry],
+) -> Result<(), EventStatus> {
+    if void_entries.len() != original_entries.len() {
+        return Err(EventStatus::VoidEntriesMustMirror);
+    }
+    // Multiset matching: for each void entry consume one original whose
+    // fields match (with flipped direction).
+    let mut consumed: Vec<bool> = alloc::vec![false; original_entries.len()];
+    'outer: for v in void_entries {
+        let want_dir = match v.direction {
+            Direction::Debit => Direction::Credit,
+            Direction::Credit => Direction::Debit,
+        };
+        for (i, o) in original_entries.iter().enumerate() {
+            if consumed[i] {
+                continue;
+            }
+            if o.account_id == v.account_id
+                && o.ledger == v.ledger
+                && o.layer == v.layer
+                && o.amount == v.amount
+                && o.direction == want_dir
+            {
+                consumed[i] = true;
+                continue 'outer;
+            }
+        }
+        return Err(EventStatus::VoidEntriesMustMirror);
+    }
+    Ok(())
 }
 
 fn transfer_signing_msg(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {

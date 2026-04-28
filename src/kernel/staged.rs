@@ -16,6 +16,7 @@ pub(crate) struct StagedLedger<'s, S: LedgerState> {
     accounts: BTreeMap<[u8; 16], Account>,
     transfers: BTreeMap<[u8; 16], Transfer>,
     external_ids: BTreeSet<[u8; 32]>,
+    voided_transfers: BTreeSet<[u8; 16]>,
 }
 
 impl<'s, S: LedgerState> StagedLedger<'s, S> {
@@ -25,6 +26,7 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
             accounts: BTreeMap::new(),
             transfers: BTreeMap::new(),
             external_ids: BTreeSet::new(),
+            voided_transfers: BTreeSet::new(),
         }
     }
 
@@ -41,6 +43,10 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
         let eids = core::mem::take(&mut self.external_ids);
         for eid_bytes in eids {
             self.base.mark_external_id(&ExternalId(eid_bytes), w);
+        }
+        let voided = core::mem::take(&mut self.voided_transfers);
+        for tid_bytes in voided {
+            self.base.mark_transfer_voided(&TransferId(tid_bytes), w);
         }
     }
 }
@@ -78,5 +84,13 @@ impl<'s, S: LedgerState> LedgerState for StagedLedger<'s, S> {
 
     fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Witness) {
         self.external_ids.insert(eid.0);
+    }
+
+    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Witness) -> bool {
+        self.voided_transfers.contains(&id.0) || self.base.transfer_voided(id, w)
+    }
+
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+        self.voided_transfers.insert(id.0);
     }
 }

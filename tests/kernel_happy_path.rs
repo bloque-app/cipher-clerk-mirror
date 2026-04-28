@@ -28,6 +28,7 @@ struct MemState {
     accounts: BTreeMap<[u8; 16], Account>,
     transfers: BTreeMap<[u8; 16], Transfer>,
     external_ids: alloc::collections::BTreeSet<[u8; 32]>,
+    voided: alloc::collections::BTreeSet<[u8; 16]>,
 }
 
 impl LedgerState for MemState {
@@ -49,6 +50,12 @@ impl LedgerState for MemState {
     }
     fn mark_external_id(&mut self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Witness) {
         self.external_ids.insert(eid.0);
+    }
+    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Witness) -> bool {
+        self.voided.contains(&id.0)
+    }
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+        self.voided.insert(id.0);
     }
 }
 

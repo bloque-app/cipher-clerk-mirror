@@ -64,11 +64,11 @@ impl TransferFlags {
     pub const LINKED:         Self = Self(1 << 0);
     /// Caller-supplied timestamp (host-attested); kernel trusts it instead of deriving.
     pub const IMPORTED:       Self = Self(1 << 1);
-    /// This transfer mints / burns: zero-sum is waived, issuer signature required.
-    pub const ISSUANCE:       Self = Self(1 << 2);
-    /// Reopens the debit account (clears `CLOSED`) atomically with this transfer.
+    // Bit 2 reserved (was ISSUANCE before we decided issuance is just an
+    // account-flag opt-out from the negativity check, no transfer-flag needed).
+    /// Atomically clears `CLOSED` on the debit account as part of this transfer.
     pub const CLOSING_DEBIT:  Self = Self(1 << 3);
-    /// Reopens the credit account.
+    /// Atomically clears `CLOSED` on the credit account.
     pub const CLOSING_CREDIT: Self = Self(1 << 4);
     // bits 5..16 reserved.
 
