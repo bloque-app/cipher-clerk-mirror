@@ -1,6 +1,6 @@
 //! Smoke tests that the value types archive and round-trip via rkyv.
 
-use mini_clerk::crypto::{Commit, AuthKey, Signature};
+use mini_clerk::crypto::{Amount, AuthKey, Signature};
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
@@ -10,7 +10,7 @@ fn sample_account() -> Account {
     Account {
         id: AccountId([1u8; 16]),
         journal_id: JournalId([2u8; 16]),
-        spend_pk: AuthKey([3u8; 32]),
+        auth_key: AuthKey([3u8; 32]),
         ledger: 840,
         code: 100,
         flags: AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE,
@@ -28,7 +28,7 @@ fn sample_entry() -> Entry {
         account_id: AccountId([1u8; 16]),
         direction: Direction::Debit,
         layer: Layer::Settled,
-        amount: Commit([7u8; 32]),
+        amount: Amount([7u8; 32]),
         ledger: 840,
         code: 100,
         timestamp: 0,

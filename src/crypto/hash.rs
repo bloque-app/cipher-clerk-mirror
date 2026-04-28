@@ -4,41 +4,27 @@ use blake2::{Blake2b, Digest};
 pub type Blake2b256 = Blake2b<U32>;
 pub type Blake2b512 = Blake2b<U64>;
 
-/// Domain-separated 32-byte blake2b hash (for Merkle nodes, message digests).
+/// Domain-separated 32-byte blake2b hash. Useful for hashing rkyv
+/// archived bytes into Merkle node hashes or message digests.
 pub fn blake2b_256(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Blake2b256::new();
     h.update(domain);
-    for p in parts {
-        h.update(p);
-    }
+    for p in parts { h.update(p); }
     let out = h.finalize();
     let mut buf = [0u8; 32];
     buf.copy_from_slice(&out);
     buf
 }
 
-/// Domain-separated 64-byte blake2b hash (for Schnorr challenges and
-/// hash-to-curve, where we want wide reduction to avoid scalar bias).
+/// Domain-separated 64-byte blake2b hash. Used internally for
+/// challenge derivation and hash-to-curve where wide reduction matters;
+/// exposed for users building compatible signing or commitment helpers.
 pub fn blake2b_512(domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
     let mut h = Blake2b512::new();
     h.update(domain);
-    for p in parts {
-        h.update(p);
-    }
+    for p in parts { h.update(p); }
     let out = h.finalize();
     let mut buf = [0u8; 64];
     buf.copy_from_slice(&out);
     buf
-}
-
-/// Trait letting downstream code swap the hash if a different precompile is wired.
-pub trait Hasher {
-    fn hash(domain: &[u8], parts: &[&[u8]]) -> [u8; 32];
-}
-
-pub struct Blake2bHasher;
-impl Hasher for Blake2bHasher {
-    fn hash(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-        blake2b_256(domain, parts)
-    }
 }

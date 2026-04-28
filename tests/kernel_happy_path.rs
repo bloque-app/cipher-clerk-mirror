@@ -12,11 +12,11 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -67,31 +67,24 @@ struct TestOracle {
 }
 
 impl TestOracle {
-    fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
+    fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
 
 impl Oracle for TestOracle {
-    fn open_amount(&mut self, c: &Commit) -> AmountOpening {
+    fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, blinding) = self
             .openings
             .get(&c.0)
             .copied()
-            .expect("witness asked to open commitment with no recorded opening");
-        let mut bits = [0u8; 64];
-        for i in 0..64 {
-            bits[i] = ((value >> i) & 1) as u8;
-        }
-        AmountOpening {
-            bits,
-            blinding: Scalar(blinding.to_bytes()),
-        }
+            .expect("oracle asked to open amount with no recorded value");
+        Reveal { value, blinding: Blinding(blinding.to_bytes()) }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
     }
-    fn next_blinding(&mut self) -> Scalar { Scalar::ZERO }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
 }
 
 // ----- helpers -----
@@ -102,10 +95,10 @@ fn rand_scalar() -> DalekScalar {
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 
-fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
+fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
     let p: RistrettoPoint = &v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h();
-    Commit::from_point(&p)
+    Amount::from_point(&p)
 }
 
 fn rand_id_16() -> [u8; 16] {
@@ -124,7 +117,7 @@ fn account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFla
     Account {
         id: AccountId(rand_id_16()),
         journal_id: journal,
-        spend_pk: pk,
+        auth_key: pk,
         ledger: 840,
         code: 100,
         flags,
@@ -134,7 +127,7 @@ fn account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFla
     }
 }
 
-fn entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Commit) -> Entry {
+fn entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Amount) -> Entry {
     Entry {
         id: EntryId(rand_id_16()),
         transfer_id: tid,
@@ -177,7 +170,7 @@ fn build_signed_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let msg = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(debit_sk, &msg, &mut OsRng)];
+    t.signatures = alloc::vec![sign(debit_sk, &msg, &mut OsRng)];
     t
 }
 
@@ -235,7 +228,7 @@ fn unbalanced_transfer_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let msg = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(&alice_sk, &msg, &mut OsRng)];
+    t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::UnbalancedTransfer);
@@ -294,7 +287,7 @@ fn lying_witness_opening_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let msg = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(&alice_sk, &msg, &mut OsRng)];
+    t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::BlindingMismatch);
@@ -335,7 +328,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
     // cr - dr = -c_dr_point.
     let alice_dr_point = c_dr.to_point().unwrap();
     let alice_net_point = -alice_dr_point;
-    let alice_net_commit = Commit::from_point(&alice_net_point);
+    let alice_net_commit = Amount::from_point(&alice_net_point);
     // Lie: claim this net opens to u64::MAX with the same blinding.
     // Bit-recombination won't match the commitment point.
     w.openings.insert(alice_net_commit.0, (u64::MAX, r));
@@ -353,7 +346,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let msg = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(&alice_sk, &msg, &mut OsRng)];
+    t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(

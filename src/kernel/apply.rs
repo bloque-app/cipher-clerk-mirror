@@ -19,7 +19,7 @@ use super::invariants::{
     apply_deltas_to_account, check_not_closed, check_zero_sum, net_balance_points,
 };
 use super::staged::StagedLedger;
-use super::verify::{check_signature, open_and_check};
+use super::verify::{check_signature, reveal_and_check};
 
 /// Apply a batch of transfers against `state`.
 ///
@@ -29,7 +29,7 @@ use super::verify::{check_signature, open_and_check};
 pub fn apply_batch<S: LedgerState, W: Oracle>(
     state: &mut S,
     events: &[Transfer],
-    witness: &mut W,
+    oracle: &mut W,
     batch_seed_timestamp: u64,
 ) -> Vec<EventResult> {
     let n = events.len() as u64;
@@ -56,7 +56,7 @@ pub fn apply_batch<S: LedgerState, W: Oracle>(
 
         // The chain runs i..=j inclusive. j is the terminator.
         let chain_end = j;
-        let chain_results = process_chain(state, events, witness, batch_seed_timestamp, n, i, chain_end);
+        let chain_results = process_chain(state, events, oracle, batch_seed_timestamp, n, i, chain_end);
         out.extend(chain_results);
         i = chain_end + 1;
     }
@@ -70,7 +70,7 @@ pub fn apply_batch<S: LedgerState, W: Oracle>(
 fn process_chain<S: LedgerState, W: Oracle>(
     state: &mut S,
     events: &[Transfer],
-    witness: &mut W,
+    oracle: &mut W,
     batch_seed_timestamp: u64,
     n: u64,
     start: usize,
@@ -95,7 +95,7 @@ fn process_chain<S: LedgerState, W: Oracle>(
         let result = if chain_failed {
             EventResult { timestamp: 0, status: EventStatus::LinkedEventFailed }
         } else {
-            match apply_one(&mut stage, event, witness, event_ts) {
+            match apply_one(&mut stage, event, oracle, event_ts) {
                 EventStatus::Created => EventResult {
                     timestamp: event_ts,
                     status: EventStatus::Created,
@@ -120,7 +120,7 @@ fn process_chain<S: LedgerState, W: Oracle>(
         }
         // `stage` drops here without committing.
     } else {
-        stage.commit(witness);
+        stage.commit(oracle);
     }
 
     chain_results
@@ -129,7 +129,7 @@ fn process_chain<S: LedgerState, W: Oracle>(
 fn apply_one<L: LedgerState, W: Oracle>(
     state: &mut L,
     event: &Transfer,
-    witness: &mut W,
+    oracle: &mut W,
     event_ts: u64,
 ) -> EventStatus {
     // ----- field validity -----
@@ -156,11 +156,11 @@ fn apply_one<L: LedgerState, W: Oracle>(
     // already voided, and that this transfer's entries mirror it
     // (same accounts/ledger/layer/amount, flipped directions).
     if let Some(orig_id) = event.void_of {
-        let original = match state.get_transfer(&orig_id, witness) {
+        let original = match state.get_transfer(&orig_id, oracle) {
             Some(t) => t,
             None => return EventStatus::TransferNotFound,
         };
-        if state.transfer_voided(&orig_id, witness) {
+        if state.transfer_voided(&orig_id, oracle) {
             return EventStatus::ExternalIdAlreadyUsed; // reuse: "this op was already done"
         }
         if original.journal_id != event.journal_id {
@@ -191,14 +191,14 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // ----- idempotency -----
     if let Some(eid) = &event.external_id {
-        if state.external_id_seen(eid, witness) {
+        if state.external_id_seen(eid, oracle) {
             return EventStatus::ExternalIdAlreadyUsed;
         }
     }
 
-    // ----- per-entry range check via witness opening -----
+    // ----- per-entry range check via oracle opening -----
     for e in &event.entries {
-        if let Err(s) = open_and_check(&e.amount, witness) {
+        if let Err(s) = reveal_and_check(&e.amount, oracle) {
             return s;
         }
     }
@@ -217,7 +217,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
     }
     let mut loaded: Vec<crate::types::Account> = Vec::with_capacity(distinct_accounts.len());
     for id in &distinct_accounts {
-        match state.get_account(id, witness) {
+        match state.get_account(id, oracle) {
             Some(a) => loaded.push(a),
             None => return EventStatus::AccountNotFound,
         }
@@ -262,10 +262,10 @@ fn apply_one<L: LedgerState, W: Oracle>(
     }
     let msg = match transfer_signing_msg(event) {
         Some(m) => m,
-        None => return EventStatus::InvalidCommitment,
+        None => return EventStatus::InvalidAmount,
     };
     for (acct, sig) in debited.iter().zip(event.signatures.iter()) {
-        if let Err(s) = check_signature(&acct.spend_pk, &msg, sig) {
+        if let Err(s) = check_signature(&acct.auth_key, &msg, sig) {
             return s;
         }
     }
@@ -309,7 +309,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
             Err(s) => return s,
         };
         for (_layer, net_commit) in nets {
-            if open_and_check(&net_commit, witness).is_err() {
+            if reveal_and_check(&net_commit, oracle).is_err() {
                 return EventStatus::BalanceMustNotBeNegative;
             }
         }
@@ -333,20 +333,20 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // ----- persist -----
     for acct in loaded {
-        state.put_account(acct, witness);
+        state.put_account(acct, oracle);
     }
     let mut to_store = event.clone();
     to_store.timestamp = event_ts;
     for e in to_store.entries.iter_mut() {
         e.timestamp = event_ts;
     }
-    state.put_transfer(to_store, witness);
+    state.put_transfer(to_store, oracle);
 
     if let Some(eid) = &event.external_id {
-        state.mark_external_id(eid, witness);
+        state.mark_external_id(eid, oracle);
     }
     if let Some(orig_id) = event.void_of {
-        state.mark_transfer_voided(&orig_id, witness);
+        state.mark_transfer_voided(&orig_id, oracle);
     }
 
     EventStatus::Created

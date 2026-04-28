@@ -12,11 +12,11 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -62,36 +62,32 @@ struct TestOracle {
     openings: BTreeMap<[u8; 32], (u64, DalekScalar)>,
 }
 impl TestOracle {
-    fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
+    fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
 impl Oracle for TestOracle {
-    fn open_amount(&mut self, c: &Commit) -> AmountOpening {
+    fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, blinding) = self
             .openings
             .get(&c.0)
             .copied()
-            .expect("witness asked for missing opening");
-        let mut bits = [0u8; 64];
-        for i in 0..64 {
-            bits[i] = ((value >> i) & 1) as u8;
-        }
-        AmountOpening { bits, blinding: Scalar(blinding.to_bytes()) }
+            .expect("oracle asked for missing opening");
+        Reveal { value, blinding: Blinding(blinding.to_bytes()) }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
     }
-    fn next_blinding(&mut self) -> Scalar { Scalar::ZERO }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
 }
 
 fn rand_scalar() -> DalekScalar {
     let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
-fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
+fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
-    Commit::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
+    Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn keypair() -> (DalekScalar, AuthKey) {
@@ -101,12 +97,12 @@ fn keypair() -> (DalekScalar, AuthKey) {
 }
 fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
     Account {
-        id: AccountId(rand_id_16()), journal_id: journal, spend_pk: pk,
+        id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
         ledger: 840, code: 100, flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
     }
 }
-fn make_entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Commit) -> Entry {
+fn make_entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Amount) -> Entry {
     Entry {
         id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
         account_id: account, direction: dir, layer: Layer::Settled,
@@ -140,7 +136,7 @@ fn build_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let msg = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(debit_sk, &msg, &mut OsRng)];
+    t.signatures = alloc::vec![sign(debit_sk, &msg, &mut OsRng)];
     t
 }
 
@@ -203,7 +199,7 @@ fn failing_chain_rolls_back_all_events() {
 
     // Alice's balance must be unchanged (still zero).
     let alice_after = state.accounts.get(&alice.id.0).unwrap();
-    assert_eq!(alice_after.balances[Layer::Settled as usize].dr, Commit::ZERO);
+    assert_eq!(alice_after.balances[Layer::Settled as usize].dr, Amount::ZERO);
 }
 
 #[test]
@@ -250,9 +246,9 @@ fn external_id_collision_within_chain_fails_chain() {
     t2.external_id = Some(shared_eid);
     // Re-sign after mutating external_id (it's covered by the signing payload).
     let m1 = signing_message_for(&t1).unwrap();
-    t1.signatures = alloc::vec![sign_schnorr(&alice_sk, &m1, &mut OsRng)];
+    t1.signatures = alloc::vec![sign(&alice_sk, &m1, &mut OsRng)];
     let m2 = signing_message_for(&t2).unwrap();
-    t2.signatures = alloc::vec![sign_schnorr(&alice_sk, &m2, &mut OsRng)];
+    t2.signatures = alloc::vec![sign(&alice_sk, &m2, &mut OsRng)];
 
     let results = mini_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
     // t1 staged the eid; t2 hits it via the staging overlay → fails;

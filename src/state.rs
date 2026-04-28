@@ -1,33 +1,31 @@
-//! Storage and witness abstractions.
+//! Storage and oracle abstractions.
 //!
-//! `LedgerState` is the host-supplied storage view. On the main VM it reads
-//! and writes a real backing store; inside the zkVM prover it reads from a
-//! pre-supplied witness and writes to a Merkle update accumulator. Either
-//! way the kernel only sees the trait.
+//! `LedgerState` is the host-supplied storage view. Reads return the
+//! current state; writes update it. The host owns the actual storage
+//! (in-memory map, persistent KV, Merkle witness adapter) — the kernel
+//! only sees the trait.
 //!
-//! `Oracle` is the kernel's read-only port to the prover's private inputs:
-//! commitment openings (value bits + blinding scalar), Merkle paths, and
-//! freshly drawn blinding factors. On the main VM, `Oracle` reads these
-//! from the actor's own memory; inside the zkVM, from the prover's witness
-//! oracle. Oracle data is never written to public output.
+//! `Oracle` is the kernel's read-only port to *private* inputs that
+//! aren't on the wire: the integer value behind an `Amount`, the
+//! Merkle path that proves a key's membership in state, and fresh
+//! blinding factors for kernel-computed amounts. On the main VM the
+//! oracle reads from the actor's local memory; inside a zkVM, from
+//! the prover's witness.
 
-use crate::crypto::Scalar;
+use crate::crypto::{Amount, Blinding};
 use crate::ids::{AccountId, ExternalId, TransferId};
 use crate::types::{Account, Transfer};
 
-/// Bit decomposition of a 64-bit non-negative amount, supplied by the
-/// witness oracle to discharge a range check on a `Commit`.
-///
-/// `bits[i]` must be 0 or 1; the recombination `Σ bits[i] · 2^i` must equal
-/// the value, and `value·G + blinding·H` must equal the commitment point.
-pub struct AmountOpening {
-    pub bits: [u8; 64],
-    pub blinding: Scalar,
+/// What the oracle returns when the kernel asks "what's hidden behind
+/// this amount?" Holds the integer value (so it must be in `[0, 2^64)`
+/// — the type forces it) and the blinding that opens the commitment.
+pub struct Reveal {
+    pub value: u64,
+    pub blinding: Blinding,
 }
 
 /// A blake2b Merkle authentication path. The host's tree implementation
-/// dictates the exact shape; the kernel only verifies it against a
-/// commitment (root) it already trusts.
+/// dictates the shape; the kernel verifies it against a root it trusts.
 pub struct MerklePath {
     pub leaf: [u8; 32],
     pub siblings: alloc::vec::Vec<[u8; 32]>,
@@ -35,45 +33,32 @@ pub struct MerklePath {
 }
 
 pub trait Oracle {
-    /// Open a commitment to its 64-bit value bits + blinding. The kernel
-    /// asserts the opening is consistent with the public commitment point.
-    fn open_amount(&mut self, c: &crate::crypto::Commit) -> AmountOpening;
+    /// Reveal the integer value and blinding that produce this `Amount`.
+    /// The kernel checks consistency: `value · G + blinding · H == amount`.
+    fn reveal_amount(&mut self, amount: &Amount) -> Reveal;
 
     /// Produce a Merkle path the kernel will verify against a known root.
     fn merkle_path(&mut self, key: &[u8; 32]) -> MerklePath;
 
-    /// Draw a fresh blinding scalar for a kernel-computed commitment
-    /// (e.g. the new rolling balance). Distinctness across calls is a
-    /// witness obligation.
-    fn next_blinding(&mut self) -> Scalar;
+    /// Draw a fresh blinding scalar for an amount the kernel constructs
+    /// (e.g. a new rolling balance). Each call must return a distinct
+    /// value; that's an oracle obligation.
+    fn next_blinding(&mut self) -> Blinding;
 }
 
 pub trait LedgerState {
-    /// Root commitment over the entire ledger state (typically a blake2b
-    /// Merkle root over `Archived<Account>` and `Archived<Transfer>` leaves).
+    /// Root commitment over the entire ledger state.
     fn root(&self) -> [u8; 32];
 
-    fn get_account(&self, id: &AccountId, w: &mut dyn Oracle) -> Option<Account>;
-    fn put_account(&mut self, a: Account, w: &mut dyn Oracle);
+    fn get_account(&self, id: &AccountId, o: &mut dyn Oracle) -> Option<Account>;
+    fn put_account(&mut self, a: Account, o: &mut dyn Oracle);
 
-    fn get_transfer(&self, id: &TransferId, w: &mut dyn Oracle) -> Option<Transfer>;
-    fn put_transfer(&mut self, t: Transfer, w: &mut dyn Oracle);
+    fn get_transfer(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<Transfer>;
+    fn put_transfer(&mut self, t: Transfer, o: &mut dyn Oracle);
 
-    /// Idempotency check: has this `external_id` been used in this journal
-    /// before? Backed by a witness-supplied non-membership proof.
-    fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Oracle) -> bool;
+    fn external_id_seen(&self, eid: &ExternalId, o: &mut dyn Oracle) -> bool;
+    fn mark_external_id(&mut self, eid: &ExternalId, o: &mut dyn Oracle);
 
-    /// Record that an `external_id` has now been used. Called by the
-    /// kernel after a successful transfer carrying one. Hosts back this
-    /// with a Merkle insert (or whatever set structure they prefer).
-    fn mark_external_id(&mut self, eid: &ExternalId, w: &mut dyn Oracle);
-
-    /// Has the referenced transfer already been voided? Used to prevent
-    /// double-voids without mutating the original transfer record.
-    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Oracle) -> bool;
-
-    /// Mark a prior transfer as voided. Append-only: the original
-    /// transfer record itself is not modified; the host stores the
-    /// "voided" set as a separate index alongside the transfers.
-    fn mark_transfer_voided(&mut self, id: &TransferId, w: &mut dyn Oracle);
+    fn transfer_voided(&self, id: &TransferId, o: &mut dyn Oracle) -> bool;
+    fn mark_transfer_voided(&mut self, id: &TransferId, o: &mut dyn Oracle);
 }

@@ -11,11 +11,11 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -54,30 +54,28 @@ impl LedgerState for MemState {
 #[derive(Default)]
 struct TestOracle { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
 impl TestOracle {
-    fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
+    fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
 impl Oracle for TestOracle {
-    fn open_amount(&mut self, c: &Commit) -> AmountOpening {
-        let (v, b) = self.openings.get(&c.0).copied().expect("missing opening");
-        let mut bits = [0u8; 64];
-        for i in 0..64 { bits[i] = ((v >> i) & 1) as u8; }
-        AmountOpening { bits, blinding: Scalar(b.to_bytes()) }
+    fn reveal_amount(&mut self, c: &Amount) -> Reveal {
+        let (value, b) = self.openings.get(&c.0).copied().expect("missing opening");
+        Reveal { value, blinding: Blinding(b.to_bytes()) }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
     }
-    fn next_blinding(&mut self) -> Scalar { Scalar::ZERO }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
 }
 
 fn rand_scalar() -> DalekScalar {
     let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
-fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
+fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
-    Commit::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
+    Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn keypair() -> (DalekScalar, AuthKey) {
@@ -86,7 +84,7 @@ fn keypair() -> (DalekScalar, AuthKey) {
 }
 fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
     Account {
-        id: AccountId(rand_id_16()), journal_id: journal, spend_pk: pk,
+        id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
         ledger: 840, code: 100, flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
     }
@@ -116,7 +114,7 @@ fn build_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
     };
     let m = signing_message_for(&t).unwrap();
-    t.signatures = alloc::vec![sign_schnorr(debit_sk, &m, &mut OsRng)];
+    t.signatures = alloc::vec![sign(debit_sk, &m, &mut OsRng)];
     t
 }
 

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
-use crate::crypto::Commit;
+use crate::crypto::Amount;
 use crate::error::EventStatus;
 use crate::types::{Account, AccountFlags, BalancePair, Direction, Entry, Layer};
 
@@ -20,7 +20,7 @@ pub fn check_zero_sum(entries: &[Entry]) -> Result<(), EventStatus> {
     let mut groups: Vec<((u32, Layer), RistrettoPoint, RistrettoPoint)> = Vec::new();
     for e in entries {
         let key = (e.ledger, e.layer);
-        let p = e.amount.to_point().ok_or(EventStatus::InvalidCommitment)?;
+        let p = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
         let slot = match groups.iter_mut().find(|g| g.0 == key) {
             Some(s) => s,
             None => {
@@ -53,15 +53,15 @@ pub fn apply_deltas_to_account(
         let layer_idx = e.layer.as_index();
         touched[layer_idx] = true;
         let bp: &mut BalancePair = &mut account.balances[layer_idx];
-        let delta = e.amount.to_point().ok_or(EventStatus::InvalidCommitment)?;
+        let delta = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
         match e.direction {
             Direction::Debit => {
-                let old = bp.dr.to_point().ok_or(EventStatus::InvalidCommitment)?;
-                bp.dr = Commit::from_point(&(old + delta));
+                let old = bp.dr.to_point().ok_or(EventStatus::InvalidAmount)?;
+                bp.dr = Amount::from_point(&(old + delta));
             }
             Direction::Credit => {
-                let old = bp.cr.to_point().ok_or(EventStatus::InvalidCommitment)?;
-                bp.cr = Commit::from_point(&(old + delta));
+                let old = bp.cr.to_point().ok_or(EventStatus::InvalidAmount)?;
+                bp.cr = Amount::from_point(&(old + delta));
             }
         }
     }
@@ -78,7 +78,7 @@ pub fn apply_deltas_to_account(
 pub fn net_balance_points(
     account: &Account,
     touched: &[bool; Layer::COUNT],
-) -> Result<Vec<(Layer, Commit)>, EventStatus> {
+) -> Result<Vec<(Layer, Amount)>, EventStatus> {
     let mut out = Vec::new();
     if !account.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
         return Ok(out);
@@ -88,8 +88,8 @@ pub fn net_balance_points(
             continue;
         }
         let bp = &account.balances[i];
-        let dr = bp.dr.to_point().ok_or(EventStatus::InvalidCommitment)?;
-        let cr = bp.cr.to_point().ok_or(EventStatus::InvalidCommitment)?;
+        let dr = bp.dr.to_point().ok_or(EventStatus::InvalidAmount)?;
+        let cr = bp.cr.to_point().ok_or(EventStatus::InvalidAmount)?;
         let net = match account.normal_balance {
             Direction::Debit => dr - cr,
             Direction::Credit => cr - dr,
@@ -100,7 +100,7 @@ pub fn net_balance_points(
             2 => Layer::Encumbrance,
             _ => return Err(EventStatus::RangeCheckFailed),
         };
-        out.push((layer, Commit::from_point(&net)));
+        out.push((layer, Amount::from_point(&net)));
     }
     Ok(out)
 }

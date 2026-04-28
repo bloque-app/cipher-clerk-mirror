@@ -22,11 +22,11 @@ use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -67,23 +67,21 @@ impl LedgerState for MemState {
 #[derive(Default)]
 struct TestOracle { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
 impl TestOracle {
-    fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
+    fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
 impl Oracle for TestOracle {
-    fn open_amount(&mut self, c: &Commit) -> AmountOpening {
+    fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         // Return a structurally-bogus opening when missing, so the kernel
         // treats it as an inconsistent witness rather than panicking.
-        let (v, b) = self.openings.get(&c.0).copied().unwrap_or((u64::MAX, DalekScalar::ZERO));
-        let mut bits = [0u8; 64];
-        for i in 0..64 { bits[i] = ((v >> i) & 1) as u8; }
-        AmountOpening { bits, blinding: Scalar(b.to_bytes()) }
+        let (value, b) = self.openings.get(&c.0).copied().unwrap_or((u64::MAX, DalekScalar::ZERO));
+        Reveal { value, blinding: Blinding(b.to_bytes()) }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
     }
-    fn next_blinding(&mut self) -> Scalar { Scalar::ZERO }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
 }
 
 // ----- shadow / plaintext spec -----
@@ -94,7 +92,7 @@ struct ShadowAccount {
     journal_id: JournalId,
     ledger: u32,
     spend_sk: DalekScalar,
-    spend_pk: AuthKey,
+    auth_key: AuthKey,
     flags: AccountFlags,
     normal_balance: Direction,
     /// Per-layer (dr_value, dr_blinding_sum, cr_value, cr_blinding_sum).
@@ -256,9 +254,9 @@ fn rand_scalar() -> DalekScalar {
     let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
-fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
+fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
-    Commit::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
+    Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn rand_id_32() -> [u8; 32] { let mut b = [0u8; 32]; OsRng.fill_bytes(&mut b); b }
@@ -271,13 +269,13 @@ fn make_account(journal: JournalId, normal: Direction, flags: AccountFlags) -> (
     let (sk, pk) = keypair();
     let id = AccountId(rand_id_16());
     let real = Account {
-        id, journal_id: journal, spend_pk: pk, ledger: 840, code: 100,
+        id, journal_id: journal, auth_key: pk, ledger: 840, code: 100,
         flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
     };
     let shadow = ShadowAccount {
         id, journal_id: journal, ledger: 840,
-        spend_sk: sk, spend_pk: pk, flags, normal_balance: normal,
+        spend_sk: sk, auth_key: pk, flags, normal_balance: normal,
         balances: [
             (0, DalekScalar::ZERO, 0, DalekScalar::ZERO),
             (0, DalekScalar::ZERO, 0, DalekScalar::ZERO),
@@ -361,7 +359,7 @@ fn realize(
                 };
                 if let Some(v) = net_v {
                     if v <= u64::MAX as u128 {
-                        witness.record(&Commit::from_point(&net_point), v as u64, net_b);
+                        witness.record(&Amount::from_point(&net_point), v as u64, net_b);
                     }
                     // else: too big for u64 → kernel will fail range check; no opening recorded.
                 }
@@ -395,7 +393,7 @@ fn realize(
     let mut sigs = Vec::with_capacity(debited_ids.len());
     for id in &debited_ids {
         let sk = &shadow.accounts[&id.0].spend_sk;
-        sigs.push(sign_schnorr(sk, &msg, &mut OsRng));
+        sigs.push(sign(sk, &msg, &mut OsRng));
     }
     if sigs.is_empty() { sigs.push(Signature::ZERO); }
     transfer.signatures = sigs;
@@ -405,8 +403,8 @@ fn realize(
 /// Compute the post-update net balance commitment point that the kernel
 /// will derive from real state + this transfer's entry commitments.
 fn compute_balance_point(
-    old_dr: &Commit,
-    old_cr: &Commit,
+    old_dr: &Amount,
+    old_cr: &Amount,
     entries: &[PlainEntry],
     account: AccountId,
     layer_idx: usize,
@@ -550,13 +548,13 @@ fn determinism_same_batch_twice_produces_same_state() {
         let bob_pk = AuthKey((&bob_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
         let journal = JournalId([7u8; 16]);
         let alice = Account {
-            id: AccountId([1u8; 16]), journal_id: journal, spend_pk: alice_pk,
+            id: AccountId([1u8; 16]), journal_id: journal, auth_key: alice_pk,
             ledger: 840, code: 100, flags: AccountFlags::NONE,
             normal_balance: Direction::Debit,
             balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
         };
         let bob = Account {
-            id: AccountId([2u8; 16]), journal_id: journal, spend_pk: bob_pk,
+            id: AccountId([2u8; 16]), journal_id: journal, auth_key: bob_pk,
             ledger: 840, code: 100, flags: AccountFlags::NONE,
             normal_balance: Direction::Credit,
             balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
@@ -586,7 +584,7 @@ fn determinism_same_batch_twice_produces_same_state() {
             },
         ];
         // For deterministic Schnorr we need a deterministic nonce. Our
-        // sign_schnorr uses OsRng, so for this test we'll bypass signing
+        // sign uses OsRng, so for this test we'll bypass signing
         // and pre-build a signature against a known nonce.
         let mut t = Transfer {
             id: tid, journal_id: journal,

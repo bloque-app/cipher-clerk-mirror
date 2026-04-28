@@ -38,7 +38,7 @@ pub enum EventStatus {
 
     // ----- crypto -----
     InvalidSignature           = 60,
-    InvalidCommitment          = 61,
+    InvalidAmount              = 61,
     RangeCheckFailed           = 62,
     BlindingMismatch           = 63,
 

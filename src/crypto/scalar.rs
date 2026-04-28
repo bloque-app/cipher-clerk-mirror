@@ -1,23 +1,36 @@
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rkyv::{Archive, Deserialize, Serialize};
 
-/// Wire-form scalar: 32 bytes, canonical (reduced mod ℓ) on Curve25519.
+/// A blinding factor used to hide an `Amount`. 32 bytes on the wire,
+/// representing a canonical scalar mod ℓ on Curve25519.
 ///
-/// Stored as bytes for rkyv stability. Convert to a `DalekScalar` only
-/// inside the kernel for arithmetic; never persist the dalek form.
+/// The user supplies blindings when constructing amounts (`Amount::commit`)
+/// and when revealing them (`Reveal { value, blinding }` returned from
+/// the oracle). Two amounts that share a blinding compose easily;
+/// otherwise blindings must be coordinated to make a transfer balance.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
-pub struct Scalar(pub [u8; 32]);
+pub struct Blinding(pub [u8; 32]);
 
-impl Scalar {
+impl Blinding {
     pub const ZERO: Self = Self([0u8; 32]);
 
-    pub fn from_bytes_canonical(b: [u8; 32]) -> Option<Self> {
+    /// Build a blinding from canonical bytes; returns `None` if the
+    /// input is not a valid scalar.
+    pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
         DalekScalar::from_canonical_bytes(b).into_option().map(|_| Self(b))
     }
 
-    pub fn to_dalek(&self) -> Option<DalekScalar> {
+    pub(crate) fn to_dalek(&self) -> Option<DalekScalar> {
         DalekScalar::from_canonical_bytes(self.0).into_option()
+    }
+
+    #[cfg(feature = "signing")]
+    pub fn random<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
+        let mut buf = [0u8; 64];
+        rng.fill_bytes(&mut buf);
+        let s = DalekScalar::from_bytes_mod_order_wide(&buf);
+        Self(s.to_bytes())
     }
 }

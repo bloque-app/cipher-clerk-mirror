@@ -1,6 +1,6 @@
 use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::crypto::{Commit, AuthKey};
+use crate::crypto::{Amount, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
 
@@ -12,12 +12,12 @@ use crate::types::flags::{AccountFlags, Direction, Layer};
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 pub struct BalancePair {
-    pub dr: Commit,
-    pub cr: Commit,
+    pub dr: Amount,
+    pub cr: Amount,
 }
 
 impl BalancePair {
-    pub const ZERO: Self = Self { dr: Commit::ZERO, cr: Commit::ZERO };
+    pub const ZERO: Self = Self { dr: Amount::ZERO, cr: Amount::ZERO };
 }
 
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl BalancePair {
 pub struct Account {
     pub id: AccountId,
     pub journal_id: JournalId,
-    pub spend_pk: AuthKey,
+    pub auth_key: AuthKey,
     pub ledger: u32,
     pub code: u16,
     pub flags: AccountFlags,
