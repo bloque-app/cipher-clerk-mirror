@@ -16,7 +16,7 @@ use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, S
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -28,6 +28,7 @@ struct MemState {
     external_ids: alloc::collections::BTreeSet<[u8; 32]>,
     voided: alloc::collections::BTreeSet<[u8; 16]>,
     journals: BTreeMap<[u8; 16], Journal>,
+    pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 
 impl LedgerState for MemState {
@@ -61,6 +62,12 @@ impl LedgerState for MemState {
     }
     fn put_journal(&mut self, j: Journal, _w: &mut dyn Oracle) {
         self.journals.insert(j.id.0, j);
+    }
+    fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
+        self.pending_statuses.get(&id.0).copied()
+    }
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _: &mut dyn Oracle) {
+        self.pending_statuses.insert(id.0, status);
     }
 }
 
@@ -138,7 +145,7 @@ fn build_transfer(
     let mut t = Transfer {
         id: tid, journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None,
+        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
         flags, timestamp: 0,
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],

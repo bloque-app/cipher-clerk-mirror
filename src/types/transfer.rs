@@ -31,6 +31,11 @@ pub struct Transfer {
     /// If `Some`, this transfer is a void of the referenced one and its
     /// entries must mirror the original's (debits become credits, etc.).
     pub void_of: Option<TransferId>,
+    /// If `Some` (and either POST_PENDING_TRANSFER or
+    /// VOID_PENDING_TRANSFER is set), references the pending transfer
+    /// being finalized. The kernel auto-derives the deltas from the
+    /// referenced transfer's entries.
+    pub pending_id: Option<TransferId>,
     pub flags: TransferFlags,
     pub timestamp: u64,
     pub entries: Vec<Entry>,
@@ -61,6 +66,7 @@ impl Default for Transfer {
             external_id: None,
             correlation_id: TransferId::ZERO,
             void_of: None,
+            pending_id: None,
             flags: TransferFlags::NONE,
             timestamp: 0,
             entries: Vec::new(),
@@ -89,12 +95,18 @@ impl Transfer {
             external_id: None,
             correlation_id: id,
             void_of: None,
+            pending_id: None,
             flags: TransferFlags::NONE,
             timestamp: 0,
             entries,
             signatures,
             user_data: [0u8; 32],
         }
+    }
+
+    pub fn finalizing(mut self, pending: TransferId) -> Self {
+        self.pending_id = Some(pending);
+        self
     }
 
     pub fn with_user_data(mut self, user_data: [u8; 32]) -> Self {
@@ -150,6 +162,7 @@ impl Transfer {
             external_id: self.external_id,
             correlation_id: self.correlation_id,
             void_of: self.void_of,
+            pending_id: self.pending_id,
             flags: self.flags,
             entries: self.entries.clone(),
             user_data: self.user_data,
@@ -187,6 +200,7 @@ struct TransferSigningView {
     external_id: Option<ExternalId>,
     correlation_id: TransferId,
     void_of: Option<TransferId>,
+    pending_id: Option<TransferId>,
     flags: TransferFlags,
     entries: alloc::vec::Vec<Entry>,
     user_data: [u8; 32],
@@ -276,6 +290,7 @@ impl TransferBuilder {
             external_id: self.external_id,
             correlation_id: self.id,
             void_of: self.void_of,
+            pending_id: None,
             flags: self.flags,
             timestamp: 0,
             entries: self.entries,

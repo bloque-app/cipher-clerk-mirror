@@ -16,6 +16,17 @@ use crate::crypto::{Amount, Blinding};
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::types::{Account, Journal, Transfer};
 
+/// Status of a `PENDING` transfer's two-phase lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingStatus {
+    /// Reservation is live; can be posted or voided.
+    Pending,
+    /// Reservation was finalized via POST_PENDING_TRANSFER.
+    Posted,
+    /// Reservation was cancelled via VOID_PENDING_TRANSFER.
+    Voided,
+}
+
 /// What the oracle returns when the kernel asks "what's hidden behind
 /// this amount?" Holds the integer value (so it must be in `[0, 2^64)`
 /// — the type forces it) and the blinding that opens the commitment.
@@ -70,4 +81,16 @@ pub trait LedgerState {
     /// Persist a journal record. Off-kernel callers use this to
     /// bootstrap; `apply_account_creations` does not touch journals.
     fn put_journal(&mut self, j: Journal, o: &mut dyn Oracle);
+
+    /// Two-phase pending status. Returns `None` if `id` is not a
+    /// PENDING transfer; otherwise the lifecycle state.
+    fn pending_status(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<PendingStatus>;
+
+    /// Record the lifecycle state of a PENDING transfer.
+    fn mark_pending_status(
+        &mut self,
+        id: &TransferId,
+        status: PendingStatus,
+        o: &mut dyn Oracle,
+    );
 }

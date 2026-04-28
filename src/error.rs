@@ -33,6 +33,13 @@ pub enum EventStatus {
     AccountIdAlreadyExists     = 24,
     TransferIdAlreadyExists    = 25,
     TransferAlreadyVoided      = 26,
+    PendingTransferAlreadyPosted = 27,
+    PendingTransferAlreadyVoided = 28,
+    PendingIdMustBeSet         = 29,
+    PendingIdMustNotBeSet      = 30,
+    PendingTransferNotMarkedPending = 31,
+    PendingFlagRequiresPendingLayer = 32,
+    PendingFinalizationMustHaveNoEntries = 33,
 
     // ----- cross-field consistency -----
     AccountsMustHaveSameJournal = 40,

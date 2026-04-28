@@ -14,7 +14,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
-use crate::state::{LedgerState, MerklePath, Oracle, Reveal};
+use crate::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use crate::types::{Account, Journal, Transfer};
 
 /// In-memory `LedgerState` impl. Use for tests / prototyping; back
@@ -26,6 +26,7 @@ pub struct MemLedger {
     pub external_ids: BTreeSet<[u8; 32]>,
     pub voided: BTreeSet<[u8; 16]>,
     pub journals: BTreeMap<[u8; 16], Journal>,
+    pub pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 
 impl MemLedger {
@@ -72,6 +73,12 @@ impl LedgerState for MemLedger {
     }
     fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
         self.journals.insert(j.id.0, j);
+    }
+    fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
+        self.pending_statuses.get(&id.0).copied()
+    }
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _: &mut dyn Oracle) {
+        self.pending_statuses.insert(id.0, status);
     }
 }
 

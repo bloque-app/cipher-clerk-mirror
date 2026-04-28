@@ -18,7 +18,7 @@ use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
 use mini_clerk::kernel::create_account::signing_message_for;
 use mini_clerk::kernel::CreateAccount;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, Reveal};
+use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Journal, Layer, Transfer,
 };
@@ -30,6 +30,7 @@ struct MemState {
     external_ids: alloc::collections::BTreeSet<[u8; 32]>,
     voided: alloc::collections::BTreeSet<[u8; 16]>,
     journals: BTreeMap<[u8; 16], Journal>,
+    pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
     fn root(&self) -> [u8; 32] { [0u8; 32] }
@@ -58,6 +59,12 @@ impl LedgerState for MemState {
     }
     fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
         self.journals.insert(j.id.0, j);
+    }
+    fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
+        self.pending_statuses.get(&id.0).copied()
+    }
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _: &mut dyn Oracle) {
+        self.pending_statuses.insert(id.0, status);
     }
 }
 

@@ -26,7 +26,7 @@ use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, S
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
+use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -40,6 +40,7 @@ struct MemState {
     external_ids: BTreeSet<[u8; 32]>,
     voided: BTreeSet<[u8; 16]>,
     journals: BTreeMap<[u8; 16], Journal>,
+    pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
     fn root(&self) -> [u8; 32] { [0u8; 32] }
@@ -68,6 +69,12 @@ impl LedgerState for MemState {
     }
     fn put_journal(&mut self, j: Journal, _w: &mut dyn Oracle) {
         self.journals.insert(j.id.0, j);
+    }
+    fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
+        self.pending_statuses.get(&id.0).copied()
+    }
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _: &mut dyn Oracle) {
+        self.pending_statuses.insert(id.0, status);
     }
 }
 
@@ -383,7 +390,7 @@ fn realize(
         tx_template_id: TxTemplateId(rand_id_16()),
         external_id: t.external_id,
         correlation_id: id_for_msg,
-        void_of: t.void_of,
+        void_of: t.void_of, pending_id: None,
         flags: t.flags,
         timestamp: 0,
         entries,
@@ -600,7 +607,7 @@ fn determinism_same_batch_twice_produces_same_state() {
         let mut t = Transfer {
             id: tid, journal_id: journal,
             tx_template_id: TxTemplateId([6u8; 16]),
-            external_id: None, correlation_id: tid, void_of: None,
+            external_id: None, correlation_id: tid, void_of: None, pending_id: None,
             flags: TransferFlags::NONE, timestamp: 0,
             entries, signatures: alloc::vec![Signature::ZERO],
             user_data: [0u8; 32],

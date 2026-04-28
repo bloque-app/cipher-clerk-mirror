@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 
 use crate::error::{EventResult, EventStatus};
 use crate::ids::AccountId;
-use crate::state::{LedgerState, Oracle};
-use crate::types::{AccountFlags, Direction, Transfer, TransferFlags};
+use crate::state::{LedgerState, Oracle, PendingStatus};
+use crate::types::{AccountFlags, Direction, Layer, Transfer, TransferFlags};
 
 use super::invariants::{
     apply_deltas_to_account, check_not_closed, check_zero_sum, net_balance_points,
@@ -138,9 +138,41 @@ fn apply_one<L: LedgerState, W: Oracle>(
     if event.journal_id.is_zero() {
         return EventStatus::JournalIdMustNotBeZero;
     }
+
+    let is_post_pending = event.flags.contains(TransferFlags::POST_PENDING_TRANSFER);
+    let is_void_pending = event.flags.contains(TransferFlags::VOID_PENDING_TRANSFER);
+    let is_finalize = is_post_pending || is_void_pending;
+    let is_pending = event.flags.contains(TransferFlags::PENDING);
+
+    if is_pending && is_finalize {
+        return EventStatus::PendingFlagRequiresPendingLayer;
+    }
+    if is_post_pending && is_void_pending {
+        return EventStatus::PendingFlagRequiresPendingLayer;
+    }
+
+    if is_finalize {
+        return apply_pending_finalize(state, event, oracle, event_ts, is_post_pending);
+    }
+
     if event.entries.is_empty() {
         return EventStatus::EntriesMustNotBeEmpty;
     }
+
+    if is_pending {
+        // Pending transfers must reserve on Layer::Pending exclusively.
+        for e in &event.entries {
+            if e.layer != Layer::Pending {
+                return EventStatus::PendingFlagRequiresPendingLayer;
+            }
+        }
+    }
+
+    if event.pending_id.is_some() {
+        // pending_id only meaningful with POST/VOID flags.
+        return EventStatus::PendingIdMustNotBeSet;
+    }
+
     let imported = event.flags.contains(TransferFlags::IMPORTED);
     if !imported && event.timestamp != 0 {
         return EventStatus::TimestampMustBeZero;
@@ -356,7 +388,196 @@ fn apply_one<L: LedgerState, W: Oracle>(
         state.mark_transfer_voided(&orig_id, oracle);
     }
 
+    if is_pending {
+        state.mark_pending_status(&event.id, PendingStatus::Pending, oracle);
+    }
+
     EventStatus::Created
+}
+
+/// Two-phase finalize: post or void a prior PENDING transfer.
+fn apply_pending_finalize<L: LedgerState, W: Oracle>(
+    state: &mut L,
+    event: &Transfer,
+    oracle: &mut W,
+    event_ts: u64,
+    is_post: bool,
+) -> EventStatus {
+    let pending_id = match event.pending_id {
+        Some(id) => id,
+        None => return EventStatus::PendingIdMustBeSet,
+    };
+    if !event.entries.is_empty() {
+        return EventStatus::PendingFinalizationMustHaveNoEntries;
+    }
+    if event.void_of.is_some() {
+        return EventStatus::PendingFinalizationMustHaveNoEntries;
+    }
+    if state.get_transfer(&event.id, oracle).is_some() {
+        return EventStatus::TransferIdAlreadyExists;
+    }
+    if let Some(eid) = &event.external_id {
+        if state.external_id_seen(eid, oracle) {
+            return EventStatus::ExternalIdAlreadyUsed;
+        }
+    }
+
+    let pending = match state.get_transfer(&pending_id, oracle) {
+        Some(t) => t,
+        None => return EventStatus::TransferNotFound,
+    };
+    if pending.journal_id != event.journal_id {
+        return EventStatus::AccountsMustHaveSameJournal;
+    }
+    match state.pending_status(&pending_id, oracle) {
+        Some(PendingStatus::Pending) => {}
+        Some(PendingStatus::Posted) => return EventStatus::PendingTransferAlreadyPosted,
+        Some(PendingStatus::Voided) => return EventStatus::PendingTransferAlreadyVoided,
+        None => return EventStatus::PendingTransferNotMarkedPending,
+    }
+
+    let imported = event.flags.contains(TransferFlags::IMPORTED);
+    if !imported && event.timestamp != 0 {
+        return EventStatus::TimestampMustBeZero;
+    }
+    if imported && event.timestamp == 0 {
+        return EventStatus::TimestampMustBeZero;
+    }
+
+    // Collect the pending's distinct accounts and debited subset.
+    let mut distinct: Vec<AccountId> = Vec::new();
+    let mut debited: Vec<AccountId> = Vec::new();
+    for e in &pending.entries {
+        if !distinct.iter().any(|a| *a == e.account_id) {
+            distinct.push(e.account_id);
+        }
+        if matches!(e.direction, Direction::Debit)
+            && !debited.iter().any(|a| *a == e.account_id)
+        {
+            debited.push(e.account_id);
+        }
+    }
+
+    let mut loaded: Vec<crate::types::Account> = Vec::with_capacity(distinct.len());
+    for id in &distinct {
+        match state.get_account(id, oracle) {
+            Some(a) => loaded.push(a),
+            None => return EventStatus::AccountNotFound,
+        }
+    }
+    for a in &loaded {
+        if a.flags.contains(AccountFlags::CLOSED) {
+            return EventStatus::DebitAccountAlreadyClosed;
+        }
+    }
+
+    if event.signatures.len() != debited.len() {
+        return EventStatus::SignatureCountMismatch;
+    }
+    let msg = match event.signing_payload() {
+        Some(m) => m,
+        None => return EventStatus::InvalidAmount,
+    };
+    for (acct_id, sig) in debited.iter().zip(event.signatures.iter()) {
+        let acct = loaded.iter().find(|a| a.id == *acct_id).expect("loaded above");
+        if let Err(s) = check_signature(&acct.auth_key, &msg, sig) {
+            return s;
+        }
+    }
+
+    if imported {
+        for a in &loaded {
+            if event.timestamp <= a.timestamp {
+                return EventStatus::ImportedTimestampMustPostdateAccount;
+            }
+        }
+    }
+
+    if let Err(s) = apply_finalize_deltas(&mut loaded, &pending.entries, is_post) {
+        return s;
+    }
+    let stamped = if imported { event.timestamp } else { event_ts };
+    for acct in loaded.iter_mut() {
+        acct.timestamp = stamped;
+    }
+    for acct in loaded {
+        state.put_account(acct, oracle);
+    }
+
+    let mut to_store = event.clone();
+    to_store.timestamp = stamped;
+    state.put_transfer(to_store, oracle);
+
+    if let Some(eid) = &event.external_id {
+        state.mark_external_id(eid, oracle);
+    }
+    state.mark_pending_status(
+        &pending_id,
+        if is_post { PendingStatus::Posted } else { PendingStatus::Voided },
+        oracle,
+    );
+
+    EventStatus::Created
+}
+
+fn apply_finalize_deltas(
+    loaded: &mut [crate::types::Account],
+    pending_entries: &[crate::types::Entry],
+    is_post: bool,
+) -> Result<(), EventStatus> {
+    use curve25519_dalek::ristretto::RistrettoPoint;
+    use curve25519_dalek::traits::Identity;
+
+    for e in pending_entries {
+        let acct = match loaded.iter_mut().find(|a| a.id == e.account_id) {
+            Some(a) => a,
+            None => return Err(EventStatus::AccountNotFound),
+        };
+        let pending_layer = Layer::Pending.as_index();
+        let settled_layer = Layer::Settled.as_index();
+        let delta = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
+
+        match e.direction {
+            Direction::Debit => {
+                let old = acct.balances[pending_layer]
+                    .dr
+                    .to_point()
+                    .unwrap_or_else(RistrettoPoint::identity);
+                acct.balances[pending_layer].dr =
+                    crate::crypto::Amount::from_point(&(old - delta));
+            }
+            Direction::Credit => {
+                let old = acct.balances[pending_layer]
+                    .cr
+                    .to_point()
+                    .unwrap_or_else(RistrettoPoint::identity);
+                acct.balances[pending_layer].cr =
+                    crate::crypto::Amount::from_point(&(old - delta));
+            }
+        }
+
+        if is_post {
+            match e.direction {
+                Direction::Debit => {
+                    let old = acct.balances[settled_layer]
+                        .dr
+                        .to_point()
+                        .unwrap_or_else(RistrettoPoint::identity);
+                    acct.balances[settled_layer].dr =
+                        crate::crypto::Amount::from_point(&(old + delta));
+                }
+                Direction::Credit => {
+                    let old = acct.balances[settled_layer]
+                        .cr
+                        .to_point()
+                        .unwrap_or_else(RistrettoPoint::identity);
+                    acct.balances[settled_layer].cr =
+                        crate::crypto::Amount::from_point(&(old + delta));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Verify that `void_entries` is a permutation of `original_entries`

@@ -8,7 +8,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
-use crate::state::{LedgerState, Oracle};
+use crate::state::{LedgerState, Oracle, PendingStatus};
 use crate::types::{Account, Journal, Transfer};
 
 pub(crate) struct StagedLedger<'s, S: LedgerState> {
@@ -17,6 +17,7 @@ pub(crate) struct StagedLedger<'s, S: LedgerState> {
     transfers: BTreeMap<[u8; 16], Transfer>,
     external_ids: BTreeSet<[u8; 32]>,
     voided_transfers: BTreeSet<[u8; 16]>,
+    pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 
 impl<'s, S: LedgerState> StagedLedger<'s, S> {
@@ -27,6 +28,7 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
             transfers: BTreeMap::new(),
             external_ids: BTreeSet::new(),
             voided_transfers: BTreeSet::new(),
+            pending_statuses: BTreeMap::new(),
         }
     }
 
@@ -47,6 +49,10 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
         let voided = core::mem::take(&mut self.voided_transfers);
         for tid_bytes in voided {
             self.base.mark_transfer_voided(&TransferId(tid_bytes), w);
+        }
+        let pending = core::mem::take(&mut self.pending_statuses);
+        for (tid_bytes, status) in pending {
+            self.base.mark_pending_status(&TransferId(tid_bytes), status, w);
         }
     }
 }
@@ -102,5 +108,16 @@ impl<'s, S: LedgerState> LedgerState for StagedLedger<'s, S> {
     fn put_journal(&mut self, j: Journal, w: &mut dyn Oracle) {
         // Same — journal writes are bootstrap-side, off the chain path.
         self.base.put_journal(j, w);
+    }
+
+    fn pending_status(&self, id: &TransferId, w: &mut dyn Oracle) -> Option<PendingStatus> {
+        if let Some(s) = self.pending_statuses.get(&id.0) {
+            return Some(*s);
+        }
+        self.base.pending_status(id, w)
+    }
+
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _w: &mut dyn Oracle) {
+        self.pending_statuses.insert(id.0, status);
     }
 }

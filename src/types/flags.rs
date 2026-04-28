@@ -76,7 +76,20 @@ impl TransferFlags {
     pub const CLOSING_DEBIT:  Self = Self(1 << 3);
     /// Mirror: atomically sets `CLOSED` on every credited account.
     pub const CLOSING_CREDIT: Self = Self(1 << 4);
-    // bits 5..16 reserved.
+    /// Two-phase: this transfer's entries are reservations on
+    /// Layer::Pending (kernel enforces). Use POST_PENDING_TRANSFER or
+    /// VOID_PENDING_TRANSFER to finalize.
+    pub const PENDING: Self = Self(1 << 5);
+    /// Two-phase: finalize a prior PENDING transfer by releasing the
+    /// reservation (Pending layer) and applying the deltas to Settled.
+    /// Requires `pending_id` set; `entries` must be empty (kernel
+    /// auto-derives them from the pending transfer).
+    pub const POST_PENDING_TRANSFER: Self = Self(1 << 6);
+    /// Two-phase: cancel a prior PENDING transfer by releasing the
+    /// reservation without applying to Settled. Requires `pending_id`
+    /// set; `entries` must be empty.
+    pub const VOID_PENDING_TRANSFER: Self = Self(1 << 7);
+    // bits 8..16 reserved.
 
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0

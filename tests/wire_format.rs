@@ -44,6 +44,7 @@ fn sample_transfer() -> Transfer {
         external_id: Some(ExternalId([8u8; 32])),
         correlation_id: TransferId([5u8; 16]),
         void_of: None,
+        pending_id: None,
         flags: TransferFlags::NONE,
         timestamp: 0,
         entries: alloc::vec![sample_entry()],
