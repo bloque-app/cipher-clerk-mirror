@@ -4,6 +4,8 @@ use crate::crypto::{Amount, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
 
+
+
 /// Per-(account, layer) commitment-form balance: separate debit and credit
 /// rolling sums. Keeping them split (instead of a signed net) means the
 /// homomorphic update is monotone within each side and the
@@ -33,4 +35,35 @@ pub struct Account {
     /// One `BalancePair` per `Layer`, indexed by `Layer::as_index()`.
     pub balances: [BalancePair; Layer::COUNT],
     pub timestamp: u64,
+}
+
+impl Account {
+    /// Construct a fresh account with zero balances, no flags, and no
+    /// timestamp (the kernel stamps it on accept). Call `.with_flags(...)`
+    /// to add account-level flags before submitting.
+    pub fn new(
+        id: AccountId,
+        journal_id: JournalId,
+        auth_key: AuthKey,
+        ledger: u32,
+        code: u16,
+        normal_balance: Direction,
+    ) -> Self {
+        Self {
+            id,
+            journal_id,
+            auth_key,
+            ledger,
+            code,
+            flags: AccountFlags::NONE,
+            normal_balance,
+            balances: [BalancePair::ZERO; Layer::COUNT],
+            timestamp: 0,
+        }
+    }
+
+    pub fn with_flags(mut self, flags: AccountFlags) -> Self {
+        self.flags = flags;
+        self
+    }
 }
