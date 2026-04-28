@@ -8,7 +8,6 @@
 //! `LinkedChainOpen` for every event in it.
 
 use alloc::vec::Vec;
-use rkyv::rancor;
 
 use crate::error::{EventResult, EventStatus};
 use crate::ids::AccountId;
@@ -398,34 +397,14 @@ fn check_void_mirrors(
 }
 
 fn transfer_signing_msg(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
-    let stripped = TransferSigningView {
-        id: t.id,
-        journal_id: t.journal_id,
-        tx_template_id: t.tx_template_id,
-        external_id: t.external_id,
-        correlation_id: t.correlation_id,
-        void_of: t.void_of,
-        flags: t.flags,
-        entries: t.entries.clone(),
-    };
-    rkyv::to_bytes::<rancor::Error>(&stripped).ok().map(|b| b.to_vec())
+    t.signing_payload()
 }
 
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-struct TransferSigningView {
-    id: crate::ids::TransferId,
-    journal_id: crate::ids::JournalId,
-    tx_template_id: crate::ids::TxTemplateId,
-    external_id: Option<crate::ids::ExternalId>,
-    correlation_id: crate::ids::TransferId,
-    void_of: Option<crate::ids::TransferId>,
-    flags: TransferFlags,
-    entries: alloc::vec::Vec<crate::types::Entry>,
-}
-
-/// Compute the bytes a signer must produce a Schnorr signature over for
-/// a given transfer.
+/// Compute the bytes a signer must produce a signature over for a
+/// given transfer. Re-exported here for backward compatibility;
+/// prefer `Transfer::signing_payload` and `Transfer::signed_by` on
+/// new code.
 pub fn signing_message_for(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
-    transfer_signing_msg(t)
+    t.signing_payload()
 }
 

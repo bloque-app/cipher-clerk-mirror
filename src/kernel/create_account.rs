@@ -13,7 +13,7 @@
 //! mirroring the transfer-side semantics.
 
 use alloc::vec::Vec;
-use rkyv::{rancor, Archive, Deserialize, Serialize};
+use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::crypto::{verify_signature, Signature};
 use crate::error::{EventResult, EventStatus};
@@ -26,6 +26,27 @@ use crate::types::{Account, BalancePair, Layer};
 pub struct CreateAccount {
     pub account: Account,
     pub signature: Signature,
+}
+
+#[cfg(feature = "signing")]
+impl CreateAccount {
+    /// Compute the registrar's signing payload, sign it, and bundle it
+    /// with the account into a `CreateAccount` event ready to submit.
+    /// Uses `OsRng` for nonces.
+    pub fn signed(account: Account, registrar_sk: &crate::crypto::SecretKey) -> Self {
+        Self::signed_with(account, registrar_sk, &mut rand_core::OsRng)
+    }
+
+    /// `signed` with a caller-supplied RNG.
+    pub fn signed_with<R: rand_core::RngCore + rand_core::CryptoRng>(
+        account: Account,
+        registrar_sk: &crate::crypto::SecretKey,
+        rng: &mut R,
+    ) -> Self {
+        let msg = account.signing_payload().expect("encode signing payload");
+        let signature = registrar_sk.sign(&msg, rng);
+        Self { account, signature }
+    }
 }
 
 /// Apply a batch of account-creation events. Same per-event timestamp
@@ -88,7 +109,7 @@ fn apply_one<S: LedgerState, O: Oracle>(
         Some(j) => j,
         None => return EventStatus::JournalNotFound,
     };
-    let msg = match account_signing_msg(acct) {
+    let msg = match acct.signing_payload() {
         Some(m) => m,
         None => return EventStatus::InvalidAmount,
     };
@@ -104,17 +125,10 @@ fn apply_one<S: LedgerState, O: Oracle>(
     EventStatus::Created
 }
 
-/// Bytes covered by the registrar's signature: the rkyv archive of an
-/// `Account` with `timestamp` zeroed (the kernel stamps it on accept).
-fn account_signing_msg(a: &Account) -> Option<alloc::vec::Vec<u8>> {
-    let mut canonical = a.clone();
-    canonical.timestamp = 0;
-    rkyv::to_bytes::<rancor::Error>(&canonical).ok().map(|b| b.to_vec())
-}
-
 /// Compute the bytes a registrar must produce a signature over to
-/// authorize the creation of `account`. Mirrors the role of
-/// `signing_message_for(&Transfer)` in the transfer path.
+/// authorize the creation of `account`. Re-exported for backward
+/// compatibility; prefer `Account::signing_payload` and
+/// `CreateAccount::signed` on new code.
 pub fn signing_message_for(account: &Account) -> Option<alloc::vec::Vec<u8>> {
-    account_signing_msg(account)
+    account.signing_payload()
 }

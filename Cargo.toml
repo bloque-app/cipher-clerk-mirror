@@ -8,7 +8,10 @@ description = "Private double-entry ledger core for a no_std VM + zkVM execution
 [features]
 default = []
 # Off-VM helpers: signing, commitment generation, hash-to-curve. Pulls in rand.
-signing = ["dep:rand_core"]
+signing = ["dep:rand_core", "rand_core/getrandom"]
+# Off-VM convenience: in-memory LedgerState + Oracle, ergonomic commit
+# helpers, ID random generators. Implies signing.
+helpers = ["signing"]
 # Test-only shadow oracle: lets property tests track plaintext alongside commitments.
 shadow = []
 

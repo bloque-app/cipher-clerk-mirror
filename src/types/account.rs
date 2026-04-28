@@ -66,4 +66,18 @@ impl Account {
         self.flags = flags;
         self
     }
+
+    /// Bytes the journal's registrar signs over to authorize creating
+    /// this account. Equivalent to the rkyv archive of the account
+    /// with `timestamp` zeroed (the kernel stamps it on accept).
+    pub fn signing_payload(&self) -> Option<alloc::vec::Vec<u8>> {
+        let mut canonical = self.clone();
+        canonical.timestamp = 0;
+        rkyv::to_bytes::<rkyv::rancor::Error>(&canonical).ok().map(|b| b.to_vec())
+    }
+
+    /// Read-only access to the balance pair for a given layer.
+    pub fn balance(&self, layer: Layer) -> &BalancePair {
+        &self.balances[layer.as_index()]
+    }
 }

@@ -20,6 +20,16 @@ macro_rules! id_newtype {
             pub fn as_bytes(&self) -> &[u8; $size] {
                 &self.0
             }
+
+            /// Generate a random ID using `OsRng`. Available with the
+            /// `signing` feature (which is implied by `helpers`).
+            #[cfg(feature = "signing")]
+            pub fn random() -> Self {
+                use rand_core::RngCore;
+                let mut buf = [0u8; $size];
+                rand_core::OsRng.fill_bytes(&mut buf);
+                Self(buf)
+            }
         }
 
         impl From<[u8; $size]> for $name {

@@ -1,5 +1,7 @@
 use alloc::vec::Vec;
 use rkyv::{Archive, Deserialize, Serialize};
+#[allow(unused_imports)]
+use rkyv::rancor;
 
 use crate::crypto::Signature;
 use crate::ids::{ExternalId, JournalId, TransferId, TxTemplateId};
@@ -86,4 +88,55 @@ impl Transfer {
         self.void_of = Some(original);
         self
     }
+
+    /// Bytes covered by each spend signature: the rkyv archive of the
+    /// transfer's structural fields, with `signatures` and the
+    /// kernel-stamped timestamps deliberately excluded. This is what
+    /// signers must sign over.
+    pub fn signing_payload(&self) -> Option<alloc::vec::Vec<u8>> {
+        let stripped = TransferSigningView {
+            id: self.id,
+            journal_id: self.journal_id,
+            tx_template_id: self.tx_template_id,
+            external_id: self.external_id,
+            correlation_id: self.correlation_id,
+            void_of: self.void_of,
+            flags: self.flags,
+            entries: self.entries.clone(),
+        };
+        rkyv::to_bytes::<rancor::Error>(&stripped).ok().map(|b| b.to_vec())
+    }
+
+    /// Compute the signing payload, sign it once per provided
+    /// `SecretKey` (in order, one per distinct debited account), and
+    /// attach the signatures. Uses `OsRng` for nonces.
+    #[cfg(feature = "signing")]
+    pub fn signed_by(self, keys: &[&crate::crypto::SecretKey]) -> Self {
+        self.signed_by_with(keys, &mut rand_core::OsRng)
+    }
+
+    /// `signed_by` with a caller-supplied RNG. Useful in tests or for
+    /// deterministic signing schemes layered on top.
+    #[cfg(feature = "signing")]
+    pub fn signed_by_with<R: rand_core::RngCore + rand_core::CryptoRng>(
+        mut self,
+        keys: &[&crate::crypto::SecretKey],
+        rng: &mut R,
+    ) -> Self {
+        let msg = self.signing_payload().expect("encode signing payload");
+        self.signatures = keys.iter().map(|sk| sk.sign(&msg, rng)).collect();
+        self
+    }
+}
+
+#[derive(Archive, Serialize, Deserialize)]
+struct TransferSigningView {
+    id: TransferId,
+    journal_id: JournalId,
+    tx_template_id: TxTemplateId,
+    external_id: Option<ExternalId>,
+    correlation_id: TransferId,
+    void_of: Option<TransferId>,
+    flags: TransferFlags,
+    entries: alloc::vec::Vec<Entry>,
 }
