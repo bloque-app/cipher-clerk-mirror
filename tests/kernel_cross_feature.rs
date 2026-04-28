@@ -66,7 +66,7 @@ fn rand_dalek_scalar() -> DalekScalar {
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn keypair() -> (SecretKey, AuthKey) {
-    let kp = Keypair::generate(&mut OsRng);
+    let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
 

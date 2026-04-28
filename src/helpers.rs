@@ -12,7 +12,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use crate::crypto::{Amount, Blinding};
+use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::state::{LedgerState, MerklePath, Oracle, Reveal};
 use crate::types::{Account, Journal, Transfer};
@@ -30,6 +30,15 @@ pub struct MemLedger {
 
 impl MemLedger {
     pub fn new() -> Self { Self::default() }
+
+    /// Bootstrap this ledger with a fresh journal. Returns the journal
+    /// id for use in subsequent calls. The host is the only party that
+    /// can do this — journal creation is off-kernel by design.
+    pub fn bootstrap_journal(&mut self, registrar: AuthKey, code: u16) -> JournalId {
+        let id = JournalId::random();
+        self.journals.insert(id.0, Journal::new(id, registrar, code));
+        id
+    }
 }
 
 impl LedgerState for MemLedger {

@@ -130,7 +130,12 @@ pub struct Keypair {
 
 #[cfg(feature = "signing")]
 impl Keypair {
-    pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
+    /// Generate using `OsRng`. Equivalent to `Keypair::generate_with(&mut OsRng)`.
+    pub fn generate() -> Self {
+        Self::generate_with(&mut rand_core::OsRng)
+    }
+
+    pub fn generate_with<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
         let secret = SecretKey::generate(rng);
         let public = secret.public_key();
         Self { secret, public }

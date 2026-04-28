@@ -86,7 +86,7 @@ fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn keypair() -> (SecretKey, AuthKey) {
-    let kp = Keypair::generate(&mut OsRng);
+    let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
 fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {

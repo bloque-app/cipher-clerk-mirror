@@ -12,33 +12,26 @@ fn main() {
     let mut oracle = MemOracle::new();
 
     // ----- bootstrap a journal (off-kernel, one-time) -----
-    let journal_id = JournalId::random();
-    let registrar = Keypair::generate(&mut rand_core::OsRng);
-    ledger.put_journal(
-        Journal::new(journal_id, registrar.public, /* journal-type code */ 1),
-        &mut oracle,
-    );
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
 
     // ----- create two accounts via kernel-proven CreateAccount events -----
-    let alice_kp = Keypair::generate(&mut rand_core::OsRng);
-    let bob_kp = Keypair::generate(&mut rand_core::OsRng);
-    let alice = Account::new(
-        AccountId::random(), journal_id, alice_kp.public, 840, 100, Direction::Debit,
-    );
-    let bob = Account::new(
-        AccountId::random(), journal_id, bob_kp.public, 840, 200, Direction::Credit,
-    );
-    let creates = vec![
-        CreateAccount::signed(alice.clone(), &registrar.secret),
-        CreateAccount::signed(bob.clone(),   &registrar.secret),
-    ];
-    let r = mini_clerk::apply_account_creations(&mut ledger, &creates, &mut oracle, 500_000);
+    let alice_kp = Keypair::generate();
+    let bob_kp = Keypair::generate();
+    let alice = Account::asset(journal, alice_kp.public, /* ISO 4217 USD */ 840, 100);
+    let bob   = Account::liability(journal, bob_kp.public, 840, 200);
+
+    let r = mini_clerk::apply_account_creations(
+        &mut ledger,
+        &[CreateAccount::signed(alice.clone(), &registrar.secret),
+          CreateAccount::signed(bob.clone(),   &registrar.secret)],
+        &mut oracle, 500_000);
     for s in &r { assert_eq!(s.status, EventStatus::Created); }
     println!("opened two accounts: alice (asset) and bob (liability)");
 
     // ----- build & sign a balanced transfer -----
     let amount = oracle.commit(100);
-    let transfer = Transfer::builder(journal_id)
+    let transfer = Transfer::builder(journal)
         .debit(&alice, Layer::Settled, amount)
         .credit(&bob,  Layer::Settled, amount)
         .signed_with(&[(&alice, &alice_kp.secret)]);

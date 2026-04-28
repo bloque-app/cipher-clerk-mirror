@@ -67,6 +67,20 @@ impl Account {
         self
     }
 
+    /// Convenience: an asset account (debit-normal). Equivalent to
+    /// `Account::new(..., Direction::Debit)`. Available with the
+    /// `signing` feature so the auto-generated `id` can use OsRng.
+    #[cfg(feature = "signing")]
+    pub fn asset(journal_id: JournalId, auth_key: AuthKey, ledger: u32, code: u16) -> Self {
+        Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Debit)
+    }
+
+    /// Convenience: a liability or equity account (credit-normal).
+    #[cfg(feature = "signing")]
+    pub fn liability(journal_id: JournalId, auth_key: AuthKey, ledger: u32, code: u16) -> Self {
+        Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Credit)
+    }
+
     /// Bytes the journal's registrar signs over to authorize creating
     /// this account. Equivalent to the rkyv archive of the account
     /// with `timestamp` zeroed (the kernel stamps it on accept).

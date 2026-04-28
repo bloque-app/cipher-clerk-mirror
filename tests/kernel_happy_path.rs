@@ -115,7 +115,7 @@ fn rand_id_16() -> [u8; 16] {
 }
 
 fn keypair() -> (SecretKey, AuthKey) {
-    let kp = Keypair::generate(&mut OsRng);
+    let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
 

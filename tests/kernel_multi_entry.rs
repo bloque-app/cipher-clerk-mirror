@@ -66,7 +66,7 @@ fn random_blinding() -> (DalekScalar, Blinding) {
     (s, Blinding(s.to_bytes()))
 }
 fn keypair() -> (SecretKey, AuthKey) {
-    let kp = Keypair::generate(&mut OsRng);
+    let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
 
