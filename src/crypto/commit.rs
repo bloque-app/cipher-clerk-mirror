@@ -24,11 +24,22 @@ impl Amount {
     /// Two amounts with the same value but different blindings are
     /// indistinguishable; same value AND same blinding produces
     /// identical bytes (useful for zero-sum entry construction).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `blinding` was constructed with non-canonical bytes
+    /// (i.e. not produced by `Blinding::from_bytes`, `Blinding::random`,
+    /// or a known-canonical scalar's `to_bytes()`). Direct construction
+    /// of `Blinding(arbitrary_bytes)` bypasses the canonical-form
+    /// guarantee; prefer the validated constructors.
     pub fn commit(value: u64, blinding: &crate::crypto::Blinding) -> Self {
         use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
         use curve25519_dalek::scalar::Scalar as DalekScalar;
         let v = DalekScalar::from(value);
-        let b = blinding.to_dalek().expect("canonical blinding");
+        let b = blinding.to_dalek().expect(
+            "Blinding must be canonical — construct via Blinding::from_bytes \
+             or Blinding::random, or use a Scalar::to_bytes() output",
+        );
         let p = &v * RISTRETTO_BASEPOINT_TABLE + b * pedersen_h();
         Self::from_point(&p)
     }
