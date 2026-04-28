@@ -48,8 +48,9 @@ pub enum EventStatus {
     OverflowsBalance           = 82,
     DebitAccountAlreadyClosed  = 83,
     CreditAccountAlreadyClosed = 84,
-    IssuanceRequiresIssuerFlag = 85,
-    IssuanceRequiresIssuerSig  = 86,
+    // 85, 86 reserved (formerly IssuanceRequires* — issuance is now
+    // expressed as an account-flag opt-out from the negativity check,
+    // no special transfer path).
 
     // ----- idempotency / chain -----
     ExternalIdAlreadyUsed      = 100,

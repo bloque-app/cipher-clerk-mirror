@@ -10,7 +10,6 @@
 use alloc::vec::Vec;
 use rkyv::rancor;
 
-use crate::crypto::{PubKey, Signature};
 use crate::error::{EventResult, EventStatus};
 use crate::ids::AccountId;
 use crate::state::{LedgerState, Witness};
@@ -35,7 +34,6 @@ pub fn apply_batch<S: LedgerState, W: Witness>(
 ) -> Vec<EventResult> {
     let n = events.len() as u64;
     let mut out: Vec<EventResult> = Vec::with_capacity(events.len());
-    let _ = n; // referenced inside process_chain via closure param
 
     let mut i = 0usize;
     while i < events.len() {
@@ -423,5 +421,3 @@ pub fn signing_message_for(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
     transfer_signing_msg(t)
 }
 
-#[allow(dead_code)]
-fn _types_used(_: &PubKey, _: &Signature) {}
