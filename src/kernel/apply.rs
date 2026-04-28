@@ -12,7 +12,7 @@ use rkyv::rancor;
 
 use crate::error::{EventResult, EventStatus};
 use crate::ids::AccountId;
-use crate::state::{LedgerState, Witness};
+use crate::state::{LedgerState, Oracle};
 use crate::types::{AccountFlags, Direction, Transfer, TransferFlags};
 
 use super::invariants::{
@@ -26,7 +26,7 @@ use super::verify::{check_signature, open_and_check};
 /// `batch_seed_timestamp` is stamped by the host (one value per batch);
 /// the kernel derives strictly-monotonic per-event timestamps from it as
 /// `t_event_i = batch_seed_timestamp - n + i + 1`, mirroring TigerBeetle.
-pub fn apply_batch<S: LedgerState, W: Witness>(
+pub fn apply_batch<S: LedgerState, W: Oracle>(
     state: &mut S,
     events: &[Transfer],
     witness: &mut W,
@@ -67,7 +67,7 @@ pub fn apply_batch<S: LedgerState, W: Witness>(
 /// Process one chain (which may be a single non-linked event or a run
 /// of LINKED events plus a non-LINKED terminator). All staging happens
 /// within this scope; on failure nothing leaks to `state`.
-fn process_chain<S: LedgerState, W: Witness>(
+fn process_chain<S: LedgerState, W: Oracle>(
     state: &mut S,
     events: &[Transfer],
     witness: &mut W,
@@ -126,7 +126,7 @@ fn process_chain<S: LedgerState, W: Witness>(
     chain_results
 }
 
-fn apply_one<L: LedgerState, W: Witness>(
+fn apply_one<L: LedgerState, W: Oracle>(
     state: &mut L,
     event: &Transfer,
     witness: &mut W,

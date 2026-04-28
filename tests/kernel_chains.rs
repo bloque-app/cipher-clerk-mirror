@@ -12,11 +12,11 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, PubKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Witness};
+use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -31,42 +31,42 @@ struct MemState {
 
 impl LedgerState for MemState {
     fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _w: &mut dyn Witness) -> Option<Account> {
+    fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _w: &mut dyn Witness) {
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) {
         self.accounts.insert(a.id.0, a);
     }
-    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Witness) -> Option<Transfer> {
+    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Witness) {
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
         self.transfers.insert(t.id.0, t);
     }
-    fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Witness) -> bool {
+    fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
-    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Witness) {
+    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Oracle) {
         self.external_ids.insert(eid.0);
     }
-    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Witness) -> bool {
+    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Oracle) -> bool {
         self.voided.contains(&id.0)
     }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided.insert(id.0);
     }
 }
 
 #[derive(Default)]
-struct TestWitness {
+struct TestOracle {
     openings: BTreeMap<[u8; 32], (u64, DalekScalar)>,
 }
-impl TestWitness {
+impl TestOracle {
     fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
-impl Witness for TestWitness {
+impl Oracle for TestOracle {
     fn open_amount(&mut self, c: &Commit) -> AmountOpening {
         let (value, blinding) = self
             .openings
@@ -94,12 +94,12 @@ fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
     Commit::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
-fn keypair() -> (DalekScalar, PubKey) {
+fn keypair() -> (DalekScalar, AuthKey) {
     let sk = rand_scalar();
     let pk_point = &sk * RISTRETTO_BASEPOINT_TABLE;
-    (sk, PubKey(pk_point.compress().to_bytes()))
+    (sk, AuthKey(pk_point.compress().to_bytes()))
 }
-fn make_account(journal: JournalId, pk: PubKey, normal: Direction, flags: AccountFlags) -> Account {
+fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
     Account {
         id: AccountId(rand_id_16()), journal_id: journal, spend_pk: pk,
         ledger: 840, code: 100, flags, normal_balance: normal,
@@ -122,7 +122,7 @@ fn build_transfer(
     amount: u64,
     debit_sk: &DalekScalar,
     flags: TransferFlags,
-    witness: &mut TestWitness,
+    witness: &mut TestOracle,
 ) -> Transfer {
     let r = rand_scalar();
     let c = commit_to(amount, &r);
@@ -155,7 +155,7 @@ fn successful_chain_commits_all_events() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
     let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
     let t3 = build_transfer(journal, alice.id, bob.id, 30, &alice_sk, TransferFlags::NONE, &mut w);
@@ -185,7 +185,7 @@ fn failing_chain_rolls_back_all_events() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     // First two events are valid; third has a bad signature.
     let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
     let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
@@ -217,7 +217,7 @@ fn open_chain_yields_chain_open_status() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     // Two LINKED events with no terminator -> open chain.
     let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
     let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
@@ -242,7 +242,7 @@ fn external_id_collision_within_chain_fails_chain() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     let mut t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
     let mut t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::NONE, &mut w);
     let shared_eid = ExternalId([42u8; 32]);

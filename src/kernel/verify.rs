@@ -5,9 +5,9 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 
-use crate::crypto::{pedersen_h, verify_schnorr, Commit, PubKey, Signature};
+use crate::crypto::{pedersen_h, verify_schnorr, Commit, AuthKey, Signature};
 use crate::error::EventStatus;
-use crate::state::{AmountOpening, Witness};
+use crate::state::{AmountOpening, Oracle};
 
 /// Verify that a witness-supplied opening `(bits, blinding)` is consistent
 /// with the public commitment `c`:
@@ -45,13 +45,13 @@ pub fn verify_amount_opening(c: &Commit, opening: &AmountOpening) -> Result<u64,
 /// value (private — must not appear on public output) for use in
 /// downstream invariant checks (e.g. zero-sum on the plaintext side, or
 /// flag-based balance constraints).
-pub fn open_and_check(c: &Commit, w: &mut dyn Witness) -> Result<u64, EventStatus> {
+pub fn open_and_check(c: &Commit, w: &mut dyn Oracle) -> Result<u64, EventStatus> {
     let opening = w.open_amount(c);
     verify_amount_opening(c, &opening)
 }
 
 /// Verify a Schnorr signature; thin wrapper that maps to `EventStatus`.
-pub fn check_signature(pk: &PubKey, msg: &[u8], sig: &Signature) -> Result<(), EventStatus> {
+pub fn check_signature(pk: &AuthKey, msg: &[u8], sig: &Signature) -> Result<(), EventStatus> {
     if verify_schnorr(pk, msg, sig) {
         Ok(())
     } else {

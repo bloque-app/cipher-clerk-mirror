@@ -22,11 +22,11 @@ use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, PubKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Witness};
+use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -42,36 +42,36 @@ struct MemState {
 }
 impl LedgerState for MemState {
     fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _w: &mut dyn Witness) -> Option<Account> {
+    fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _w: &mut dyn Witness) { self.accounts.insert(a.id.0, a); }
-    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Witness) -> Option<Transfer> {
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
+    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Witness) { self.transfers.insert(t.id.0, t); }
-    fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Witness) -> bool {
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
+    fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
-    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Witness) {
+    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Oracle) {
         self.external_ids.insert(eid.0);
     }
-    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Witness) -> bool {
+    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Oracle) -> bool {
         self.voided.contains(&id.0)
     }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided.insert(id.0);
     }
 }
 
 #[derive(Default)]
-struct TestWitness { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
-impl TestWitness {
+struct TestOracle { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
+impl TestOracle {
     fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
-impl Witness for TestWitness {
+impl Oracle for TestOracle {
     fn open_amount(&mut self, c: &Commit) -> AmountOpening {
         // Return a structurally-bogus opening when missing, so the kernel
         // treats it as an inconsistent witness rather than panicking.
@@ -94,7 +94,7 @@ struct ShadowAccount {
     journal_id: JournalId,
     ledger: u32,
     spend_sk: DalekScalar,
-    spend_pk: PubKey,
+    spend_pk: AuthKey,
     flags: AccountFlags,
     normal_balance: Direction,
     /// Per-layer (dr_value, dr_blinding_sum, cr_value, cr_blinding_sum).
@@ -262,9 +262,9 @@ fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn rand_id_32() -> [u8; 32] { let mut b = [0u8; 32]; OsRng.fill_bytes(&mut b); b }
-fn keypair() -> (DalekScalar, PubKey) {
+fn keypair() -> (DalekScalar, AuthKey) {
     let sk = rand_scalar();
-    (sk, PubKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
 }
 
 fn make_account(journal: JournalId, normal: Direction, flags: AccountFlags) -> (Account, ShadowAccount) {
@@ -293,7 +293,7 @@ fn realize(
     t: &PlainTransfer,
     shadow: &Shadow,
     state: &MemState,
-    witness: &mut TestWitness,
+    witness: &mut TestOracle,
     expected_status: EventStatus,
 ) -> Transfer {
     let mut entries = Vec::with_capacity(t.entries.len());
@@ -487,7 +487,7 @@ proptest! {
     ) {
         let mut state = MemState::default();
         let mut shadow = Shadow::default();
-        let mut witness = TestWitness::default();
+        let mut witness = TestOracle::default();
 
         let journal = JournalId(rand_id_16());
         // Four accounts: one credit-normal with negativity flag, three relaxed.
@@ -546,8 +546,8 @@ fn determinism_same_batch_twice_produces_same_state() {
         // everything from a fixed scalar seed.
         let alice_sk = DalekScalar::from(42u64);
         let bob_sk = DalekScalar::from(43u64);
-        let alice_pk = PubKey((&alice_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
-        let bob_pk = PubKey((&bob_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
+        let alice_pk = AuthKey((&alice_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
+        let bob_pk = AuthKey((&bob_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
         let journal = JournalId([7u8; 16]);
         let alice = Account {
             id: AccountId([1u8; 16]), journal_id: journal, spend_pk: alice_pk,
@@ -569,7 +569,7 @@ fn determinism_same_batch_twice_produces_same_state() {
         let r = DalekScalar::from(99u64);
         let amount = 12345u64;
         let c = commit_to(amount, &r);
-        let mut w = TestWitness::default();
+        let mut w = TestOracle::default();
         w.record(&c, amount, r);
 
         let tid = TransferId([5u8; 16]);

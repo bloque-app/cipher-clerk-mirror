@@ -2,7 +2,7 @@
 //!
 //! `apply_batch` consumes a slice of `Transfer`s, verifies each one's
 //! crypto + invariants against the current `LedgerState` (with private
-//! inputs supplied by the `Witness`), applies state updates, and returns
+//! inputs supplied by the `Oracle`), applies state updates, and returns
 //! a parallel slice of `EventResult`s.
 //!
 //! The kernel is the unit of program that runs in BOTH the main VM and

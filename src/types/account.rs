@@ -1,6 +1,6 @@
 use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::crypto::{Commit, PubKey};
+use crate::crypto::{Commit, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
 
@@ -25,7 +25,7 @@ impl BalancePair {
 pub struct Account {
     pub id: AccountId,
     pub journal_id: JournalId,
-    pub spend_pk: PubKey,
+    pub spend_pk: AuthKey,
     pub ledger: u32,
     pub code: u16,
     pub flags: AccountFlags,

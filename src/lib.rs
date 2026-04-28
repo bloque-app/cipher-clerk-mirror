@@ -13,7 +13,7 @@ pub use kernel::apply_batch;
 
 pub use error::{Error, EventResult, EventStatus};
 pub use ids::{AccountId, EntryId, JournalId, TransferId};
-pub use state::{LedgerState, Witness};
+pub use state::{LedgerState, Oracle};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };

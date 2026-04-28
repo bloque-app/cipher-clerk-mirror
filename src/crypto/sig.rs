@@ -9,7 +9,7 @@ use crate::crypto::hash::blake2b_512;
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
-pub struct PubKey(pub [u8; 32]);
+pub struct AuthKey(pub [u8; 32]);
 
 /// Schnorr-on-Ristretto signature with blake2b challenge derivation.
 ///
@@ -33,7 +33,7 @@ pub const SCHNORR_DOMAIN: &[u8] = b"mini-clerk/schnorr/v1";
 /// Verify a Schnorr signature. Returns `true` iff the signature is valid.
 ///
 /// The challenge is derived as a wide hash reduced mod ℓ to avoid bias.
-pub fn verify_schnorr(pk: &PubKey, msg: &[u8], sig: &Signature) -> bool {
+pub fn verify_schnorr(pk: &AuthKey, msg: &[u8], sig: &Signature) -> bool {
     let p = match CompressedRistretto::from_slice(&pk.0).ok().and_then(|c| c.decompress()) {
         Some(p) => p,
         None => return false,

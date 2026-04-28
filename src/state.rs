@@ -5,11 +5,11 @@
 //! pre-supplied witness and writes to a Merkle update accumulator. Either
 //! way the kernel only sees the trait.
 //!
-//! `Witness` is the kernel's read-only port to the prover's private inputs:
+//! `Oracle` is the kernel's read-only port to the prover's private inputs:
 //! commitment openings (value bits + blinding scalar), Merkle paths, and
-//! freshly drawn blinding factors. On the main VM, `Witness` reads these
+//! freshly drawn blinding factors. On the main VM, `Oracle` reads these
 //! from the actor's own memory; inside the zkVM, from the prover's witness
-//! oracle. Witness data is never written to public output.
+//! oracle. Oracle data is never written to public output.
 
 use crate::crypto::Scalar;
 use crate::ids::{AccountId, ExternalId, TransferId};
@@ -34,7 +34,7 @@ pub struct MerklePath {
     pub directions: alloc::vec::Vec<bool>,
 }
 
-pub trait Witness {
+pub trait Oracle {
     /// Open a commitment to its 64-bit value bits + blinding. The kernel
     /// asserts the opening is consistent with the public commitment point.
     fn open_amount(&mut self, c: &crate::crypto::Commit) -> AmountOpening;
@@ -53,27 +53,27 @@ pub trait LedgerState {
     /// Merkle root over `Archived<Account>` and `Archived<Transfer>` leaves).
     fn root(&self) -> [u8; 32];
 
-    fn get_account(&self, id: &AccountId, w: &mut dyn Witness) -> Option<Account>;
-    fn put_account(&mut self, a: Account, w: &mut dyn Witness);
+    fn get_account(&self, id: &AccountId, w: &mut dyn Oracle) -> Option<Account>;
+    fn put_account(&mut self, a: Account, w: &mut dyn Oracle);
 
-    fn get_transfer(&self, id: &TransferId, w: &mut dyn Witness) -> Option<Transfer>;
-    fn put_transfer(&mut self, t: Transfer, w: &mut dyn Witness);
+    fn get_transfer(&self, id: &TransferId, w: &mut dyn Oracle) -> Option<Transfer>;
+    fn put_transfer(&mut self, t: Transfer, w: &mut dyn Oracle);
 
     /// Idempotency check: has this `external_id` been used in this journal
     /// before? Backed by a witness-supplied non-membership proof.
-    fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Witness) -> bool;
+    fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Oracle) -> bool;
 
     /// Record that an `external_id` has now been used. Called by the
     /// kernel after a successful transfer carrying one. Hosts back this
     /// with a Merkle insert (or whatever set structure they prefer).
-    fn mark_external_id(&mut self, eid: &ExternalId, w: &mut dyn Witness);
+    fn mark_external_id(&mut self, eid: &ExternalId, w: &mut dyn Oracle);
 
     /// Has the referenced transfer already been voided? Used to prevent
     /// double-voids without mutating the original transfer record.
-    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Witness) -> bool;
+    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Oracle) -> bool;
 
     /// Mark a prior transfer as voided. Append-only: the original
     /// transfer record itself is not modified; the host stores the
     /// "voided" set as a separate index alongside the transfers.
-    fn mark_transfer_voided(&mut self, id: &TransferId, w: &mut dyn Witness);
+    fn mark_transfer_voided(&mut self, id: &TransferId, w: &mut dyn Oracle);
 }

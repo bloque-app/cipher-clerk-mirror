@@ -12,11 +12,11 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, PubKey, Scalar, Signature};
+use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, AuthKey, Scalar, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Witness};
+use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
@@ -33,28 +33,28 @@ struct MemState {
 
 impl LedgerState for MemState {
     fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _w: &mut dyn Witness) -> Option<Account> {
+    fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _w: &mut dyn Witness) {
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) {
         self.accounts.insert(a.id.0, a);
     }
-    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Witness) -> Option<Transfer> {
+    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Witness) {
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
         self.transfers.insert(t.id.0, t);
     }
-    fn external_id_seen(&self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Witness) -> bool {
+    fn external_id_seen(&self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
-    fn mark_external_id(&mut self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Witness) {
+    fn mark_external_id(&mut self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Oracle) {
         self.external_ids.insert(eid.0);
     }
-    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Witness) -> bool {
+    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Oracle) -> bool {
         self.voided.contains(&id.0)
     }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided.insert(id.0);
     }
 }
@@ -62,17 +62,17 @@ impl LedgerState for MemState {
 // ----- witness oracle for tests -----
 
 #[derive(Default)]
-struct TestWitness {
+struct TestOracle {
     openings: BTreeMap<[u8; 32], (u64, DalekScalar)>,
 }
 
-impl TestWitness {
+impl TestOracle {
     fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
     }
 }
 
-impl Witness for TestWitness {
+impl Oracle for TestOracle {
     fn open_amount(&mut self, c: &Commit) -> AmountOpening {
         let (value, blinding) = self
             .openings
@@ -114,13 +114,13 @@ fn rand_id_16() -> [u8; 16] {
     b
 }
 
-fn keypair() -> (DalekScalar, PubKey) {
+fn keypair() -> (DalekScalar, AuthKey) {
     let sk = rand_scalar();
     let pk_point = &sk * RISTRETTO_BASEPOINT_TABLE;
-    (sk, PubKey(pk_point.compress().to_bytes()))
+    (sk, AuthKey(pk_point.compress().to_bytes()))
 }
 
-fn account(journal: JournalId, pk: PubKey, normal: Direction, flags: AccountFlags) -> Account {
+fn account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
     Account {
         id: AccountId(rand_id_16()),
         journal_id: journal,
@@ -155,7 +155,7 @@ fn build_signed_transfer(
     credit_acct: AccountId,
     amount: u64,
     debit_sk: &DalekScalar,
-    witness: &mut TestWitness,
+    witness: &mut TestOracle,
 ) -> Transfer {
     let r = rand_scalar();
     let c_dr = commit_to(amount, &r);
@@ -195,7 +195,7 @@ fn balanced_transfer_is_accepted() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     let t = build_signed_transfer(journal, alice.id, bob.id, 12_345, &alice_sk, &mut w);
 
     let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
@@ -218,7 +218,7 @@ fn unbalanced_transfer_is_rejected() {
     let r_cr = rand_scalar();
     let c_dr = commit_to(100, &r_dr);
     let c_cr = commit_to(101, &r_cr);
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     w.record(&c_dr, 100, r_dr);
     w.record(&c_cr, 101, r_cr);
 
@@ -253,7 +253,7 @@ fn bad_signature_is_rejected() {
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     let t = build_signed_transfer(journal, alice.id, bob.id, 50, &attacker_sk, &mut w);
 
     let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
@@ -277,8 +277,8 @@ fn lying_witness_opening_is_rejected() {
     let amount = 999u64;
     let r = rand_scalar();
     let c = commit_to(amount, &r);
-    let mut w = TestWitness::default();
-    // Witness lies: claim the value is 1000, not 999.
+    let mut w = TestOracle::default();
+    // Oracle lies: claim the value is 1000, not 999.
     w.openings.insert(c.0, (1000, r));
 
     let tid = TransferId(rand_id_16());
@@ -325,7 +325,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
     let r = rand_scalar();
     let c_dr = commit_to(amount, &r);
     let c_cr = commit_to(amount, &r);
-    let mut w = TestWitness::default();
+    let mut w = TestOracle::default();
     w.record(&c_dr, amount, r);
     w.record(&c_cr, amount, r);
 

@@ -8,7 +8,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{AccountId, ExternalId, TransferId};
-use crate::state::{LedgerState, Witness};
+use crate::state::{LedgerState, Oracle};
 use crate::types::{Account, Transfer};
 
 pub(crate) struct StagedLedger<'s, S: LedgerState> {
@@ -30,7 +30,7 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
         }
     }
 
-    pub(crate) fn commit(mut self, w: &mut dyn Witness) {
+    pub(crate) fn commit(mut self, w: &mut dyn Oracle) {
         // Drain in deterministic order. BTreeMap iteration is sorted by key.
         let accounts = core::mem::take(&mut self.accounts);
         for (_, a) in accounts {
@@ -56,41 +56,41 @@ impl<'s, S: LedgerState> LedgerState for StagedLedger<'s, S> {
         self.base.root()
     }
 
-    fn get_account(&self, id: &AccountId, w: &mut dyn Witness) -> Option<Account> {
+    fn get_account(&self, id: &AccountId, w: &mut dyn Oracle) -> Option<Account> {
         if let Some(a) = self.accounts.get(&id.0) {
             return Some(a.clone());
         }
         self.base.get_account(id, w)
     }
 
-    fn put_account(&mut self, a: Account, _w: &mut dyn Witness) {
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) {
         self.accounts.insert(a.id.0, a);
     }
 
-    fn get_transfer(&self, id: &TransferId, w: &mut dyn Witness) -> Option<Transfer> {
+    fn get_transfer(&self, id: &TransferId, w: &mut dyn Oracle) -> Option<Transfer> {
         if let Some(t) = self.transfers.get(&id.0) {
             return Some(t.clone());
         }
         self.base.get_transfer(id, w)
     }
 
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Witness) {
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
         self.transfers.insert(t.id.0, t);
     }
 
-    fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Witness) -> bool {
+    fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0) || self.base.external_id_seen(eid, w)
     }
 
-    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Witness) {
+    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Oracle) {
         self.external_ids.insert(eid.0);
     }
 
-    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Witness) -> bool {
+    fn transfer_voided(&self, id: &TransferId, w: &mut dyn Oracle) -> bool {
         self.voided_transfers.contains(&id.0) || self.base.transfer_voided(id, w)
     }
 
-    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided_transfers.insert(id.0);
     }
 }
