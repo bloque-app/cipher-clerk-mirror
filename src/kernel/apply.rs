@@ -13,8 +13,10 @@ use crate::ids::AccountId;
 use crate::state::{LedgerState, Witness};
 use crate::types::{Direction, Transfer, TransferFlags};
 
-use super::invariants::{apply_deltas_to_account, check_not_closed, check_zero_sum};
-use super::verify::check_signature;
+use super::invariants::{
+    apply_deltas_to_account, check_not_closed, check_zero_sum, net_balance_points,
+};
+use super::verify::{check_signature, open_and_check};
 
 /// Apply a batch of transfers against `state`. The `batch_seed_timestamp`
 /// is stamped by the host (a single value per batch) and the kernel
@@ -97,6 +99,16 @@ fn apply_one<S: LedgerState, W: Witness>(
         }
     }
 
+    // ----- per-entry range check via witness opening -----
+    // Mandatory: without it, an attacker can cancel a "negative" amount
+    // against a "more negative" one and still satisfy zero-sum. The
+    // bit-recombination forces every entry's value into [0, 2^64).
+    for e in &event.entries {
+        if let Err(s) = open_and_check(&e.amount, witness) {
+            return s;
+        }
+    }
+
     // ----- zero-sum invariant on the public commitment points -----
     if let Err(s) = check_zero_sum(&event.entries) {
         return s;
@@ -171,18 +183,38 @@ fn apply_one<S: LedgerState, W: Witness>(
         }
     }
 
-    // ----- apply rolling balance updates and persist -----
-    for acct in loaded.iter_mut() {
+    // ----- apply rolling balance updates -----
+    let mut touched_per_account: Vec<(usize, [bool; crate::types::Layer::COUNT])> =
+        Vec::with_capacity(loaded.len());
+    for (idx, acct) in loaded.iter_mut().enumerate() {
         let entries_for_acct: Vec<&crate::types::Entry> = event
             .entries
             .iter()
             .filter(|e| e.account_id == acct.id)
             .collect();
-        if let Err(s) = apply_deltas_to_account(acct, &entries_for_acct) {
-            return s;
+        match apply_deltas_to_account(acct, &entries_for_acct) {
+            Ok(t) => touched_per_account.push((idx, t)),
+            Err(s) => return s,
         }
         acct.timestamp = event_ts;
     }
+
+    // ----- post-update negativity check on flagged accounts -----
+    for (idx, touched) in &touched_per_account {
+        let acct = &loaded[*idx];
+        let nets = match net_balance_points(acct, touched) {
+            Ok(n) => n,
+            Err(s) => return s,
+        };
+        for (_layer, net_commit) in nets {
+            // Witness must supply an opening for the new net commitment;
+            // the recombination's bit-bound enforces non-negativity.
+            if open_and_check(&net_commit, witness).is_err() {
+                return EventStatus::BalanceMustNotBeNegative;
+            }
+        }
+    }
+
     for acct in loaded {
         state.put_account(acct, witness);
     }

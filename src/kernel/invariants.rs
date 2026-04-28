@@ -17,8 +17,6 @@ use crate::types::{Account, AccountFlags, BalancePair, Direction, Entry, Layer};
 /// were chosen to match (the signer's obligation when constructing the
 /// transfer).
 pub fn check_zero_sum(entries: &[Entry]) -> Result<(), EventStatus> {
-    // Small Vec; for a transfer with N entries we walk twice. Avoids a
-    // BTreeMap dependency. For larger N we could swap in a small map.
     let mut groups: Vec<((u32, Layer), RistrettoPoint, RistrettoPoint)> = Vec::new();
     for e in entries {
         let key = (e.ledger, e.layer);
@@ -43,15 +41,17 @@ pub fn check_zero_sum(entries: &[Entry]) -> Result<(), EventStatus> {
     Ok(())
 }
 
-/// Apply a transfer's deltas to one account's rolling balance commitments.
-/// `entries_for_account` must contain only entries whose `account_id`
-/// matches `account.id`.
+/// Apply a transfer's deltas to one account's rolling balance commitments
+/// and return the set of layers that were touched (for downstream
+/// negativity checks).
 pub fn apply_deltas_to_account(
     account: &mut Account,
     entries_for_account: &[&Entry],
-) -> Result<(), EventStatus> {
+) -> Result<[bool; Layer::COUNT], EventStatus> {
+    let mut touched = [false; Layer::COUNT];
     for e in entries_for_account {
         let layer_idx = e.layer.as_index();
+        touched[layer_idx] = true;
         let bp: &mut BalancePair = &mut account.balances[layer_idx];
         let delta = e.amount.to_point().ok_or(EventStatus::InvalidCommitment)?;
         match e.direction {
@@ -65,13 +65,48 @@ pub fn apply_deltas_to_account(
             }
         }
     }
-    Ok(())
+    Ok(touched)
+}
+
+/// For an account flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, compute the
+/// net balance commitment for each touched layer and return them so the
+/// caller can range-check via the witness.
+///
+/// The net commitment direction is dictated by `normal_balance`:
+/// debit-normal (assets) → `dr - cr`; credit-normal (liabilities,
+/// equity) → `cr - dr`.
+pub fn net_balance_points(
+    account: &Account,
+    touched: &[bool; Layer::COUNT],
+) -> Result<Vec<(Layer, Commit)>, EventStatus> {
+    let mut out = Vec::new();
+    if !account.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
+        return Ok(out);
+    }
+    for (i, hit) in touched.iter().enumerate() {
+        if !hit {
+            continue;
+        }
+        let bp = &account.balances[i];
+        let dr = bp.dr.to_point().ok_or(EventStatus::InvalidCommitment)?;
+        let cr = bp.cr.to_point().ok_or(EventStatus::InvalidCommitment)?;
+        let net = match account.normal_balance {
+            Direction::Debit => dr - cr,
+            Direction::Credit => cr - dr,
+        };
+        let layer = match i {
+            0 => Layer::Settled,
+            1 => Layer::Pending,
+            2 => Layer::Encumbrance,
+            _ => return Err(EventStatus::RangeCheckFailed),
+        };
+        out.push((layer, Commit::from_point(&net)));
+    }
+    Ok(out)
 }
 
 /// Reject if either touched account is closed and not being reopened by
-/// this transfer's closing flags. `closing_debit`/`closing_credit` here
-/// mean "this transfer flips CLOSED off as part of the same operation"
-/// — symmetric to TigerBeetle's same-flag-name semantics.
+/// this transfer's closing flags.
 pub fn check_not_closed(
     account: &Account,
     side: Direction,
