@@ -1,0 +1,89 @@
+use rkyv::{Archive, Deserialize, Serialize};
+
+/// Outcome of attempting one event in a batch. The wire shape mirrors
+/// TigerBeetle's `Create*Result` (a `{timestamp, status}` struct) so
+/// failures are first-class and replayable inside the zkVM proof.
+#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[rkyv(derive(Debug, PartialEq, Eq))]
+pub struct EventResult {
+    pub timestamp: u64,
+    pub status: EventStatus,
+}
+
+#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[rkyv(derive(Debug, PartialEq, Eq))]
+#[repr(u32)]
+pub enum EventStatus {
+    Created = 0,
+
+    // ----- field validity -----
+    IdMustNotBeZero            = 1,
+    JournalIdMustNotBeZero     = 2,
+    LedgerMustNotBeZero        = 3,
+    EntriesMustNotBeEmpty      = 4,
+    AccountsMustBeDifferent    = 5,
+    DuplicateEntryId           = 6,
+    SignatureCountMismatch     = 7,
+
+    // ----- existence -----
+    AccountNotFound            = 20,
+    TransferNotFound           = 21,
+    PendingTransferNotPending  = 22,
+
+    // ----- cross-field consistency -----
+    AccountsMustHaveSameJournal = 40,
+    EntryLedgerMismatch         = 41,
+    LayerMismatchWithPending    = 42,
+    VoidEntriesMustMirror       = 43,
+
+    // ----- crypto -----
+    InvalidSignature           = 60,
+    InvalidCommitment          = 61,
+    RangeCheckFailed           = 62,
+    BlindingMismatch           = 63,
+
+    // ----- balance / invariant -----
+    UnbalancedTransfer         = 80,
+    BalanceMustNotBeNegative   = 81,
+    OverflowsBalance           = 82,
+    DebitAccountAlreadyClosed  = 83,
+    CreditAccountAlreadyClosed = 84,
+    IssuanceRequiresIssuerFlag = 85,
+    IssuanceRequiresIssuerSig  = 86,
+
+    // ----- idempotency / chain -----
+    ExternalIdAlreadyUsed      = 100,
+    LinkedEventFailed          = 101,
+    LinkedChainOpen            = 102,
+
+    // ----- timestamp / imported -----
+    TimestampMustBeZero        = 120,
+    ImportedTimestampMustPostdateAccount = 121,
+}
+
+impl EventStatus {
+    /// Whether a retry could plausibly succeed. Mirrors TB's `transient`
+    /// classifier — useful for clients deciding whether to surface a
+    /// hard error or back off.
+    pub fn transient(self) -> bool {
+        matches!(self, Self::LinkedEventFailed | Self::LinkedChainOpen)
+    }
+
+    pub fn is_success(self) -> bool {
+        matches!(self, Self::Created)
+    }
+}
+
+/// Kernel-fatal errors: things that mean the prover/host is buggy or
+/// adversarial, distinct from a per-event business failure. These should
+/// never escape to a verifier — they short-circuit the whole batch.
+#[derive(Debug)]
+pub enum Error {
+    /// Witness data was inconsistent with public input (e.g. opening
+    /// did not commit to the claimed point).
+    WitnessInconsistent,
+    /// State Merkle path failed to verify against the trusted root.
+    InvalidStateProof,
+    /// Internal invariant violated. Indicates a bug in the kernel.
+    Internal,
+}
