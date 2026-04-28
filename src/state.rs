@@ -62,4 +62,9 @@ pub trait LedgerState {
     /// Idempotency check: has this `external_id` been used in this journal
     /// before? Backed by a witness-supplied non-membership proof.
     fn external_id_seen(&self, eid: &ExternalId, w: &mut dyn Witness) -> bool;
+
+    /// Record that an `external_id` has now been used. Called by the
+    /// kernel after a successful transfer carrying one. Hosts back this
+    /// with a Merkle insert (or whatever set structure they prefer).
+    fn mark_external_id(&mut self, eid: &ExternalId, w: &mut dyn Witness);
 }

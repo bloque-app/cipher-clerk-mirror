@@ -1,8 +1,11 @@
 //! `apply_batch` driver: validate, authorize, and apply each event in turn.
 //!
-//! v1 scope: single-transfer events, no linked chains, no voiding,
-//! no issuance flag handling. Those layer on top of this skeleton in
-//! follow-up commits.
+//! Linked chains are atomic: a chain is a contiguous run of events where
+//! each except the last has `TransferFlags::LINKED` set. If any event in
+//! the chain fails, all sibling events in the chain are reported as
+//! `LinkedEventFailed` and no state changes are committed. An open chain
+//! at end of batch (last event has `LINKED` set) yields
+//! `LinkedChainOpen` for every event in it.
 
 use alloc::vec::Vec;
 use rkyv::rancor;
@@ -16,11 +19,13 @@ use crate::types::{Direction, Transfer, TransferFlags};
 use super::invariants::{
     apply_deltas_to_account, check_not_closed, check_zero_sum, net_balance_points,
 };
+use super::staged::StagedLedger;
 use super::verify::{check_signature, open_and_check};
 
-/// Apply a batch of transfers against `state`. The `batch_seed_timestamp`
-/// is stamped by the host (a single value per batch) and the kernel
-/// derives strictly-monotonic per-event timestamps from it as
+/// Apply a batch of transfers against `state`.
+///
+/// `batch_seed_timestamp` is stamped by the host (one value per batch);
+/// the kernel derives strictly-monotonic per-event timestamps from it as
 /// `t_event_i = batch_seed_timestamp - n + i + 1`, mirroring TigerBeetle.
 pub fn apply_batch<S: LedgerState, W: Witness>(
     state: &mut S,
@@ -29,24 +34,95 @@ pub fn apply_batch<S: LedgerState, W: Witness>(
     batch_seed_timestamp: u64,
 ) -> Vec<EventResult> {
     let n = events.len() as u64;
-    let mut out = Vec::with_capacity(events.len());
+    let mut out: Vec<EventResult> = Vec::with_capacity(events.len());
 
-    for (i, event) in events.iter().enumerate() {
-        let event_ts = batch_seed_timestamp
-            .saturating_sub(n)
-            .saturating_add(i as u64 + 1);
+    let mut i = 0usize;
+    while i < events.len() {
+        // Find the end of the current chain (a chain is contiguous events
+        // with LINKED set, plus a terminator without LINKED).
+        let mut j = i;
+        while j < events.len() && events[j].flags.contains(TransferFlags::LINKED) {
+            j += 1;
+        }
+        let is_open_chain = j == events.len();
 
-        let status = apply_one(state, event, witness, event_ts);
-        out.push(EventResult {
-            timestamp: if status.is_success() { event_ts } else { 0 },
-            status,
-        });
+        if is_open_chain {
+            // Open chain: no terminator. Discard all staged changes,
+            // emit LinkedChainOpen for every event in the chain.
+            for _ in i..events.len() {
+                out.push(EventResult { timestamp: 0, status: EventStatus::LinkedChainOpen });
+            }
+            break;
+        }
+
+        // The chain runs i..=j inclusive. j is the terminator.
+        let chain_end = j;
+        let chain_results = process_chain(state, events, witness, batch_seed_timestamp, n, i, chain_end);
+        out.extend(chain_results);
+        i = chain_end + 1;
     }
+
     out
 }
 
-fn apply_one<S: LedgerState, W: Witness>(
+/// Process one chain (which may be a single non-linked event or a run
+/// of LINKED events plus a non-LINKED terminator). All staging happens
+/// within this scope; on failure nothing leaks to `state`.
+fn process_chain<S: LedgerState, W: Witness>(
     state: &mut S,
+    events: &[Transfer],
+    witness: &mut W,
+    batch_seed_timestamp: u64,
+    n: u64,
+    start: usize,
+    end_inclusive: usize,
+) -> Vec<EventResult> {
+    let mut stage = StagedLedger::new(state);
+    let mut chain_results: Vec<EventResult> = Vec::with_capacity(end_inclusive - start + 1);
+    let mut chain_failed = false;
+
+    for k in start..=end_inclusive {
+        let event = &events[k];
+        let event_ts = batch_seed_timestamp
+            .saturating_sub(n)
+            .saturating_add(k as u64 + 1);
+
+        let result = if chain_failed {
+            EventResult { timestamp: 0, status: EventStatus::LinkedEventFailed }
+        } else {
+            match apply_one(&mut stage, event, witness, event_ts) {
+                EventStatus::Created => EventResult {
+                    timestamp: event_ts,
+                    status: EventStatus::Created,
+                },
+                status => {
+                    chain_failed = true;
+                    EventResult { timestamp: 0, status }
+                }
+            }
+        };
+        chain_results.push(result);
+    }
+
+    if chain_failed {
+        // Rewrite prior successes in this chain to LinkedEventFailed,
+        // preserving the actual failure status on the failing event.
+        for r in chain_results.iter_mut() {
+            if r.status == EventStatus::Created {
+                r.status = EventStatus::LinkedEventFailed;
+                r.timestamp = 0;
+            }
+        }
+        // `stage` drops here without committing.
+    } else {
+        stage.commit(witness);
+    }
+
+    chain_results
+}
+
+fn apply_one<L: LedgerState, W: Witness>(
+    state: &mut L,
     event: &Transfer,
     witness: &mut W,
     event_ts: u64,
@@ -65,13 +141,12 @@ fn apply_one<S: LedgerState, W: Witness>(
         return EventStatus::TimestampMustBeZero;
     }
 
-    // Defer richer features until the kernel grows them.
+    // Features deferred to follow-up commits.
     if event.flags.contains(TransferFlags::ISSUANCE)
-        || event.flags.contains(TransferFlags::LINKED)
         || event.flags.contains(TransferFlags::IMPORTED)
         || event.void_of.is_some()
     {
-        return EventStatus::IssuanceRequiresIssuerFlag; // placeholder until those paths land
+        return EventStatus::IssuanceRequiresIssuerFlag;
     }
 
     // ----- entry-level structural checks -----
@@ -100,29 +175,24 @@ fn apply_one<S: LedgerState, W: Witness>(
     }
 
     // ----- per-entry range check via witness opening -----
-    // Mandatory: without it, an attacker can cancel a "negative" amount
-    // against a "more negative" one and still satisfy zero-sum. The
-    // bit-recombination forces every entry's value into [0, 2^64).
     for e in &event.entries {
         if let Err(s) = open_and_check(&e.amount, witness) {
             return s;
         }
     }
 
-    // ----- zero-sum invariant on the public commitment points -----
+    // ----- zero-sum invariant on public commitment points -----
     if let Err(s) = check_zero_sum(&event.entries) {
         return s;
     }
 
-    // ----- per-account work: collect distinct accounts, load, authorize, apply -----
+    // ----- collect distinct accounts and load -----
     let mut distinct_accounts: Vec<AccountId> = Vec::new();
     for e in &event.entries {
         if !distinct_accounts.iter().any(|a| *a == e.account_id) {
             distinct_accounts.push(e.account_id);
         }
     }
-
-    // Load each touched account once.
     let mut loaded: Vec<crate::types::Account> = Vec::with_capacity(distinct_accounts.len());
     for id in &distinct_accounts {
         match state.get_account(id, witness) {
@@ -130,17 +200,14 @@ fn apply_one<S: LedgerState, W: Witness>(
             None => return EventStatus::AccountNotFound,
         }
     }
-
-    // Same journal across all touched accounts.
     for a in &loaded {
         if a.journal_id != event.journal_id {
             return EventStatus::AccountsMustHaveSameJournal;
         }
     }
 
-    // Closure check, plus collect the signing key set for debited accounts.
+    // ----- closure check, collect debited accounts (signing key set) -----
     let mut debited: Vec<&crate::types::Account> = Vec::new();
-    let mut credited: Vec<&crate::types::Account> = Vec::new();
     for e in &event.entries {
         let acct = loaded
             .iter()
@@ -159,17 +226,11 @@ fn apply_one<S: LedgerState, W: Witness>(
                 if let Err(s) = check_not_closed(acct, Direction::Credit, false, false) {
                     return s;
                 }
-                if !credited.iter().any(|a| a.id == acct.id) {
-                    credited.push(acct);
-                }
             }
         }
     }
 
     // ----- authorization -----
-    // One signature per debited account, in `debited` order. The signed
-    // message is the rkyv-archived bytes of a *signing payload* that
-    // covers the immutable parts of the transfer (id, journal, entries).
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
     }
@@ -207,19 +268,16 @@ fn apply_one<S: LedgerState, W: Witness>(
             Err(s) => return s,
         };
         for (_layer, net_commit) in nets {
-            // Witness must supply an opening for the new net commitment;
-            // the recombination's bit-bound enforces non-negativity.
             if open_and_check(&net_commit, witness).is_err() {
                 return EventStatus::BalanceMustNotBeNegative;
             }
         }
     }
 
+    // ----- persist -----
     for acct in loaded {
         state.put_account(acct, witness);
     }
-
-    // ----- persist transfer (with kernel-stamped timestamps) -----
     let mut to_store = event.clone();
     to_store.timestamp = event_ts;
     for e in to_store.entries.iter_mut() {
@@ -227,16 +285,14 @@ fn apply_one<S: LedgerState, W: Witness>(
     }
     state.put_transfer(to_store, witness);
 
+    if let Some(eid) = &event.external_id {
+        state.mark_external_id(eid, witness);
+    }
+
     EventStatus::Created
 }
 
-/// Bytes covered by each spend signature: identity and structure of the
-/// transfer, but NOT the signatures themselves nor the kernel-stamped
-/// timestamp (which is derived deterministically and re-derivable on
-/// verification).
 fn transfer_signing_msg(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
-    // We sign the rkyv archive of a stripped struct. Reusing the wire
-    // format keeps the canonical bytes consistent.
     let stripped = TransferSigningView {
         id: t.id,
         journal_id: t.journal_id,
@@ -262,16 +318,11 @@ struct TransferSigningView {
     entries: alloc::vec::Vec<crate::types::Entry>,
 }
 
-// ----- helpers exposed for off-VM signing (tests / actor code) -----
-
 /// Compute the bytes a signer must produce a Schnorr signature over for
-/// a given transfer. Available without the `signing` feature so test
-/// helpers can drive the kernel even without the dalek-side signing API.
+/// a given transfer.
 pub fn signing_message_for(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
     transfer_signing_msg(t)
 }
 
-// Suppress unused-import warning on PubKey/Signature when only their
-// types appear in trait bounds elsewhere; they're used transitively.
 #[allow(dead_code)]
 fn _types_used(_: &PubKey, _: &Signature) {}

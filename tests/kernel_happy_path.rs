@@ -47,6 +47,9 @@ impl LedgerState for MemState {
     fn external_id_seen(&self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Witness) -> bool {
         self.external_ids.contains(&eid.0)
     }
+    fn mark_external_id(&mut self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Witness) {
+        self.external_ids.insert(eid.0);
+    }
 }
 
 // ----- witness oracle for tests -----

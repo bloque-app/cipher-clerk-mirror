@@ -12,6 +12,7 @@
 
 pub mod apply;
 pub mod invariants;
+pub(crate) mod staged;
 pub mod verify;
 
 pub use apply::apply_batch;
