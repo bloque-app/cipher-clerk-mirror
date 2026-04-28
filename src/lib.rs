@@ -9,7 +9,7 @@ pub mod kernel;
 pub mod state;
 pub mod types;
 
-pub use kernel::apply_batch;
+pub use kernel::{apply_account_creations, apply_batch};
 
 pub use error::{Error, EventResult, EventStatus};
 pub use ids::{AccountId, EntryId, JournalId, TransferId};

@@ -7,9 +7,9 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use crate::ids::{AccountId, ExternalId, TransferId};
+use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::state::{LedgerState, Oracle};
-use crate::types::{Account, Transfer};
+use crate::types::{Account, Journal, Transfer};
 
 pub(crate) struct StagedLedger<'s, S: LedgerState> {
     pub(crate) base: &'s mut S,
@@ -92,5 +92,15 @@ impl<'s, S: LedgerState> LedgerState for StagedLedger<'s, S> {
 
     fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided_transfers.insert(id.0);
+    }
+
+    fn get_journal(&self, id: &JournalId, w: &mut dyn Oracle) -> Option<Journal> {
+        // Chains never mutate journals, so we always pass through.
+        self.base.get_journal(id, w)
+    }
+
+    fn put_journal(&mut self, j: Journal, w: &mut dyn Oracle) {
+        // Same — journal writes are bootstrap-side, off the chain path.
+        self.base.put_journal(j, w);
     }
 }

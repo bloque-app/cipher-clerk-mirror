@@ -14,9 +14,11 @@ use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
+use mini_clerk::kernel::create_account::signing_message_for as account_signing_message_for;
+use mini_clerk::kernel::CreateAccount;
 use mini_clerk::state::{LedgerState, MerklePath, Oracle, Reveal};
 use mini_clerk::types::{
-    Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
+    Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
 // =================================================================
@@ -29,6 +31,7 @@ struct MemLedger {
     transfers: BTreeMap<[u8; 16], Transfer>,
     external_ids: BTreeSet<[u8; 32]>,
     voided: BTreeSet<[u8; 16]>,
+    journals: BTreeMap<[u8; 16], Journal>,
 }
 
 impl LedgerState for MemLedger {
@@ -56,6 +59,12 @@ impl LedgerState for MemLedger {
     }
     fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) {
         self.voided.insert(id.0);
+    }
+    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> {
+        self.journals.get(&id.0).cloned()
+    }
+    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
+        self.journals.insert(j.id.0, j);
     }
 }
 
@@ -115,15 +124,23 @@ fn main() {
     let mut ledger = MemLedger::default();
     let mut oracle = MemOracle::default();
 
-    // ----- open two accounts (off-kernel for now; on-kernel
-    // CreateAccount events are on the roadmap) -----
-    let journal = JournalId(random_id_16());
+    // ----- bootstrap a journal (off-kernel, one-time) -----
+    // The host writes the first journal directly. Its registrar key is
+    // the authority that may sign new accounts into existence.
+    let journal_id = JournalId(random_id_16());
+    let (registrar_sk, registrar_auth) = new_keypair();
+    ledger.put_journal(
+        Journal::new(journal_id, registrar_auth, /* code */ 1),
+        &mut oracle,
+    );
+
+    // ----- create two accounts via kernel-proven CreateAccount events -----
     let (alice_sk, alice_auth) = new_keypair();
     let (_bob_sk, bob_auth) = new_keypair();
 
     let alice = Account {
         id: AccountId(random_id_16()),
-        journal_id: journal,
+        journal_id,
         auth_key: alice_auth,
         ledger: 840,         // ISO 4217 USD as an example tag
         code: 100,           // user-defined account category
@@ -134,7 +151,7 @@ fn main() {
     };
     let bob = Account {
         id: AccountId(random_id_16()),
-        journal_id: journal,
+        journal_id,
         auth_key: bob_auth,
         ledger: 840,
         code: 200,
@@ -143,8 +160,29 @@ fn main() {
         balances: [BalancePair::ZERO; Layer::COUNT],
         timestamp: 0,
     };
-    ledger.put_account(alice.clone(), &mut oracle);
-    ledger.put_account(bob.clone(), &mut oracle);
+
+    let alice_msg = account_signing_message_for(&alice).expect("encode account");
+    let bob_msg = account_signing_message_for(&bob).expect("encode account");
+    let creates = vec![
+        CreateAccount {
+            account: alice.clone(),
+            signature: sign(&registrar_sk, &alice_msg, &mut OsRng),
+        },
+        CreateAccount {
+            account: bob.clone(),
+            signature: sign(&registrar_sk, &bob_msg, &mut OsRng),
+        },
+    ];
+    let create_results = mini_clerk::apply_account_creations(
+        &mut ledger,
+        &creates,
+        &mut oracle,
+        500_000,
+    );
+    for (i, r) in create_results.iter().enumerate() {
+        assert_eq!(r.status, EventStatus::Created, "create #{i}: {:?}", r);
+    }
+    println!("created two accounts: alice (asset) and bob (liability)");
 
     // ----- build a balanced transfer -----
     // Alice debits 100, Bob credits 100. Using the *same* blinding on
@@ -160,7 +198,7 @@ fn main() {
     let tx_id = TransferId(random_id_16());
     let mut transfer = Transfer {
         id: tx_id,
-        journal_id: journal,
+        journal_id,
         tx_template_id: TxTemplateId(random_id_16()),
         external_id: None,
         correlation_id: tx_id,
@@ -171,7 +209,7 @@ fn main() {
             Entry {
                 id: EntryId(random_id_16()),
                 transfer_id: tx_id,
-                journal_id: journal,
+                journal_id,
                 account_id: alice.id,
                 direction: Direction::Debit,
                 layer: Layer::Settled,
@@ -183,7 +221,7 @@ fn main() {
             Entry {
                 id: EntryId(random_id_16()),
                 transfer_id: tx_id,
-                journal_id: journal,
+                journal_id,
                 account_id: bob.id,
                 direction: Direction::Credit,
                 layer: Layer::Settled,

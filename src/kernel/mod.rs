@@ -11,8 +11,10 @@
 //! re-execution proofs sound.
 
 pub mod apply;
+pub mod create_account;
 pub mod invariants;
 pub(crate) mod staged;
 pub mod verify;
 
 pub use apply::apply_batch;
+pub use create_account::{apply_account_creations, CreateAccount};

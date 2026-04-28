@@ -18,7 +18,7 @@ use mini_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
 use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle};
 use mini_clerk::types::{
-    Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
+    Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
 // ----- in-memory ledger -----
@@ -29,6 +29,7 @@ struct MemState {
     transfers: BTreeMap<[u8; 16], Transfer>,
     external_ids: alloc::collections::BTreeSet<[u8; 32]>,
     voided: alloc::collections::BTreeSet<[u8; 16]>,
+    journals: BTreeMap<[u8; 16], Journal>,
 }
 
 impl LedgerState for MemState {
@@ -56,6 +57,12 @@ impl LedgerState for MemState {
     }
     fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Oracle) {
         self.voided.insert(id.0);
+    }
+    fn get_journal(&self, id: &JournalId, _w: &mut dyn Oracle) -> Option<Journal> {
+        self.journals.get(&id.0).cloned()
+    }
+    fn put_journal(&mut self, j: Journal, _w: &mut dyn Oracle) {
+        self.journals.insert(j.id.0, j);
     }
 }
 

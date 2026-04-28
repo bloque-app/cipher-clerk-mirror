@@ -13,8 +13,8 @@
 //! the prover's witness.
 
 use crate::crypto::{Amount, Blinding};
-use crate::ids::{AccountId, ExternalId, TransferId};
-use crate::types::{Account, Transfer};
+use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
+use crate::types::{Account, Journal, Transfer};
 
 /// What the oracle returns when the kernel asks "what's hidden behind
 /// this amount?" Holds the integer value (so it must be in `[0, 2^64)`
@@ -61,4 +61,13 @@ pub trait LedgerState {
 
     fn transfer_voided(&self, id: &TransferId, o: &mut dyn Oracle) -> bool;
     fn mark_transfer_voided(&mut self, id: &TransferId, o: &mut dyn Oracle);
+
+    /// Read a journal record. Journals are bootstrapped off-kernel —
+    /// the host writes the first journal directly. `CreateAccount`
+    /// events authorize against the journal's `registrar_auth_key`.
+    fn get_journal(&self, id: &JournalId, o: &mut dyn Oracle) -> Option<Journal>;
+
+    /// Persist a journal record. Off-kernel callers use this to
+    /// bootstrap; `apply_account_creations` does not touch journals.
+    fn put_journal(&mut self, j: Journal, o: &mut dyn Oracle);
 }
