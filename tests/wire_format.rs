@@ -17,6 +17,7 @@ fn sample_account() -> Account {
         normal_balance: Direction::Debit,
         balances: [BalancePair::ZERO; Layer::COUNT],
         timestamp: 0,
+        user_data: [0u8; 32],
     }
 }
 
@@ -47,6 +48,7 @@ fn sample_transfer() -> Transfer {
         timestamp: 0,
         entries: alloc::vec![sample_entry()],
         signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     }
 }
 

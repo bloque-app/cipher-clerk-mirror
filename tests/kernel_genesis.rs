@@ -97,6 +97,7 @@ fn fresh_account(journal: JournalId, normal: Direction) -> Account {
         normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT],
         timestamp: 0,
+        user_data: [0u8; 32],
     }
 }
 

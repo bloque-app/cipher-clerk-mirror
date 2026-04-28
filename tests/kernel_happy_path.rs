@@ -130,6 +130,7 @@ fn account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFla
         normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT],
         timestamp: 0,
+        user_data: [0u8; 32],
     }
 }
 
@@ -174,6 +175,7 @@ fn build_signed_transfer(
         external_id: None, correlation_id: tid, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(debit_sk, &msg, &mut OsRng)];
@@ -232,6 +234,7 @@ fn unbalanced_transfer_is_rejected() {
         external_id: None, correlation_id: tid, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
@@ -291,6 +294,7 @@ fn lying_witness_opening_is_rejected() {
         external_id: None, correlation_id: tid, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
@@ -350,6 +354,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
         external_id: None, correlation_id: tid, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];

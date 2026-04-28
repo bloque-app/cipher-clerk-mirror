@@ -279,6 +279,7 @@ fn make_account(journal: JournalId, normal: Direction, flags: AccountFlags) -> (
         id, journal_id: journal, auth_key: pk, ledger: 840, code: 100,
         flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        user_data: [0u8; 32],
     };
     let shadow = ShadowAccount {
         id, journal_id: journal, ledger: 840,
@@ -387,6 +388,7 @@ fn realize(
         timestamp: 0,
         entries,
         signatures: alloc::vec![],
+        user_data: [0u8; 32],
     };
 
     // Sign with each distinct debited account's secret key.
@@ -559,12 +561,14 @@ fn determinism_same_batch_twice_produces_same_state() {
             ledger: 840, code: 100, flags: AccountFlags::NONE,
             normal_balance: Direction::Debit,
             balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+            user_data: [0u8; 32],
         };
         let bob = Account {
             id: AccountId([2u8; 16]), journal_id: journal, auth_key: bob_pk,
             ledger: 840, code: 100, flags: AccountFlags::NONE,
             normal_balance: Direction::Credit,
             balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+            user_data: [0u8; 32],
         };
         let mut state = MemState::default();
         state.accounts.insert(alice.id.0, alice.clone());
@@ -599,6 +603,7 @@ fn determinism_same_batch_twice_produces_same_state() {
             external_id: None, correlation_id: tid, void_of: None,
             flags: TransferFlags::NONE, timestamp: 0,
             entries, signatures: alloc::vec![Signature::ZERO],
+            user_data: [0u8; 32],
         };
         // Build deterministic Schnorr signature for alice over signing msg.
         let msg = signing_message_for(&t).unwrap();

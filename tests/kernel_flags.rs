@@ -94,6 +94,7 @@ fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: Accou
         id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
         ledger: 840, code: 100, flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        user_data: [0u8; 32],
     }
 }
 fn build_transfer(
@@ -119,6 +120,7 @@ fn build_transfer(
         external_id: None, correlation_id: tid, void_of: None,
         flags, timestamp: ts,
         entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(debit_sk, &m, &mut OsRng)];

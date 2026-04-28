@@ -35,6 +35,27 @@ pub struct Account {
     /// One `BalancePair` per `Layer`, indexed by `Layer::as_index()`.
     pub balances: [BalancePair; Layer::COUNT],
     pub timestamp: u64,
+    /// Application-side opaque data the kernel does not interpret.
+    /// Use for secondary indexing, correlation tags, foreign-system
+    /// references, etc. Mirrors TigerBeetle's `user_data_128`.
+    pub user_data: [u8; 32],
+}
+
+impl Default for Account {
+    fn default() -> Self {
+        Self {
+            id: AccountId::ZERO,
+            journal_id: JournalId::ZERO,
+            auth_key: AuthKey([0u8; 32]),
+            ledger: 0,
+            code: 0,
+            flags: AccountFlags::NONE,
+            normal_balance: Direction::Debit,
+            balances: [BalancePair::ZERO; Layer::COUNT],
+            timestamp: 0,
+            user_data: [0u8; 32],
+        }
+    }
 }
 
 impl Account {
@@ -59,7 +80,13 @@ impl Account {
             normal_balance,
             balances: [BalancePair::ZERO; Layer::COUNT],
             timestamp: 0,
+            user_data: [0u8; 32],
         }
+    }
+
+    pub fn with_user_data(mut self, user_data: [u8; 32]) -> Self {
+        self.user_data = user_data;
+        self
     }
 
     pub fn with_flags(mut self, flags: AccountFlags) -> Self {

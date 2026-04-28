@@ -107,6 +107,7 @@ fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: Accou
         id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
         ledger: 840, code: 100, flags, normal_balance: normal,
         balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        user_data: [0u8; 32],
     }
 }
 
@@ -142,6 +143,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         external_id: None, correlation_id: orig_id, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries: orig_entries.clone(), signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&original).unwrap();
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
@@ -166,6 +168,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         external_id: None, correlation_id: void_id, void_of: Some(orig_id),
         flags: TransferFlags::NONE, timestamp: 0,
         entries: void_entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&voider).unwrap();
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
@@ -198,6 +201,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         external_id: None, correlation_id: void2_id, void_of: Some(orig_id),
         flags: TransferFlags::NONE, timestamp: 0,
         entries: void2_entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&double_voider).unwrap();
     double_voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
@@ -235,6 +239,7 @@ fn void_with_mismatched_entries_is_rejected() {
         external_id: None, correlation_id: orig_id, void_of: None,
         flags: TransferFlags::NONE, timestamp: 0,
         entries: orig_entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&original).unwrap();
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
@@ -261,6 +266,7 @@ fn void_with_mismatched_entries_is_rejected() {
         external_id: None, correlation_id: void_id, void_of: Some(orig_id),
         flags: TransferFlags::NONE, timestamp: 0,
         entries: void_entries, signatures: alloc::vec![Signature::ZERO],
+        user_data: [0u8; 32],
     };
     let m = signing_message_for(&voider).unwrap();
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];

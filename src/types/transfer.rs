@@ -46,6 +46,28 @@ pub struct Transfer {
     /// payload covers everything except the signatures and the
     /// (kernel-stamped) timestamps.
     pub signatures: Vec<Signature>,
+    /// Application-side opaque data the kernel does not interpret.
+    /// Mirrors TigerBeetle's `user_data_128`. Useful for correlation
+    /// tags, business-event references, etc.
+    pub user_data: [u8; 32],
+}
+
+impl Default for Transfer {
+    fn default() -> Self {
+        Self {
+            id: TransferId::ZERO,
+            journal_id: JournalId::ZERO,
+            tx_template_id: TxTemplateId::ZERO,
+            external_id: None,
+            correlation_id: TransferId::ZERO,
+            void_of: None,
+            flags: TransferFlags::NONE,
+            timestamp: 0,
+            entries: Vec::new(),
+            signatures: Vec::new(),
+            user_data: [0u8; 32],
+        }
+    }
 }
 
 impl Transfer {
@@ -71,7 +93,13 @@ impl Transfer {
             timestamp: 0,
             entries,
             signatures,
+            user_data: [0u8; 32],
         }
+    }
+
+    pub fn with_user_data(mut self, user_data: [u8; 32]) -> Self {
+        self.user_data = user_data;
+        self
     }
 
     /// Minimal-args alternative to `new`: 3 args, defaults
@@ -124,6 +152,7 @@ impl Transfer {
             void_of: self.void_of,
             flags: self.flags,
             entries: self.entries.clone(),
+            user_data: self.user_data,
         };
         rkyv::to_bytes::<rancor::Error>(&stripped).ok().map(|b| b.to_vec())
     }
@@ -160,6 +189,7 @@ struct TransferSigningView {
     void_of: Option<TransferId>,
     flags: TransferFlags,
     entries: alloc::vec::Vec<Entry>,
+    user_data: [u8; 32],
 }
 
 /// Fluent builder for `Transfer` that minimizes per-entry boilerplate.
@@ -185,6 +215,7 @@ pub struct TransferBuilder {
     void_of: Option<TransferId>,
     flags: TransferFlags,
     entries: alloc::vec::Vec<Entry>,
+    user_data: [u8; 32],
 }
 
 #[cfg(feature = "signing")]
@@ -198,6 +229,7 @@ impl TransferBuilder {
             void_of: None,
             flags: TransferFlags::NONE,
             entries: alloc::vec::Vec::new(),
+            user_data: [0u8; 32],
         }
     }
 
@@ -206,6 +238,7 @@ impl TransferBuilder {
     pub fn external_id(mut self, eid: ExternalId) -> Self { self.external_id = Some(eid); self }
     pub fn voiding(mut self, original: TransferId) -> Self { self.void_of = Some(original); self }
     pub fn flags(mut self, f: TransferFlags) -> Self { self.flags = f; self }
+    pub fn user_data(mut self, ud: [u8; 32]) -> Self { self.user_data = ud; self }
 
     /// Append a debit entry on `account` for `amount` in the given
     /// `layer`. Inherits `account.ledger` and `account.code`.
@@ -247,6 +280,7 @@ impl TransferBuilder {
             timestamp: 0,
             entries: self.entries,
             signatures: alloc::vec::Vec::new(),
+            user_data: self.user_data,
         }
     }
 
