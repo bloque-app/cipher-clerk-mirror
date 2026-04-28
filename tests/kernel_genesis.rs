@@ -162,7 +162,7 @@ fn nonzero_balance_creation_is_rejected() {
     let create = signed_creation(account, &registrar_sk);
 
     let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
-    assert_eq!(results[0].status, EventStatus::OverflowsBalance);
+    assert_eq!(results[0].status, EventStatus::BalancesMustBeZeroOnCreate);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn duplicate_account_id_is_rejected() {
     // Second creation with the same id should be rejected.
     let create2 = signed_creation(account, &registrar_sk);
     let r2 = mini_clerk::apply_account_creations(&mut state, &[create2], &mut oracle, 2);
-    assert_eq!(r2[0].status, EventStatus::ExternalIdAlreadyUsed);
+    assert_eq!(r2[0].status, EventStatus::AccountIdAlreadyExists);
 }
 
 #[test]
@@ -196,5 +196,5 @@ fn creation_in_unknown_journal_is_rejected() {
     let create = signed_creation(account, &registrar_sk);
 
     let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
-    assert_eq!(results[0].status, EventStatus::AccountNotFound);
+    assert_eq!(results[0].status, EventStatus::JournalNotFound);
 }

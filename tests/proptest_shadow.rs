@@ -150,7 +150,7 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
 
     if let Some(orig) = t.void_of {
         if !shadow.transfers.contains(&orig.0) { return EventStatus::TransferNotFound; }
-        if shadow.voided.contains(&orig.0) { return EventStatus::ExternalIdAlreadyUsed; }
+        if shadow.voided.contains(&orig.0) { return EventStatus::TransferAlreadyVoided; }
         // (Mirror check is enforced by the harness at construction time
         // when we generate void transfers; we don't randomize voids here.)
     }

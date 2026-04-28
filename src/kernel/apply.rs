@@ -151,6 +151,14 @@ fn apply_one<L: LedgerState, W: Oracle>(
         return EventStatus::TimestampMustBeZero;
     }
 
+    // ----- transfer-id uniqueness -----
+    // Without this check, a signed transfer with no `external_id` could
+    // be replayed: `state.put_transfer` would overwrite the prior record
+    // but `apply_deltas_to_account` would re-apply, doubling balances.
+    if state.get_transfer(&event.id, oracle).is_some() {
+        return EventStatus::TransferIdAlreadyExists;
+    }
+
     // ----- void semantics -----
     // If this is a void, validate the original transfer exists, isn't
     // already voided, and that this transfer's entries mirror it
@@ -161,7 +169,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
             None => return EventStatus::TransferNotFound,
         };
         if state.transfer_voided(&orig_id, oracle) {
-            return EventStatus::ExternalIdAlreadyUsed; // reuse: "this op was already done"
+            return EventStatus::TransferAlreadyVoided;
         }
         if original.journal_id != event.journal_id {
             return EventStatus::AccountsMustHaveSameJournal;

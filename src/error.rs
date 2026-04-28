@@ -29,6 +29,10 @@ pub enum EventStatus {
     AccountNotFound            = 20,
     TransferNotFound           = 21,
     PendingTransferNotPending  = 22,
+    JournalNotFound            = 23,
+    AccountIdAlreadyExists     = 24,
+    TransferIdAlreadyExists    = 25,
+    TransferAlreadyVoided      = 26,
 
     // ----- cross-field consistency -----
     AccountsMustHaveSameJournal = 40,
@@ -46,6 +50,7 @@ pub enum EventStatus {
     UnbalancedTransfer         = 80,
     BalanceMustNotBeNegative   = 81,
     OverflowsBalance           = 82,
+    BalancesMustBeZeroOnCreate = 87,
     DebitAccountAlreadyClosed  = 83,
     CreditAccountAlreadyClosed = 84,
     // 85, 86 reserved (formerly IssuanceRequires* — issuance is now

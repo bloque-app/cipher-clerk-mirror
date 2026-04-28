@@ -74,19 +74,19 @@ fn apply_one<S: LedgerState, O: Oracle>(
     let zero = BalancePair::ZERO;
     for layer in 0..Layer::COUNT {
         if acct.balances[layer] != zero {
-            return EventStatus::OverflowsBalance;
+            return EventStatus::BalancesMustBeZeroOnCreate;
         }
     }
 
     // ----- existence -----
     if state.get_account(&acct.id, oracle).is_some() {
-        return EventStatus::ExternalIdAlreadyUsed; // reusing the dup-id status
+        return EventStatus::AccountIdAlreadyExists;
     }
 
     // ----- journal lookup + registrar signature -----
     let journal = match state.get_journal(&acct.journal_id, oracle) {
         Some(j) => j,
-        None => return EventStatus::AccountNotFound, // journal not found, repurposing
+        None => return EventStatus::JournalNotFound,
     };
     let msg = match account_signing_msg(acct) {
         Some(m) => m,

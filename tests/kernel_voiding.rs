@@ -202,7 +202,7 @@ fn void_reverses_balance_and_blocks_double_void() {
     let m = signing_message_for(&double_voider).unwrap();
     double_voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
     let r3 = mini_clerk::apply_batch(&mut state, &[double_voider], &mut w, 3_000_000);
-    assert_eq!(r3[0].status, EventStatus::ExternalIdAlreadyUsed);
+    assert_eq!(r3[0].status, EventStatus::TransferAlreadyVoided);
 }
 
 #[test]
