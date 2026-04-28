@@ -2,76 +2,238 @@
 
 A `no_std` Rust core library for a **private double-entry financial ledger**.
 
-You give it transfers, it gives you balanced state transitions. Amounts are
-hidden, balances stay non-negative, transfers are signature-authorized,
-and every accept/reject decision is deterministic and reproducible — the
+You give it signed transfers; it gives you balanced state transitions
+where amounts are hidden, accounts authenticate their own debits, and
+every accept/reject decision is deterministic and reproducible — the
 same code can run on a normal CPU, inside a virtualized execution
 environment (a riscv-ish VM), or as a guest program inside a zkVM that
 re-executes it to produce a proof.
+
+```rust
+use mini_clerk::helpers::{MemLedger, MemOracle};
+use mini_clerk::prelude::*;
+
+let mut ledger = MemLedger::new();
+let mut oracle = MemOracle::new();
+
+let registrar = Keypair::generate();
+let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
+
+let alice_kp = Keypair::generate();
+let bob_kp = Keypair::generate();
+let alice = Account::asset(journal, alice_kp.public, /* USD */ 840, 100);
+let bob   = Account::liability(journal, bob_kp.public, 840, 200);
+mini_clerk::apply_account_creations(
+    &mut ledger,
+    &[CreateAccount::signed(alice.clone(), &registrar.secret),
+      CreateAccount::signed(bob.clone(),   &registrar.secret)],
+    &mut oracle, /* batch seed timestamp */ 500_000);
+
+let amount = oracle.commit(100);
+let transfer = Transfer::builder(journal)
+    .debit(&alice, Layer::Settled, amount)
+    .credit(&bob,  Layer::Settled, amount)
+    .signed_with(&[(&alice, &alice_kp.secret)]);
+
+mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
+```
+
+A runnable version with comments lives in
+[`examples/quickstart.rs`](examples/quickstart.rs); run it with
+`cargo run --features helpers --example quickstart`.
+
+---
 
 ## Why you might want this
 
 | You want… | Why this fits |
 |---|---|
 | **Confidential balances**, but still real double-entry accounting (debits = credits, no money created or destroyed) | Amounts are hidden inside `Amount` values; the kernel checks balance using homomorphic group equations, never plaintext |
-| **Auditable history** with cryptographic guarantees, not just a database log | Append-only: voids are mirror entries, never edits. Every accepted transfer is signature-authorized. State transitions are deterministic and reproducible |
-| **A ledger that runs in unusual places** — embedded VMs, blockchain execution environments, zkVMs | `no_std` + `alloc`-only, no clock, no async, no allocator-clever tricks, all data structures are fixed-width and rkyv-archivable |
-| **Strong invariants without a database** | The library is storage-agnostic: you provide a `LedgerState` impl (in-memory map, Merkle witness, persistent KV — whatever you want), the kernel stays pure |
-| **Optional zk-proof generation** without committing to a specific zkVM | The kernel is a pure function of `(state, events, oracle, time_seed)`. Drop it into RISC Zero, SP1, Stwo, Nexus, etc., to prove correct execution. Or never prove anything at all — works the same |
+| **Auditable, append-only history** with cryptographic guarantees, not just a database log | Voids are forward-mirror entries, never edits. Every accepted transfer is signature-authorized. State transitions are deterministic and reproducible |
+| **A ledger that runs in unusual places** — embedded VMs, blockchain execution environments, zkVMs | `no_std` + `alloc`-only, no clock, no async, no allocator-clever tricks; all data structures are fixed-width and rkyv-archivable |
+| **Strong invariants without committing to a database** | Storage-agnostic: you provide a `LedgerState` impl (in-memory map, Merkle witness, persistent KV) and the kernel stays pure |
+| **Optional zk-proof generation** without committing to a specific zkVM | The kernel is a pure function of `(state, events, oracle, time_seed)`. Drop it into RISC Zero, SP1, Stwo, Nexus, etc., to prove correct execution — or never prove anything; same code |
+
+---
+
+## Glossary
+
+The library uses a small vocabulary borrowed from accounting and from
+ZK-friendly cryptography. If you've seen one but not the other, this is
+the bridge.
+
+### Accounting concepts
+
+- **Ledger** — the whole book. In this library "ledger" appears in two
+  places with two distinct meanings:
+  - `LedgerState` (the trait): the host-supplied storage view holding
+    accounts, transfers, journals, and side indexes. The mutable
+    "world state" the kernel reads and writes.
+  - `Account.ledger: u32` (the field): a *currency or asset class
+    tag*. Two accounts on different `ledger` values cannot transact
+    with each other directly. Mirrors TigerBeetle's `ledger` field;
+    you might use ISO 4217 currency codes (840 for USD, 978 for EUR)
+    or any application-defined tagging scheme.
+- **Journal** — a *named scope* inside which accounts live and
+  transfer to each other. Think of it as one company's books, or one
+  product's books, or a single regulatory boundary. Accounts always
+  belong to a journal, and a transfer's entries must all share the
+  same journal. A journal is just a `Journal { id, registrar_auth_key,
+  code }` record; the registrar is the only party that can authorize
+  new accounts in it.
+- **Account** — the named locus of value. Each account belongs to
+  exactly one journal, declares one `ledger` (currency tag) and one
+  `code` (application-defined sub-type, like "checking" vs "savings"),
+  and tracks balances.
+- **Direction (Debit / Credit)** — the two sides of every entry.
+  Each account also has a `normal_balance` (Debit or Credit) that
+  determines how the non-negativity check is computed. Asset accounts
+  are debit-normal (balance = debits − credits ≥ 0); liability/equity
+  accounts are credit-normal (balance = credits − debits ≥ 0).
+- **Layer (Settled / Pending / Encumbrance)** — a per-account
+  partition of the balance into three sub-balances, each tracked
+  independently. Use `Settled` for normal posted balances, `Pending`
+  for two-phase reservations (card holds, escrow), and `Encumbrance`
+  for budget-style commitments. A transfer can touch multiple layers
+  in one event; each layer balances independently.
+- **Transfer** — one logical operation; carries a list of `Entry`s
+  that together must satisfy double-entry per `(ledger, layer)`.
+  Has an `id`, a `journal_id`, optional `external_id` for
+  idempotency, and one signature per debited account.
+- **Entry** — one line of a transfer: "this account, this layer,
+  this direction, this amount". Multiple entries make up a transfer.
+- **Voiding** — undoing a prior transfer by appending a new transfer
+  whose entries mirror the original's with directions flipped.
+  Never an in-place edit. The kernel rejects double-voids.
+- **Linked chain** — a run of transfers that must commit
+  atomically: contiguous events with the `LINKED` flag set, ending
+  with one event without it. If any fails, all roll back.
+
+### Roles
+
+- **Registrar** — the per-journal authority that signs off on the
+  creation of new accounts in the journal. A `Journal` carries the
+  registrar's public key; `CreateAccount` events are
+  signature-authorized against it. Bootstrap (creating the first
+  registrar / first journal) is off-kernel; everything downstream
+  is kernel-proven.
+- **Account holder** — owns the secret key matching an `Account`'s
+  `auth_key`. Only an account holder can debit their account
+  (a transfer must carry one signature per *distinct debited
+  account*).
+
+### Cryptographic concepts
+
+You don't need to understand any of these to use the library — the
+defaults work and the public API uses plain-language names — but if
+you want to look under the hood:
+
+- **Amount** — a 32-byte value that hides an underlying `u64` integer.
+  Internally a Pedersen commitment over Ristretto255, written
+  `Com(value, blinding) = value·G + blinding·H`. Two amounts with the
+  same value but different blindings are indistinguishable; same value
+  AND same blinding produces identical bytes. Amounts compose
+  homomorphically: `Com(a) + Com(b) = Com(a+b)` as group elements,
+  which is what makes the per-`(ledger, layer)` zero-sum check
+  possible without ever revealing the values.
+- **Blinding** — a random scalar paired with each amount. Without it,
+  hidden values would be guessable by exhaustion. The blinding is
+  effectively the "key" that unlocks an amount's plaintext.
+- **Oracle** — the `Oracle` trait gives the kernel a private port to
+  three things it can't put on the public wire: the integer value
+  behind an `Amount`, Merkle paths into state, and fresh blindings
+  for kernel-derived amounts. On a normal CPU the oracle reads from
+  the actor's local memory; inside a zkVM, from the prover's witness.
+  ZK literature calls this a "witness oracle"; the API name is
+  `Oracle` to keep the term mode-agnostic.
+- **AuthKey / SecretKey / Keypair** — public/secret keys for signing
+  transfers and account creations. Schnorr-on-Ristretto under the
+  hood, with a blake2b challenge. You generate them with
+  `Keypair::generate()`; the secret signs, the public goes on
+  records (auth keys on accounts, registrar keys on journals).
+- **Reveal** — what the oracle hands the kernel: `(value, blinding)`
+  for an amount. The kernel re-derives `value·G + blinding·H` and
+  checks it matches the public commitment, then uses `value` as a
+  `u64` (which automatically bounds it to [0, 2^64)).
+
+---
+
+## Architecture in one paragraph
+
+The kernel is a pure Rust function of `(state, events, oracle, time_seed)`.
+You submit transfers (or account-creation events); the kernel runs the
+double-entry rules over them, verifies signatures, asks the oracle for
+amount openings to do range checks and rolling-balance updates on
+hidden values, stamps deterministic timestamps, and produces an
+`EventResult` per event with a closed-enum `EventStatus`. Storage is
+your problem: you provide a `LedgerState` impl that the kernel
+reads/writes through. The whole thing is `no_std` + `alloc` and never
+calls a clock — the host stamps one timestamp per batch, and the
+kernel derives strictly-monotonic per-event timestamps from it. Because
+the kernel is deterministic and pure, dropping it into a zkVM as a
+guest produces, for free, a proof that "I executed this batch on these
+events in this state and got these results." No prover code lives in
+this crate.
+
+---
 
 ## What's in the box
 
-- **Account** + **Transfer** + **Entry** value types, rkyv-archived for
-  stable wire/Merkle bytes.
-- **Three balance layers** per account (settled, pending, encumbrance) —
-  enough to express card-style holds, escrow, normal posted balances —
-  without bringing in a full state machine.
-- **Per-`(ledger, layer)` zero-sum** invariant: a transfer can touch
-  multiple currencies and layers; each group balances independently.
-- **Linked chains**: contiguous events execute atomically. Any failure
-  rolls back the whole chain.
+- **`Account`** + **`Transfer`** + **`Entry`** + **`Journal`** value
+  types, rkyv-archived for stable wire/Merkle bytes.
+- **Three balance layers** per account: `Settled`, `Pending`,
+  `Encumbrance`.
+- **Per-`(ledger, layer)` zero-sum** invariant: a single transfer can
+  touch multiple currencies and layers; each group balances
+  independently.
+- **Linked chains** for atomic multi-event groups.
 - **Voiding via mirror entries** with double-void protection.
 - **Idempotency** via per-transfer `external_id`.
-- **`BALANCE_MUST_NOT_BE_NEGATIVE`** flag enforces non-negativity through a
-  range check on the post-update net balance commitment.
-- **`CLOSING_DEBIT` / `CLOSING_CREDIT`** for atomically closing an account
-  at the end of its last transfer.
-- **`IMPORTED`** for backfill / replay-from-history with caller-supplied
-  timestamps.
-- **Closed error taxonomy** with a `transient()` classifier so callers
-  can distinguish "retry-safe" from "permanent failure".
+- **`BALANCE_MUST_NOT_BE_NEGATIVE`** account flag enforces
+  non-negativity via a range check on the post-update net balance
+  commitment.
+- **`CLOSING_DEBIT` / `CLOSING_CREDIT`** for atomically closing
+  accounts at the end of their last transfer.
+- **`IMPORTED`** for backfill / replay-from-history with
+  caller-supplied timestamps.
+- **`Keypair`**, **`Transfer::builder(...)`**, **`Account::asset` /
+  `Account::liability`**, **`MemLedger::bootstrap_journal`**, and
+  the `helpers` feature's `MemLedger` / `MemOracle` for
+  prototype-grade plumbing.
+- **Closed error taxonomy** with a `transient()` classifier so
+  callers can distinguish retry-safe failures from permanent ones.
 
 ## What it does not do
 
-- Persistence — you bring storage.
+- Persistence — you bring storage (provide a `LedgerState` impl).
 - Networking — you bring it.
-- Account or journal *creation* — currently a host-side concern; on the
-  roadmap as a kernel-proven event.
-- Generate zk-proofs itself — the kernel is shaped so a host zkVM can,
-  but the prover hookup lives outside this crate.
-- High-level "templates" for composite operations — those compose at the
-  layer above (e.g. as separate actors that emit primitive transfers).
+- Generate zk-proofs itself — the kernel is shaped so a host zkVM can
+  re-execute it and produce one, but the prover hookup lives outside
+  this crate.
+- High-level "templates" for composite operations — those compose at
+  the layer above, e.g. as separate actors that emit primitive
+  transfers.
+- Viewing keys / disclosure proofs (yet) — on the roadmap; the
+  account-with-rolling-commitment shape leaves a clean place to add
+  them.
 
-## Crypto, briefly
+## Cargo features
 
-All crypto is internal to the library. You don't need to understand it
-to use it, but if you want to: amounts are Pedersen commitments over
-Ristretto255, blindings are scalars on the same curve, signatures are
-Schnorr-on-Ristretto with a blake2b challenge. The kernel verifies
-balanced state transitions using the homomorphic property of Pedersen
-commitments. Range and non-negativity are enforced by re-deriving an
-amount's plaintext through an `Oracle` and checking it commits back to
-the same point — no separate range-proof scheme required.
+- *(default)* — `no_std`, `alloc`-only kernel + types. No off-VM
+  helpers, no signing, no in-memory backends.
+- `signing` — adds `Keypair`, `SecretKey`, `Transfer::signed_by`,
+  `CreateAccount::signed`, etc. Requires `std` (pulls in
+  `getrandom`).
+- `helpers` (implies `signing`) — adds `mini_clerk::helpers::MemLedger`
+  and `MemOracle`, plus convenience constructors like
+  `Account::asset` / `Account::liability` and
+  `MemLedger::bootstrap_journal`. Use for tests and prototypes; not
+  for production storage.
 
 ## Status
 
-Pre-1.0. Core kernel, primitives, and 21 tests (including
-shadow-mode property tests that lockstep a plaintext reference
-implementation against the real kernel) are in place. Account/journal
-genesis, viewing keys, and a packaged zkVM guest are next.
-
-## Quick start
-
-See [`examples/quickstart.rs`](examples/quickstart.rs) for a runnable
-example that opens two accounts, posts a balanced transfer, and verifies
-the resulting state.
+Pre-1.0. Core kernel, all v1 transfer-flag semantics, kernel-proven
+genesis (CreateAccount), DevX-clean public API, and 43 tests
+(including shadow-mode and chain-rollback property tests) are in
+place. Viewing keys, multi-asset commitment scheme (ZSA-style), and
+a packaged zkVM guest are deferred to v2.
