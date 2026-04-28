@@ -299,7 +299,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
     }
-    let msg = match transfer_signing_msg(event) {
+    let msg = match event.signing_payload() {
         Some(m) => m,
         None => return EventStatus::InvalidAmount,
     };
@@ -411,7 +411,7 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         return EventStatus::PendingFinalizationMustHaveNoEntries;
     }
     if event.void_of.is_some() {
-        return EventStatus::PendingFinalizationMustHaveNoEntries;
+        return EventStatus::PendingFinalizationMustNotVoid;
     }
     if state.get_transfer(&event.id, oracle).is_some() {
         return EventStatus::TransferIdAlreadyExists;
@@ -444,17 +444,26 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         return EventStatus::TimestampMustBeZero;
     }
 
-    // Collect the pending's distinct accounts and debited subset.
+    // Collect the pending's distinct accounts, plus debited and
+    // credited subsets (preserving first-appearance order).
     let mut distinct: Vec<AccountId> = Vec::new();
     let mut debited: Vec<AccountId> = Vec::new();
+    let mut credited: Vec<AccountId> = Vec::new();
     for e in &pending.entries {
         if !distinct.iter().any(|a| *a == e.account_id) {
             distinct.push(e.account_id);
         }
-        if matches!(e.direction, Direction::Debit)
-            && !debited.iter().any(|a| *a == e.account_id)
-        {
-            debited.push(e.account_id);
+        match e.direction {
+            Direction::Debit => {
+                if !debited.iter().any(|a| *a == e.account_id) {
+                    debited.push(e.account_id);
+                }
+            }
+            Direction::Credit => {
+                if !credited.iter().any(|a| *a == e.account_id) {
+                    credited.push(e.account_id);
+                }
+            }
         }
     }
 
@@ -467,9 +476,22 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     }
     for a in &loaded {
         if a.flags.contains(AccountFlags::CLOSED) {
-            return EventStatus::DebitAccountAlreadyClosed;
+            // Distinguish which side the closed account is on for an
+            // accurate error.
+            if debited.iter().any(|id| *id == a.id) {
+                return EventStatus::DebitAccountAlreadyClosed;
+            }
+            return EventStatus::CreditAccountAlreadyClosed;
         }
     }
+
+    // Note on negativity: finalize doesn't run net-balance checks
+    // because posting only moves value across layers within the same
+    // account (Pending → Settled with directions preserved). If the
+    // pending's deltas were neg-safe at creation (the kernel rejected
+    // them otherwise), the post is also neg-safe — the dr/cr balances
+    // grow on settled and shrink on pending in matching directions,
+    // so neither layer's net can move toward negative.
 
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
@@ -528,53 +550,41 @@ fn apply_finalize_deltas(
     use curve25519_dalek::ristretto::RistrettoPoint;
     use curve25519_dalek::traits::Identity;
 
+    /// Replace `slot` with `f(slot_point, delta)`, or return error.
+    fn update(
+        slot: &mut crate::crypto::Amount,
+        delta: RistrettoPoint,
+        op: impl FnOnce(RistrettoPoint, RistrettoPoint) -> RistrettoPoint,
+    ) -> Result<(), EventStatus> {
+        let old = slot.to_point().unwrap_or_else(RistrettoPoint::identity);
+        *slot = crate::crypto::Amount::from_point(&op(old, delta));
+        Ok(())
+    }
+
+    let pending_layer = Layer::Pending.as_index();
+    let settled_layer = Layer::Settled.as_index();
+
     for e in pending_entries {
-        let acct = match loaded.iter_mut().find(|a| a.id == e.account_id) {
-            Some(a) => a,
-            None => return Err(EventStatus::AccountNotFound),
-        };
-        let pending_layer = Layer::Pending.as_index();
-        let settled_layer = Layer::Settled.as_index();
+        let acct = loaded
+            .iter_mut()
+            .find(|a| a.id == e.account_id)
+            .ok_or(EventStatus::AccountNotFound)?;
         let delta = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
 
-        match e.direction {
-            Direction::Debit => {
-                let old = acct.balances[pending_layer]
-                    .dr
-                    .to_point()
-                    .unwrap_or_else(RistrettoPoint::identity);
-                acct.balances[pending_layer].dr =
-                    crate::crypto::Amount::from_point(&(old - delta));
-            }
-            Direction::Credit => {
-                let old = acct.balances[pending_layer]
-                    .cr
-                    .to_point()
-                    .unwrap_or_else(RistrettoPoint::identity);
-                acct.balances[pending_layer].cr =
-                    crate::crypto::Amount::from_point(&(old - delta));
-            }
-        }
+        // Release from Pending: subtract.
+        let pending_slot = match e.direction {
+            Direction::Debit => &mut acct.balances[pending_layer].dr,
+            Direction::Credit => &mut acct.balances[pending_layer].cr,
+        };
+        update(pending_slot, delta, |a, b| a - b)?;
 
+        // For posts, also apply on Settled with original direction.
         if is_post {
-            match e.direction {
-                Direction::Debit => {
-                    let old = acct.balances[settled_layer]
-                        .dr
-                        .to_point()
-                        .unwrap_or_else(RistrettoPoint::identity);
-                    acct.balances[settled_layer].dr =
-                        crate::crypto::Amount::from_point(&(old + delta));
-                }
-                Direction::Credit => {
-                    let old = acct.balances[settled_layer]
-                        .cr
-                        .to_point()
-                        .unwrap_or_else(RistrettoPoint::identity);
-                    acct.balances[settled_layer].cr =
-                        crate::crypto::Amount::from_point(&(old + delta));
-                }
-            }
+            let settled_slot = match e.direction {
+                Direction::Debit => &mut acct.balances[settled_layer].dr,
+                Direction::Credit => &mut acct.balances[settled_layer].cr,
+            };
+            update(settled_slot, delta, |a, b| a + b)?;
         }
     }
     Ok(())
@@ -615,10 +625,6 @@ fn check_void_mirrors(
         return Err(EventStatus::VoidEntriesMustMirror);
     }
     Ok(())
-}
-
-fn transfer_signing_msg(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
-    t.signing_payload()
 }
 
 /// Compute the bytes a signer must produce a signature over for a

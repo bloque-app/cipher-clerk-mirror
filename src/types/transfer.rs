@@ -1,13 +1,10 @@
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
-#[allow(unused_imports)]
-use rkyv::rancor;
+use rkyv::{rancor, Archive, Deserialize, Serialize};
 
 use crate::crypto::Signature;
 use crate::ids::{ExternalId, JournalId, TransferId, TxTemplateId};
 use crate::types::entry::Entry;
 use crate::types::flags::TransferFlags;
-
 
 
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -227,6 +224,7 @@ pub struct TransferBuilder {
     tx_template_id: TxTemplateId,
     external_id: Option<ExternalId>,
     void_of: Option<TransferId>,
+    pending_id: Option<TransferId>,
     flags: TransferFlags,
     entries: alloc::vec::Vec<Entry>,
     user_data: [u8; 32],
@@ -241,6 +239,7 @@ impl TransferBuilder {
             tx_template_id: TxTemplateId::ZERO,
             external_id: None,
             void_of: None,
+            pending_id: None,
             flags: TransferFlags::NONE,
             entries: alloc::vec::Vec::new(),
             user_data: [0u8; 32],
@@ -251,6 +250,7 @@ impl TransferBuilder {
     pub fn tx_template_id(mut self, id: TxTemplateId) -> Self { self.tx_template_id = id; self }
     pub fn external_id(mut self, eid: ExternalId) -> Self { self.external_id = Some(eid); self }
     pub fn voiding(mut self, original: TransferId) -> Self { self.void_of = Some(original); self }
+    pub fn finalizing(mut self, pending: TransferId) -> Self { self.pending_id = Some(pending); self }
     pub fn flags(mut self, f: TransferFlags) -> Self { self.flags = f; self }
     pub fn user_data(mut self, ud: [u8; 32]) -> Self { self.user_data = ud; self }
 
@@ -290,7 +290,7 @@ impl TransferBuilder {
             external_id: self.external_id,
             correlation_id: self.id,
             void_of: self.void_of,
-            pending_id: None,
+            pending_id: self.pending_id,
             flags: self.flags,
             timestamp: 0,
             entries: self.entries,

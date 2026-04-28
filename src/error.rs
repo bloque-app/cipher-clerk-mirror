@@ -40,6 +40,7 @@ pub enum EventStatus {
     PendingTransferNotMarkedPending = 31,
     PendingFlagRequiresPendingLayer = 32,
     PendingFinalizationMustHaveNoEntries = 33,
+    PendingFinalizationMustNotVoid = 34,
 
     // ----- cross-field consistency -----
     AccountsMustHaveSameJournal = 40,
