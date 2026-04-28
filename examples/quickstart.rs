@@ -10,7 +10,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding};
+use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
@@ -72,12 +72,9 @@ impl Oracle for MemOracle {
 
 fn random_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 
-fn new_keypair() -> (DalekScalar, AuthKey) {
-    let mut buf = [0u8; 64];
-    OsRng.fill_bytes(&mut buf);
-    let sk = DalekScalar::from_bytes_mod_order_wide(&buf);
-    let pk = (&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes();
-    (sk, AuthKey(pk))
+fn new_keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 
 // =================================================================

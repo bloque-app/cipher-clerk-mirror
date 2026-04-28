@@ -17,4 +17,4 @@ pub use scalar::Blinding;
 pub use sig::{verify_signature, AuthKey, Signature, SCHNORR_DOMAIN};
 
 #[cfg(feature = "signing")]
-pub use sig::sign;
+pub use sig::{sign, Keypair, SecretKey};

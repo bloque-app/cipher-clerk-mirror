@@ -55,17 +55,84 @@ pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool
 /// whichever wallet/keymanager owns the secret.
 #[cfg(feature = "signing")]
 pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
-    sk: &DalekScalar,
+    sk: &SecretKey,
     msg: &[u8],
     rng: &mut R,
 ) -> Signature {
+    let sk = sk.0;
     let mut nonce_bytes = [0u8; 64];
     rng.fill_bytes(&mut nonce_bytes);
     let k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
     let big_r = (&k * RISTRETTO_BASEPOINT_TABLE).compress();
-    let pk = (sk * RISTRETTO_BASEPOINT_TABLE).compress();
+    let pk = (&sk * RISTRETTO_BASEPOINT_TABLE).compress();
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[big_r.as_bytes(), pk.as_bytes(), msg]);
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
     let s = k + e * sk;
     Signature { r: big_r.to_bytes(), s: s.to_bytes() }
+}
+
+/// A secret signing key. Constructable in `signing` mode via
+/// `SecretKey::generate` or `SecretKey::from_bytes`.
+///
+/// The library does not store secret keys on-chain — they live in the
+/// caller's wallet/keystore. `SecretKey` is the in-memory handle used
+/// by helpers like `Transfer::signed_by`.
+#[cfg(feature = "signing")]
+#[derive(Clone, Copy)]
+pub struct SecretKey(DalekScalar);
+
+#[cfg(feature = "signing")]
+impl core::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // Don't print the secret. Useful for derive(Debug) in test
+        // structs that hold a SecretKey.
+        f.write_str("SecretKey(<redacted>)")
+    }
+}
+
+#[cfg(feature = "signing")]
+impl SecretKey {
+    /// Draw a fresh secret key from a CSPRNG.
+    pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
+        let mut buf = [0u8; 64];
+        rng.fill_bytes(&mut buf);
+        Self(DalekScalar::from_bytes_mod_order_wide(&buf))
+    }
+
+    /// Build from canonical 32 bytes; returns `None` if non-canonical.
+    pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
+        DalekScalar::from_canonical_bytes(b).into_option().map(Self)
+    }
+
+    /// The matching public key.
+    pub fn public_key(&self) -> AuthKey {
+        let p = (&self.0 * RISTRETTO_BASEPOINT_TABLE).compress();
+        AuthKey(p.to_bytes())
+    }
+
+    /// Sign `msg` with a fresh nonce drawn from `rng`.
+    pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
+        &self,
+        msg: &[u8],
+        rng: &mut R,
+    ) -> Signature {
+        sign(self, msg, rng)
+    }
+}
+
+/// Convenience: a (secret, public) keypair. Most users start here.
+#[cfg(feature = "signing")]
+#[derive(Clone, Copy)]
+pub struct Keypair {
+    pub secret: SecretKey,
+    pub public: AuthKey,
+}
+
+#[cfg(feature = "signing")]
+impl Keypair {
+    pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
+        let secret = SecretKey::generate(rng);
+        let public = secret.public_key();
+        Self { secret, public }
+    }
 }

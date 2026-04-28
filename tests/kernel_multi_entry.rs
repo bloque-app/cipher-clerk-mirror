@@ -14,7 +14,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Signature};
+use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
@@ -65,13 +65,13 @@ fn random_blinding() -> (DalekScalar, Blinding) {
     let s = rand_dalek_scalar();
     (s, Blinding(s.to_bytes()))
 }
-fn keypair() -> (DalekScalar, AuthKey) {
-    let sk = rand_dalek_scalar();
-    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+fn keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 
 /// Add an account to state and return (account, secret-key).
-fn fresh_acct(state: &mut MemState, journal: JournalId, ledger: u32, normal: Direction) -> (Account, DalekScalar) {
+fn fresh_acct(state: &mut MemState, journal: JournalId, ledger: u32, normal: Direction) -> (Account, SecretKey) {
     let (sk, auth) = keypair();
     let a = Account::new(AccountId(rand_id_16()), journal, auth, ledger, 100, normal);
     let mut o = TestOracle::default();

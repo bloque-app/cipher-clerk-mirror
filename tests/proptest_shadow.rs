@@ -22,7 +22,7 @@ use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
@@ -98,7 +98,7 @@ struct ShadowAccount {
     id: AccountId,
     journal_id: JournalId,
     ledger: u32,
-    spend_sk: DalekScalar,
+    spend_sk: SecretKey,
     auth_key: AuthKey,
     flags: AccountFlags,
     normal_balance: Direction,
@@ -267,9 +267,9 @@ fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
 fn rand_id_32() -> [u8; 32] { let mut b = [0u8; 32]; OsRng.fill_bytes(&mut b); b }
-fn keypair() -> (DalekScalar, AuthKey) {
-    let sk = rand_scalar();
-    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+fn keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 
 fn make_account(journal: JournalId, normal: Direction, flags: AccountFlags) -> (Account, ShadowAccount) {

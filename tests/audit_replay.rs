@@ -13,7 +13,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Signature};
+use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
@@ -60,9 +60,9 @@ fn rand_dalek_scalar() -> DalekScalar {
     let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
-fn keypair() -> (DalekScalar, AuthKey) {
-    let sk = rand_dalek_scalar();
-    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+fn keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 
 #[test]

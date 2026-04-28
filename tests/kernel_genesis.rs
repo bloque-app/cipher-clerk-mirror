@@ -13,7 +13,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, AuthKey, Signature};
+use mini_clerk::crypto::{sign, AuthKey, Keypair, SecretKey, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
 use mini_clerk::kernel::create_account::signing_message_for;
@@ -80,9 +80,9 @@ fn rand_scalar() -> DalekScalar {
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
-fn keypair() -> (DalekScalar, AuthKey) {
-    let sk = rand_scalar();
-    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+fn keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 
 fn fresh_account(journal: JournalId, normal: Direction) -> Account {
@@ -100,7 +100,7 @@ fn fresh_account(journal: JournalId, normal: Direction) -> Account {
     }
 }
 
-fn signed_creation(account: Account, registrar_sk: &DalekScalar) -> CreateAccount {
+fn signed_creation(account: Account, registrar_sk: &SecretKey) -> CreateAccount {
     let msg = signing_message_for(&account).expect("encode signing payload");
     let sig = sign(registrar_sk, &msg, &mut OsRng);
     CreateAccount { account, signature: sig }

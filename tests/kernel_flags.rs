@@ -11,7 +11,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Signature};
+use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
 use mini_clerk::error::EventStatus;
 use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use mini_clerk::kernel::apply::signing_message_for;
@@ -85,9 +85,9 @@ fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
 fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
-fn keypair() -> (DalekScalar, AuthKey) {
-    let sk = rand_scalar();
-    (sk, AuthKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+fn keypair() -> (SecretKey, AuthKey) {
+    let kp = Keypair::generate(&mut OsRng);
+    (kp.secret, kp.public)
 }
 fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
     Account {
@@ -98,7 +98,7 @@ fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: Accou
 }
 fn build_transfer(
     journal: JournalId, debit_acct: AccountId, credit_acct: AccountId,
-    amount: u64, debit_sk: &DalekScalar, flags: TransferFlags, ts: u64,
+    amount: u64, debit_sk: &SecretKey, flags: TransferFlags, ts: u64,
     witness: &mut TestOracle,
 ) -> Transfer {
     let r = rand_scalar();
