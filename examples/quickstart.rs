@@ -33,21 +33,15 @@ fn main() {
         CreateAccount::signed(bob.clone(),   &registrar.secret),
     ];
     let r = mini_clerk::apply_account_creations(&mut ledger, &creates, &mut oracle, 500_000);
-    for status in &r { assert_eq!(status.status, EventStatus::Created); }
+    for s in &r { assert_eq!(s.status, EventStatus::Created); }
     println!("opened two accounts: alice (asset) and bob (liability)");
 
-    // ----- build a balanced transfer -----
-    // oracle.commit(value) builds an Amount AND records its opening so
-    // the kernel can later reveal it. Same Amount on both entries
-    // makes zero-sum trivially hold.
+    // ----- build & sign a balanced transfer -----
     let amount = oracle.commit(100);
-    let tx_id = TransferId::random();
-    let entries = vec![
-        Entry::debit(EntryId::random(), tx_id, journal_id, alice.id, Layer::Settled, amount, 840, 100),
-        Entry::credit(EntryId::random(), tx_id, journal_id, bob.id, Layer::Settled, amount, 840, 200),
-    ];
-    let transfer = Transfer::draft(tx_id, journal_id, entries)
-        .signed_by(&[&alice_kp.secret]);
+    let transfer = Transfer::builder(journal_id)
+        .debit(&alice, Layer::Settled, amount)
+        .credit(&bob,  Layer::Settled, amount)
+        .signed_with(&[(&alice, &alice_kp.secret)]);
 
     // ----- apply -----
     let results = mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);

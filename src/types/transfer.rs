@@ -101,6 +101,15 @@ impl Transfer {
         self
     }
 
+    /// Start a `TransferBuilder`. The simplest way to construct a
+    /// transfer: pulls journal/ledger/code from the accounts you debit
+    /// and credit, generates IDs as needed, and auto-orders signatures
+    /// by first-appearance of debited account.
+    #[cfg(feature = "signing")]
+    pub fn builder(journal_id: JournalId) -> TransferBuilder {
+        TransferBuilder::new(journal_id)
+    }
+
     /// Bytes covered by each spend signature: the rkyv archive of the
     /// transfer's structural fields, with `signatures` and the
     /// kernel-stamped timestamps deliberately excluded. This is what
@@ -151,4 +160,127 @@ struct TransferSigningView {
     void_of: Option<TransferId>,
     flags: TransferFlags,
     entries: alloc::vec::Vec<Entry>,
+}
+
+/// Fluent builder for `Transfer` that minimizes per-entry boilerplate.
+///
+/// Usage:
+/// ```ignore
+/// let t = Transfer::builder(journal_id)
+///     .debit(&alice, Layer::Settled, amount)
+///     .credit(&bob,  Layer::Settled, amount)
+///     .signed_by(&[&alice_kp.secret]);
+/// ```
+///
+/// Per-entry boilerplate (`transfer_id`, `journal_id`, `ledger`,
+/// `code`, `EntryId`) is pulled from the builder and the touched
+/// `Account`. The transfer's `id` defaults to a random
+/// `TransferId::random()`; override with `.id(...)`.
+#[cfg(feature = "signing")]
+pub struct TransferBuilder {
+    id: TransferId,
+    journal_id: JournalId,
+    tx_template_id: TxTemplateId,
+    external_id: Option<ExternalId>,
+    void_of: Option<TransferId>,
+    flags: TransferFlags,
+    entries: alloc::vec::Vec<Entry>,
+}
+
+#[cfg(feature = "signing")]
+impl TransferBuilder {
+    pub fn new(journal_id: JournalId) -> Self {
+        Self {
+            id: TransferId::random(),
+            journal_id,
+            tx_template_id: TxTemplateId::ZERO,
+            external_id: None,
+            void_of: None,
+            flags: TransferFlags::NONE,
+            entries: alloc::vec::Vec::new(),
+        }
+    }
+
+    pub fn id(mut self, id: TransferId) -> Self { self.id = id; self }
+    pub fn tx_template_id(mut self, id: TxTemplateId) -> Self { self.tx_template_id = id; self }
+    pub fn external_id(mut self, eid: ExternalId) -> Self { self.external_id = Some(eid); self }
+    pub fn voiding(mut self, original: TransferId) -> Self { self.void_of = Some(original); self }
+    pub fn flags(mut self, f: TransferFlags) -> Self { self.flags = f; self }
+
+    /// Append a debit entry on `account` for `amount` in the given
+    /// `layer`. Inherits `account.ledger` and `account.code`.
+    pub fn debit(mut self, account: &crate::types::Account, layer: crate::types::Layer, amount: crate::crypto::Amount) -> Self {
+        self.entries.push(Entry::debit(
+            crate::ids::EntryId::random(), self.id, self.journal_id,
+            account.id, layer, amount, account.ledger, account.code,
+        ));
+        self
+    }
+
+    /// Append a credit entry. Symmetric to `debit`.
+    pub fn credit(mut self, account: &crate::types::Account, layer: crate::types::Layer, amount: crate::crypto::Amount) -> Self {
+        self.entries.push(Entry::credit(
+            crate::ids::EntryId::random(), self.id, self.journal_id,
+            account.id, layer, amount, account.ledger, account.code,
+        ));
+        self
+    }
+
+    /// Append an entry built externally (e.g. for void transfers that
+    /// must mirror an original's exact entries).
+    pub fn entry(mut self, e: Entry) -> Self {
+        self.entries.push(e);
+        self
+    }
+
+    /// Finalize as an unsigned `Transfer`. Use `.signed_by(...)`
+    /// instead unless you're constructing test fixtures.
+    pub fn build_unsigned(self) -> Transfer {
+        Transfer {
+            id: self.id,
+            journal_id: self.journal_id,
+            tx_template_id: self.tx_template_id,
+            external_id: self.external_id,
+            correlation_id: self.id,
+            void_of: self.void_of,
+            flags: self.flags,
+            timestamp: 0,
+            entries: self.entries,
+            signatures: alloc::vec::Vec::new(),
+        }
+    }
+
+    /// Finalize and sign. `keys` must be in the order matching
+    /// first-appearance of distinct debited accounts in the entries
+    /// (the same convention the kernel uses on verification).
+    pub fn signed_by(self, keys: &[&crate::crypto::SecretKey]) -> Transfer {
+        self.build_unsigned().signed_by(keys)
+    }
+
+    /// Convenience: pass `(account, secret_key)` pairs. The builder
+    /// looks up the right key for each debited account by id, so
+    /// callers don't have to remember the first-appearance ordering.
+    pub fn signed_with(self, signers: &[(&crate::types::Account, &crate::crypto::SecretKey)]) -> Transfer {
+        let t = self.build_unsigned();
+        // Find distinct debited account ids in first-appearance order,
+        // then look up each in `signers`.
+        let mut debited_ids: alloc::vec::Vec<crate::ids::AccountId> = alloc::vec::Vec::new();
+        for e in &t.entries {
+            if matches!(e.direction, crate::types::Direction::Debit)
+                && !debited_ids.iter().any(|a| *a == e.account_id) {
+                debited_ids.push(e.account_id);
+            }
+        }
+        let keys: alloc::vec::Vec<&crate::crypto::SecretKey> = debited_ids
+            .iter()
+            .map(|id| {
+                signers
+                    .iter()
+                    .find(|(a, _)| a.id == *id)
+                    .map(|(_, sk)| *sk)
+                    .expect("no SecretKey provided for a debited account")
+            })
+            .collect();
+        t.signed_by(&keys)
+    }
 }

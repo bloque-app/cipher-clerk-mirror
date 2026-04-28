@@ -20,3 +20,6 @@ pub use crate::kernel::CreateAccount;
 
 #[cfg(feature = "signing")]
 pub use crate::crypto::{Keypair, SecretKey};
+
+#[cfg(feature = "signing")]
+pub use crate::types::transfer::TransferBuilder;
