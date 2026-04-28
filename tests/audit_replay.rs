@@ -91,10 +91,7 @@ fn duplicate_transfer_id_is_rejected_on_replay() {
         Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, amount, 840, 100),
         Entry::credit(EntryId(rand_id_16()), tid, journal, bob.id, Layer::Settled, amount, 840, 100),
     ];
-    let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO],
-    );
+    let mut t = Transfer::new(tid, journal, TxTemplateId(rand_id_16()), entries, vec![Signature::ZERO]);
     let msg = signing_message_for(&t).unwrap();
     t.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
 

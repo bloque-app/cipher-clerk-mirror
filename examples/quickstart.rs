@@ -46,9 +46,8 @@ fn main() {
         Entry::debit(EntryId::random(), tx_id, journal_id, alice.id, Layer::Settled, amount, 840, 100),
         Entry::credit(EntryId::random(), tx_id, journal_id, bob.id, Layer::Settled, amount, 840, 200),
     ];
-    let transfer = Transfer::new(
-        tx_id, journal_id, TxTemplateId::random(), entries, vec![],
-    ).signed_by(&[&alice_kp.secret]);
+    let transfer = Transfer::draft(tx_id, journal_id, entries)
+        .signed_by(&[&alice_kp.secret]);
 
     // ----- apply -----
     let results = mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);

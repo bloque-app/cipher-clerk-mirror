@@ -51,8 +51,8 @@ pub struct Transfer {
 impl Transfer {
     /// Start a new transfer with default-empty optional fields. Pass
     /// `entries` and `signatures` separately; populate signatures with
-    /// `Signature::ZERO` placeholders, then call `signing_message_for`
-    /// and replace them.
+    /// `Signature::ZERO` placeholders and use `signed_by` later, or
+    /// pass real signatures directly.
     pub fn new(
         id: TransferId,
         journal_id: JournalId,
@@ -72,6 +72,18 @@ impl Transfer {
             entries,
             signatures,
         }
+    }
+
+    /// Minimal-args alternative to `new`: 3 args, defaults
+    /// `tx_template_id` to ZERO and `signatures` to empty (use
+    /// `signed_by` to fill them). Builder setters cover the rest.
+    pub fn draft(id: TransferId, journal_id: JournalId, entries: Vec<Entry>) -> Self {
+        Self::new(id, journal_id, TxTemplateId::ZERO, entries, Vec::new())
+    }
+
+    pub fn with_tx_template_id(mut self, id: TxTemplateId) -> Self {
+        self.tx_template_id = id;
+        self
     }
 
     pub fn with_external_id(mut self, eid: ExternalId) -> Self {
