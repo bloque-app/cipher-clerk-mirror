@@ -59,12 +59,12 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     msg: &[u8],
     rng: &mut R,
 ) -> Signature {
-    let sk = sk.0;
+    let sk = &sk.0;
     let mut nonce_bytes = [0u8; 64];
     rng.fill_bytes(&mut nonce_bytes);
     let k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
     let big_r = (&k * RISTRETTO_BASEPOINT_TABLE).compress();
-    let pk = (&sk * RISTRETTO_BASEPOINT_TABLE).compress();
+    let pk = (sk * RISTRETTO_BASEPOINT_TABLE).compress();
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[big_r.as_bytes(), pk.as_bytes(), msg]);
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
     let s = k + e * sk;
@@ -77,9 +77,22 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
 /// The library does not store secret keys on-chain — they live in the
 /// caller's wallet/keystore. `SecretKey` is the in-memory handle used
 /// by helpers like `Transfer::signed_by`.
+///
+/// `SecretKey` is deliberately *not* `Copy` (so passing it around takes
+/// explicit `clone()` calls) and zeros its memory on drop. The
+/// matching public key derives from `public_key()` and can be cloned
+/// freely.
 #[cfg(feature = "signing")]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SecretKey(DalekScalar);
+
+#[cfg(feature = "signing")]
+impl Drop for SecretKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
 
 #[cfg(feature = "signing")]
 impl core::fmt::Debug for SecretKey {
@@ -110,6 +123,13 @@ impl SecretKey {
         AuthKey(p.to_bytes())
     }
 
+    /// Build a `Keypair` from this secret. Convenience over `Keypair {
+    /// secret: self, public: self.public_key() }`.
+    pub fn into_keypair(self) -> Keypair {
+        let public = self.public_key();
+        Keypair { secret: self, public }
+    }
+
     /// Sign `msg` with a fresh nonce drawn from `rng`.
     pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
         &self,
@@ -121,8 +141,10 @@ impl SecretKey {
 }
 
 /// Convenience: a (secret, public) keypair. Most users start here.
+/// Not `Copy` (its `SecretKey` field isn't); use `kp.secret.clone()`
+/// or pass `&kp.secret` if you need to share without consuming.
 #[cfg(feature = "signing")]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Keypair {
     pub secret: SecretKey,
     pub public: AuthKey,
