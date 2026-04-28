@@ -1,0 +1,216 @@
+//! CLOSING_DEBIT / CLOSING_CREDIT flags and IMPORTED timestamps.
+//!
+//! Run with `cargo test --features signing`.
+
+#![cfg(feature = "signing")]
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+use curve25519_dalek::scalar::Scalar as DalekScalar;
+use rand_core::{OsRng, RngCore};
+
+use mini_clerk::crypto::{pedersen_h, sign_schnorr, Commit, PubKey, Scalar, Signature};
+use mini_clerk::error::EventStatus;
+use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use mini_clerk::kernel::apply::signing_message_for;
+use mini_clerk::state::{AmountOpening, LedgerState, MerklePath, Witness};
+use mini_clerk::types::{
+    Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
+};
+
+#[derive(Default)]
+struct MemState {
+    accounts: BTreeMap<[u8; 16], Account>,
+    transfers: BTreeMap<[u8; 16], Transfer>,
+    external_ids: alloc::collections::BTreeSet<[u8; 32]>,
+    voided: alloc::collections::BTreeSet<[u8; 16]>,
+}
+impl LedgerState for MemState {
+    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn get_account(&self, id: &AccountId, _w: &mut dyn Witness) -> Option<Account> {
+        self.accounts.get(&id.0).cloned()
+    }
+    fn put_account(&mut self, a: Account, _w: &mut dyn Witness) { self.accounts.insert(a.id.0, a); }
+    fn get_transfer(&self, id: &TransferId, _w: &mut dyn Witness) -> Option<Transfer> {
+        self.transfers.get(&id.0).cloned()
+    }
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Witness) { self.transfers.insert(t.id.0, t); }
+    fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Witness) -> bool {
+        self.external_ids.contains(&eid.0)
+    }
+    fn mark_external_id(&mut self, eid: &ExternalId, _w: &mut dyn Witness) {
+        self.external_ids.insert(eid.0);
+    }
+    fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Witness) -> bool {
+        self.voided.contains(&id.0)
+    }
+    fn mark_transfer_voided(&mut self, id: &TransferId, _w: &mut dyn Witness) {
+        self.voided.insert(id.0);
+    }
+}
+
+#[derive(Default)]
+struct TestWitness { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
+impl TestWitness {
+    fn record(&mut self, c: &Commit, value: u64, blinding: DalekScalar) {
+        self.openings.insert(c.0, (value, blinding));
+    }
+}
+impl Witness for TestWitness {
+    fn open_amount(&mut self, c: &Commit) -> AmountOpening {
+        let (v, b) = self.openings.get(&c.0).copied().expect("missing opening");
+        let mut bits = [0u8; 64];
+        for i in 0..64 { bits[i] = ((v >> i) & 1) as u8; }
+        AmountOpening { bits, blinding: Scalar(b.to_bytes()) }
+    }
+    fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
+        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+    }
+    fn next_blinding(&mut self) -> Scalar { Scalar::ZERO }
+}
+
+fn rand_scalar() -> DalekScalar {
+    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    DalekScalar::from_bytes_mod_order_wide(&buf)
+}
+fn commit_to(value: u64, blinding: &DalekScalar) -> Commit {
+    let v = DalekScalar::from(value);
+    Commit::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
+}
+fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn keypair() -> (DalekScalar, PubKey) {
+    let sk = rand_scalar();
+    (sk, PubKey((&sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes()))
+}
+fn make_account(journal: JournalId, pk: PubKey, normal: Direction, flags: AccountFlags) -> Account {
+    Account {
+        id: AccountId(rand_id_16()), journal_id: journal, spend_pk: pk,
+        ledger: 840, code: 100, flags, normal_balance: normal,
+        balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+    }
+}
+fn build_transfer(
+    journal: JournalId, debit_acct: AccountId, credit_acct: AccountId,
+    amount: u64, debit_sk: &DalekScalar, flags: TransferFlags, ts: u64,
+    witness: &mut TestWitness,
+) -> Transfer {
+    let r = rand_scalar();
+    let c = commit_to(amount, &r);
+    witness.record(&c, amount, r);
+    let tid = TransferId(rand_id_16());
+    let entries = alloc::vec![
+        Entry { id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
+                account_id: debit_acct, direction: Direction::Debit, layer: Layer::Settled,
+                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry { id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
+                account_id: credit_acct, direction: Direction::Credit, layer: Layer::Settled,
+                amount: c, ledger: 840, code: 100, timestamp: 0 },
+    ];
+    let mut t = Transfer {
+        id: tid, journal_id: journal,
+        tx_template_id: TxTemplateId(rand_id_16()),
+        external_id: None, correlation_id: tid, void_of: None,
+        flags, timestamp: ts,
+        entries, signatures: alloc::vec![Signature::ZERO],
+    };
+    let m = signing_message_for(&t).unwrap();
+    t.signatures = alloc::vec![sign_schnorr(debit_sk, &m, &mut OsRng)];
+    t
+}
+
+#[test]
+fn closing_debit_marks_account_closed_after_transfer() {
+    let mut state = MemState::default();
+    let journal = JournalId(rand_id_16());
+    let (alice_sk, alice_pk) = keypair();
+    let (_, bob_pk) = keypair();
+    let alice = make_account(journal, alice_pk, Direction::Debit, AccountFlags::NONE);
+    let bob = make_account(journal, bob_pk, Direction::Credit, AccountFlags::NONE);
+    state.accounts.insert(alice.id.0, alice.clone());
+    state.accounts.insert(bob.id.0, bob.clone());
+
+    let mut w = TestWitness::default();
+    let t = build_transfer(
+        journal, alice.id, bob.id, 100, &alice_sk,
+        TransferFlags::CLOSING_DEBIT, 0, &mut w,
+    );
+    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+    assert!(state.accounts[&alice.id.0].flags.contains(AccountFlags::CLOSED));
+    assert!(!state.accounts[&bob.id.0].flags.contains(AccountFlags::CLOSED));
+}
+
+#[test]
+fn transfer_on_closed_account_is_rejected() {
+    let mut state = MemState::default();
+    let journal = JournalId(rand_id_16());
+    let (alice_sk, alice_pk) = keypair();
+    let (_, bob_pk) = keypair();
+    let alice = make_account(journal, alice_pk, Direction::Debit, AccountFlags::CLOSED);
+    let bob = make_account(journal, bob_pk, Direction::Credit, AccountFlags::NONE);
+    state.accounts.insert(alice.id.0, alice.clone());
+    state.accounts.insert(bob.id.0, bob.clone());
+
+    let mut w = TestWitness::default();
+    let t = build_transfer(
+        journal, alice.id, bob.id, 100, &alice_sk,
+        TransferFlags::NONE, 0, &mut w,
+    );
+    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::DebitAccountAlreadyClosed);
+}
+
+#[test]
+fn imported_uses_caller_timestamp_and_must_postdate_account() {
+    let mut state = MemState::default();
+    let journal = JournalId(rand_id_16());
+    let (alice_sk, alice_pk) = keypair();
+    let (_, bob_pk) = keypair();
+    let mut alice = make_account(journal, alice_pk, Direction::Debit, AccountFlags::NONE);
+    alice.timestamp = 5_000;
+    let bob = make_account(journal, bob_pk, Direction::Credit, AccountFlags::NONE);
+    state.accounts.insert(alice.id.0, alice.clone());
+    state.accounts.insert(bob.id.0, bob.clone());
+
+    let mut w = TestWitness::default();
+
+    // Backdated below alice's timestamp -> reject.
+    let t_bad = build_transfer(
+        journal, alice.id, bob.id, 10, &alice_sk,
+        TransferFlags::IMPORTED, 4_000, &mut w,
+    );
+    let r = mini_clerk::apply_batch(&mut state, &[t_bad], &mut w, 9_999_999);
+    assert_eq!(r[0].status, EventStatus::ImportedTimestampMustPostdateAccount);
+
+    // Postdates alice -> succeeds, kernel uses caller's 7_000 instead of
+    // deriving from the batch seed.
+    let t_ok = build_transfer(
+        journal, alice.id, bob.id, 10, &alice_sk,
+        TransferFlags::IMPORTED, 7_000, &mut w,
+    );
+    let r2 = mini_clerk::apply_batch(&mut state, &[t_ok], &mut w, 9_999_999);
+    assert_eq!(r2[0].status, EventStatus::Created);
+    assert_eq!(r2[0].timestamp, 7_000);
+}
+
+#[test]
+fn imported_with_zero_timestamp_is_rejected() {
+    let mut state = MemState::default();
+    let journal = JournalId(rand_id_16());
+    let (alice_sk, alice_pk) = keypair();
+    let (_, bob_pk) = keypair();
+    let alice = make_account(journal, alice_pk, Direction::Debit, AccountFlags::NONE);
+    let bob = make_account(journal, bob_pk, Direction::Credit, AccountFlags::NONE);
+    state.accounts.insert(alice.id.0, alice.clone());
+    state.accounts.insert(bob.id.0, bob.clone());
+
+    let mut w = TestWitness::default();
+    let t = build_transfer(
+        journal, alice.id, bob.id, 10, &alice_sk,
+        TransferFlags::IMPORTED, 0, &mut w,
+    );
+    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::TimestampMustBeZero);
+}

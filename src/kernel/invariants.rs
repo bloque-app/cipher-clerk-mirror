@@ -105,27 +105,15 @@ pub fn net_balance_points(
     Ok(out)
 }
 
-/// Reject if either touched account is closed and not being reopened by
-/// this transfer's closing flags.
-pub fn check_not_closed(
-    account: &Account,
-    side: Direction,
-    closing_debit: bool,
-    closing_credit: bool,
-) -> Result<(), EventStatus> {
+/// Reject if the account is CLOSED. (Once closed, an account cannot
+/// transact again. The TransferFlags::CLOSING_* path goes the other way:
+/// it _sets_ CLOSED at the end of a successful transfer.)
+pub fn check_not_closed(account: &Account, side: Direction) -> Result<(), EventStatus> {
     if !account.flags.contains(AccountFlags::CLOSED) {
         return Ok(());
     }
-    let reopened = match side {
-        Direction::Debit => closing_debit,
-        Direction::Credit => closing_credit,
-    };
-    if reopened {
-        Ok(())
-    } else {
-        Err(match side {
-            Direction::Debit => EventStatus::DebitAccountAlreadyClosed,
-            Direction::Credit => EventStatus::CreditAccountAlreadyClosed,
-        })
-    }
+    Err(match side {
+        Direction::Debit => EventStatus::DebitAccountAlreadyClosed,
+        Direction::Credit => EventStatus::CreditAccountAlreadyClosed,
+    })
 }

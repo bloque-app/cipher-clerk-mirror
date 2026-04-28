@@ -14,7 +14,7 @@ use crate::crypto::{PubKey, Signature};
 use crate::error::{EventResult, EventStatus};
 use crate::ids::AccountId;
 use crate::state::{LedgerState, Witness};
-use crate::types::{Direction, Transfer, TransferFlags};
+use crate::types::{AccountFlags, Direction, Transfer, TransferFlags};
 
 use super::invariants::{
     apply_deltas_to_account, check_not_closed, check_zero_sum, net_balance_points,
@@ -35,6 +35,7 @@ pub fn apply_batch<S: LedgerState, W: Witness>(
 ) -> Vec<EventResult> {
     let n = events.len() as u64;
     let mut out: Vec<EventResult> = Vec::with_capacity(events.len());
+    let _ = n; // referenced inside process_chain via closure param
 
     let mut i = 0usize;
     while i < events.len() {
@@ -83,9 +84,15 @@ fn process_chain<S: LedgerState, W: Witness>(
 
     for k in start..=end_inclusive {
         let event = &events[k];
-        let event_ts = batch_seed_timestamp
-            .saturating_sub(n)
-            .saturating_add(k as u64 + 1);
+        // IMPORTED transfers carry their own timestamp; otherwise derive
+        // strictly-monotonic per-event timestamps from the batch seed.
+        let event_ts = if event.flags.contains(TransferFlags::IMPORTED) {
+            event.timestamp
+        } else {
+            batch_seed_timestamp
+                .saturating_sub(n)
+                .saturating_add(k as u64 + 1)
+        };
 
         let result = if chain_failed {
             EventResult { timestamp: 0, status: EventStatus::LinkedEventFailed }
@@ -137,13 +144,13 @@ fn apply_one<L: LedgerState, W: Witness>(
     if event.entries.is_empty() {
         return EventStatus::EntriesMustNotBeEmpty;
     }
-    if !event.flags.contains(TransferFlags::IMPORTED) && event.timestamp != 0 {
+    let imported = event.flags.contains(TransferFlags::IMPORTED);
+    if !imported && event.timestamp != 0 {
         return EventStatus::TimestampMustBeZero;
     }
-
-    // Features still deferred.
-    if event.flags.contains(TransferFlags::IMPORTED) {
-        return EventStatus::IssuanceRequiresIssuerFlag;
+    if imported && event.timestamp == 0 {
+        // IMPORTED requires a real caller-supplied timestamp.
+        return EventStatus::TimestampMustBeZero;
     }
 
     // ----- void semantics -----
@@ -225,6 +232,7 @@ fn apply_one<L: LedgerState, W: Witness>(
 
     // ----- closure check, collect debited accounts (signing key set) -----
     let mut debited: Vec<&crate::types::Account> = Vec::new();
+    let mut credited: Vec<crate::ids::AccountId> = Vec::new();
     for e in &event.entries {
         let acct = loaded
             .iter()
@@ -232,7 +240,7 @@ fn apply_one<L: LedgerState, W: Witness>(
             .expect("loaded above");
         match e.direction {
             Direction::Debit => {
-                if let Err(s) = check_not_closed(acct, Direction::Debit, false, false) {
+                if let Err(s) = check_not_closed(acct, Direction::Debit) {
                     return s;
                 }
                 if !debited.iter().any(|a| a.id == acct.id) {
@@ -240,8 +248,11 @@ fn apply_one<L: LedgerState, W: Witness>(
                 }
             }
             Direction::Credit => {
-                if let Err(s) = check_not_closed(acct, Direction::Credit, false, false) {
+                if let Err(s) = check_not_closed(acct, Direction::Credit) {
                     return s;
+                }
+                if !credited.iter().any(|id| *id == acct.id) {
+                    credited.push(acct.id);
                 }
             }
         }
@@ -260,6 +271,21 @@ fn apply_one<L: LedgerState, W: Witness>(
             return s;
         }
     }
+
+    // ----- IMPORTED timestamp must postdate every touched account -----
+    if imported {
+        for a in &loaded {
+            if event.timestamp <= a.timestamp {
+                return EventStatus::ImportedTimestampMustPostdateAccount;
+            }
+        }
+    }
+
+    // Snapshot debited / credited account ids before we lose the &Account
+    // borrows by mutating loaded for balance updates.
+    let debited_ids: Vec<crate::ids::AccountId> =
+        debited.iter().map(|a| a.id).collect();
+    let credited_ids = credited;
 
     // ----- apply rolling balance updates -----
     let mut touched_per_account: Vec<(usize, [bool; crate::types::Layer::COUNT])> =
@@ -287,6 +313,22 @@ fn apply_one<L: LedgerState, W: Witness>(
         for (_layer, net_commit) in nets {
             if open_and_check(&net_commit, witness).is_err() {
                 return EventStatus::BalanceMustNotBeNegative;
+            }
+        }
+    }
+
+    // ----- atomic CLOSING side-effects -----
+    if event.flags.contains(TransferFlags::CLOSING_DEBIT) {
+        for id in &debited_ids {
+            if let Some(a) = loaded.iter_mut().find(|a| a.id == *id) {
+                a.flags = a.flags | AccountFlags::CLOSED;
+            }
+        }
+    }
+    if event.flags.contains(TransferFlags::CLOSING_CREDIT) {
+        for id in &credited_ids {
+            if let Some(a) = loaded.iter_mut().find(|a| a.id == *id) {
+                a.flags = a.flags | AccountFlags::CLOSED;
             }
         }
     }

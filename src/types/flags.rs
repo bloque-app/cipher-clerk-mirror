@@ -66,9 +66,11 @@ impl TransferFlags {
     pub const IMPORTED:       Self = Self(1 << 1);
     // Bit 2 reserved (was ISSUANCE before we decided issuance is just an
     // account-flag opt-out from the negativity check, no transfer-flag needed).
-    /// Atomically clears `CLOSED` on the debit account as part of this transfer.
+    /// Atomically sets `CLOSED` on the debit account at the end of this
+    /// transfer. The transfer must succeed against the open account
+    /// first; the close is the last side-effect.
     pub const CLOSING_DEBIT:  Self = Self(1 << 3);
-    /// Atomically clears `CLOSED` on the credit account.
+    /// Mirror: atomically sets `CLOSED` on the credit account.
     pub const CLOSING_CREDIT: Self = Self(1 << 4);
     // bits 5..16 reserved.
 
