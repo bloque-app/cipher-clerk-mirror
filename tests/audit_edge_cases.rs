@@ -212,6 +212,125 @@ fn void_of_void_re_applies_original_deltas() {
 }
 
 #[test]
+fn closing_debit_closes_all_debited_accounts() {
+    // T4: in a multi-debit transfer with CLOSING_DEBIT, every debited
+    // account must be closed (not just one). The transfer must be
+    // structurally valid first.
+    let mut state = MemState::default();
+    let mut oracle = TestOracle::default();
+    let journal = JournalId(rand_id_16());
+
+    let (a1_sk, a1_auth) = keypair();
+    let (a2_sk, a2_auth) = keypair();
+    let (_, c_auth) = keypair();
+    let alice1 = Account::new(AccountId(rand_id_16()), journal, a1_auth, 840, 100, Direction::Debit);
+    let alice2 = Account::new(AccountId(rand_id_16()), journal, a2_auth, 840, 100, Direction::Debit);
+    let carol = Account::new(AccountId(rand_id_16()), journal, c_auth, 840, 200, Direction::Credit);
+    state.accounts.insert(alice1.id.0, alice1.clone());
+    state.accounts.insert(alice2.id.0, alice2.clone());
+    state.accounts.insert(carol.id.0, carol.clone());
+
+    // Two debits (50 each), one credit (100). Coordinate blindings.
+    let b1_dalek = rand_dalek();
+    let b2_dalek = rand_dalek();
+    let b3_dalek = b1_dalek + b2_dalek; // ⇒ debit-side blinding sum == credit-side
+    let b1 = Blinding(b1_dalek.to_bytes());
+    let b2 = Blinding(b2_dalek.to_bytes());
+    let b3 = Blinding(b3_dalek.to_bytes());
+    let c1 = Amount::commit(50, &b1);
+    let c2 = Amount::commit(50, &b2);
+    let c3 = Amount::commit(100, &b3);
+    oracle.openings.insert(c1.0, (50, b1));
+    oracle.openings.insert(c2.0, (50, b2));
+    oracle.openings.insert(c3.0, (100, b3));
+
+    let tid = TransferId(rand_id_16());
+    let entries = vec![
+        Entry::debit(EntryId(rand_id_16()), tid, journal, alice1.id, Layer::Settled, c1, 840, 100),
+        Entry::debit(EntryId(rand_id_16()), tid, journal, alice2.id, Layer::Settled, c2, 840, 100),
+        Entry::credit(EntryId(rand_id_16()), tid, journal, carol.id, Layer::Settled, c3, 840, 200),
+    ];
+    let mut t = Transfer::new(
+        tid, journal, TxTemplateId(rand_id_16()),
+        entries, vec![Signature::ZERO; 2],
+    ).with_flags(TransferFlags::CLOSING_DEBIT);
+    let msg = signing_message_for(&t).unwrap();
+    t.signatures = vec![
+        sign(&a1_sk, &msg, &mut OsRng),
+        sign(&a2_sk, &msg, &mut OsRng),
+    ];
+
+    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+    assert!(state.accounts[&alice1.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+            "alice1 must be closed");
+    assert!(state.accounts[&alice2.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+            "alice2 must be closed (CLOSING_DEBIT applies to ALL debited accounts)");
+    assert!(!state.accounts[&carol.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+            "carol must stay open (only credited)");
+}
+
+#[test]
+fn chain_rollback_preserves_account_state_bytewise() {
+    // T5: when a chain fails, every touched account in `state` must be
+    // byte-for-byte identical to before the batch. This is stronger
+    // than "balance unchanged" — it checks ALL fields including flags
+    // and timestamp.
+    let mut state = MemState::default();
+    let mut oracle = TestOracle::default();
+    let journal = JournalId(rand_id_16());
+
+    let (alice_sk, alice_auth) = keypair();
+    let (_, bob_auth) = keypair();
+    let (attacker_sk, _) = keypair();
+    let alice = Account::new(AccountId(rand_id_16()), journal, alice_auth, 840, 100, Direction::Debit);
+    let bob = Account::new(AccountId(rand_id_16()), journal, bob_auth, 840, 200, Direction::Credit);
+    state.accounts.insert(alice.id.0, alice.clone());
+    state.accounts.insert(bob.id.0, bob.clone());
+    let alice_before = state.accounts[&alice.id.0].clone();
+    let bob_before = state.accounts[&bob.id.0].clone();
+
+    fn build(
+        journal: JournalId, alice: AccountId, bob: AccountId,
+        signer_sk: &DalekScalar, oracle: &mut TestOracle,
+        flags: TransferFlags,
+    ) -> Transfer {
+        let v = 100u64;
+        let b_dalek = rand_dalek();
+        let b = Blinding(b_dalek.to_bytes());
+        let amount = Amount::commit(v, &b);
+        oracle.openings.insert(amount.0, (v, b));
+        let tid = TransferId(rand_id_16());
+        let entries = vec![
+            Entry::debit(EntryId(rand_id_16()), tid, journal, alice, Layer::Settled, amount, 840, 100),
+            Entry::credit(EntryId(rand_id_16()), tid, journal, bob, Layer::Settled, amount, 840, 100),
+        ];
+        let mut t = Transfer::new(
+            tid, journal, TxTemplateId(rand_id_16()),
+            entries, vec![Signature::ZERO],
+        ).with_flags(flags);
+        let msg = signing_message_for(&t).unwrap();
+        t.signatures = vec![sign(signer_sk, &msg, &mut OsRng)];
+        t
+    }
+
+    // Chain of 3 events: first two valid + LINKED, third fails.
+    let t1 = build(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::LINKED);
+    let t2 = build(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::LINKED);
+    let t3 = build(journal, alice.id, bob.id, &attacker_sk, &mut oracle, TransferFlags::NONE);
+
+    let r = mini_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut oracle, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::LinkedEventFailed);
+    assert_eq!(r[1].status, EventStatus::LinkedEventFailed);
+    assert_eq!(r[2].status, EventStatus::InvalidSignature);
+
+    assert_eq!(state.accounts[&alice.id.0], alice_before,
+               "alice must be byte-for-byte identical after chain rollback");
+    assert_eq!(state.accounts[&bob.id.0], bob_before,
+               "bob must be byte-for-byte identical after chain rollback");
+}
+
+#[test]
 fn imported_void_uses_caller_timestamp() {
     // Voiding works under IMPORTED flag too: caller-supplied timestamp,
     // mirror entries, normal validation.
