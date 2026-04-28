@@ -32,8 +32,17 @@ pub struct Transfer {
     pub flags: TransferFlags,
     pub timestamp: u64,
     pub entries: Vec<Entry>,
-    /// One signature per debited account, in canonical
-    /// `entries`-order over debit-direction entries.
+    /// One signature per *distinct* debited account, in
+    /// first-appearance order: walk `entries` left-to-right; the i-th
+    /// distinct account that appears in a debit entry must be matched
+    /// by `signatures[i]`. An account that appears in multiple debit
+    /// entries still contributes one signature (the first occurrence
+    /// dictates position).
+    ///
+    /// Each signature is over the rkyv-archived signing payload
+    /// returned by `kernel::apply::signing_message_for(&self)`. The
+    /// payload covers everything except the signatures and the
+    /// (kernel-stamped) timestamps.
     pub signatures: Vec<Signature>,
 }
 
