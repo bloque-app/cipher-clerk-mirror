@@ -26,6 +26,9 @@ pub mod voucher;
 #[cfg(feature = "disclosure")]
 pub mod disclosure;
 
+#[cfg(feature = "settlement")]
+pub mod settlement;
+
 #[cfg(feature = "notes")]
 pub mod notes;
 

@@ -69,6 +69,39 @@ State persists as four CSVs under `--path` (default `./ledger`):
 columns are human-readable; `archive_hex` columns round-trip every
 kernel-side field for lossless reload.
 
+### Cross-clerk demo
+
+Two ledger directories, one binary per clerk, one voucher file in
+between. `viewing_keys` (envelope seal/open) + `voucher` (signed
+cross-clerk wire format) wired together end-to-end:
+
+```sh
+# Bootstrap two clerks
+cargo run -p cipherclerk-cli -- -p clerk1 init
+cargo run -p cipherclerk-cli -- -p clerk2 init
+cargo run -p cipherclerk-cli -- -p clerk1 account create alice
+cargo run -p cipherclerk-cli -- -p clerk2 account create bob
+cargo run -p cipherclerk-cli -- -p clerk1 deposit alice 1000
+
+# Discover peer pubkeys (clerk's signing key + recipient's IVK pubkey)
+CLERK2_PK=$(cargo run -q -p cipherclerk-cli -- -p clerk2 clerk-pubkey)
+BOB_IVK=$(cargo run -q -p cipherclerk-cli -- -p clerk2 account ivk-pk bob)
+CLERK1_PK=$(cargo run -q -p cipherclerk-cli -- -p clerk1 clerk-pubkey)
+
+# clerk1: locally debit alice + emit a signed voucher
+cargo run -p cipherclerk-cli -- -p clerk1 cross-send alice 100 \
+    --to-clerk "$CLERK2_PK" --to-ivk-pk "$BOB_IVK" -o voucher.bin
+
+# clerk2: verify signature, decrypt sealed envelope, locally credit bob
+cargo run -p cipherclerk-cli -- -p clerk2 cross-receive bob \
+    --voucher voucher.bin --from-clerk "$CLERK1_PK"
+```
+
+After: alice -100 / `outgoing-to-{clerk2}-USD` +100 on clerk1's books;
+`incoming-from-{clerk1}-USD` +100 / bob +100 on clerk2's books. Each
+side balances independently; the outgoing/incoming pseudo-accounts
+mirror each other and would net out at settlement.
+
 ---
 
 ## Why you might want this

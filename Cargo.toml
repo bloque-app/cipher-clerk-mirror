@@ -31,10 +31,13 @@ viewing-keys = []
 voucher = ["viewing-keys"]
 # Disclosure-proof helpers (balance/transfer/aggregate claims).
 disclosure = []
+# Settlement aggregation: per-peer net-flow claims signed by the
+# claiming clerk; companion to voucher.
+settlement = ["voucher"]
 # L2 — parallel notes-and-nullifiers pool for graph privacy.
 notes = ["viewing-keys"]
 # Umbrella turning on every roadmap module at once.
-roadmap = ["viewing-keys", "voucher", "disclosure", "notes"]
+roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
 
 [dependencies]
 rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck", "little_endian", "pointer_width_32"] }

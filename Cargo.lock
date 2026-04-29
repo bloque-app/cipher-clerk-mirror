@@ -201,6 +201,7 @@ dependencies = [
  "cipher-clerk",
  "clap",
  "csv",
+ "curve25519-dalek",
  "hex",
  "rand_core 0.6.4",
  "rkyv",

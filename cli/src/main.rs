@@ -175,6 +175,43 @@ enum Cmd {
         #[arg(long)]
         from_clerk: String,
     },
+    /// Produce a signed settlement claim for net flow vs a peer clerk
+    /// in one currency. Reads the local outgoing-to-{peer} liability
+    /// and incoming-from-{peer} asset, computes their commitment
+    /// difference (Pedersen-homomorphic), signs, writes to file.
+    Settle {
+        /// Peer clerk's pubkey (hex).
+        #[arg(long)]
+        peer: String,
+        /// Currency / sub-ledger tag.
+        #[arg(long, default_value_t = 840)]
+        currency: u32,
+        /// Window start timestamp (currently informational; v0.2 zk
+        /// proof will tie it to actual transfer timestamps).
+        #[arg(long, default_value_t = 0)]
+        window_start: u64,
+        /// Window end timestamp.
+        #[arg(long, default_value_t = u64::MAX)]
+        window_end: u64,
+        /// Output path for the claim file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Verify a settlement claim file: signature + claim metadata.
+    /// Pair with `reconcile` for bilateral validation.
+    SettleVerify {
+        /// Path to the claim file.
+        path: PathBuf,
+    },
+    /// Reconcile two bilateral claims (e.g. mine vs the peer's).
+    /// Checks both signatures plus that each claim's claimant matches
+    /// the other's peer field, currencies match, and windows match.
+    SettleReconcile {
+        /// Path to claim A.
+        a: PathBuf,
+        /// Path to claim B.
+        b: PathBuf,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -271,6 +308,11 @@ fn main() -> Result<()> {
             cross_receive(&mut state, &to, &voucher, &from_clerk)?;
             state.save(&args.path).context("save state")?;
         }
+        Cmd::Settle { peer, currency, window_start, window_end, out } => {
+            settle(&state, &peer, currency, window_start, window_end, &out)?;
+        }
+        Cmd::SettleVerify { path } => settle_verify(&path)?,
+        Cmd::SettleReconcile { a, b } => settle_reconcile(&a, &b)?,
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -728,6 +770,113 @@ fn cross_receive(
     println!(
         "cross-receive {value} {cur_label} → `{to}` (local transfer {})",
         hex::encode(local_id.0),
+    );
+    Ok(())
+}
+
+fn settle(
+    state: &State,
+    peer_hex: &str,
+    currency: u32,
+    window_start: u64,
+    window_end: u64,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    use cipher_clerk::settlement::SettlementClaim;
+    use curve25519_dalek::ristretto::RistrettoPoint;
+    use curve25519_dalek::traits::Identity;
+    let claimant_secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let claimant_pub = claimant_secret.public_key();
+    let peer = parse_pubkey("peer", peer_hex)?;
+
+    // Find the local outgoing-to-peer + incoming-from-peer accounts
+    // for this currency, if they exist. Either may be absent (one-way
+    // flow); zero out the missing side.
+    let outgoing_name = outgoing_account_name(&peer, currency);
+    let incoming_name = incoming_account_name(&peer, currency);
+    let outgoing_pt = state
+        .names
+        .get(&outgoing_name)
+        .and_then(|id| state.ledger.accounts.get(&id.0))
+        .map(|a| {
+            let cr = a.balances[Layer::Settled.as_index()].cr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            let dr = a.balances[Layer::Settled.as_index()].dr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            cr - dr
+        })
+        .unwrap_or_else(RistrettoPoint::identity);
+    let incoming_pt = state
+        .names
+        .get(&incoming_name)
+        .and_then(|id| state.ledger.accounts.get(&id.0))
+        .map(|a| {
+            let dr = a.balances[Layer::Settled.as_index()].dr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            let cr = a.balances[Layer::Settled.as_index()].cr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            dr - cr
+        })
+        .unwrap_or_else(RistrettoPoint::identity);
+    let net_flow_pt = outgoing_pt - incoming_pt;
+    let net_flow = cipher_clerk::crypto::Amount::from_point(&net_flow_pt);
+
+    let claim = SettlementClaim::sign(
+        claimant_pub,
+        peer,
+        currency,
+        window_start,
+        window_end,
+        net_flow,
+        claimant_secret,
+    );
+    std::fs::write(out_path, claim.to_bytes())
+        .context(format!("write {}", out_path.display()))?;
+    let cur_label = Iso4217::from_ledger_id(currency)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| currency.to_string());
+    println!(
+        "settlement claim → {}\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{window_start}, {window_end}]",
+        out_path.display(),
+        hex::encode(claimant_pub.0),
+        hex::encode(peer.0),
+    );
+    Ok(())
+}
+
+fn settle_verify(path: &std::path::Path) -> Result<()> {
+    use cipher_clerk::settlement::SettlementClaim;
+    let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
+    let claim = SettlementClaim::from_bytes(&bytes)
+        .ok_or_else(|| anyhow!("malformed settlement claim"))?;
+    claim
+        .verify_signature()
+        .map_err(|e| anyhow!("settlement signature failed: {e:?}"))?;
+    let cur_label = Iso4217::from_ledger_id(claim.currency)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| claim.currency.to_string());
+    println!(
+        "verified settlement claim:\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{}, {}]",
+        hex::encode(claim.claimant_clerk.0),
+        hex::encode(claim.peer_clerk.0),
+        claim.window_start,
+        claim.window_end,
+    );
+    Ok(())
+}
+
+fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Result<()> {
+    use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
+    let a_bytes = std::fs::read(a_path).context(format!("read {}", a_path.display()))?;
+    let b_bytes = std::fs::read(b_path).context(format!("read {}", b_path.display()))?;
+    let a = SettlementClaim::from_bytes(&a_bytes).ok_or_else(|| anyhow!("malformed claim A"))?;
+    let b = SettlementClaim::from_bytes(&b_bytes).ok_or_else(|| anyhow!("malformed claim B"))?;
+    reconcile(&a, &b).map_err(|e| anyhow!("reconcile failed: {e:?}"))?;
+    let sum = sum_commits(&a.net_flow, &b.net_flow);
+    println!(
+        "reconciled bilateral claims:\n  A claimant: {}  → owes peer (net commit)\n  B claimant: {}  → owes peer (net commit)\n  sum-of-commits: {}\n  (sum-of-commits opens to identity iff the underlying values cancel and blindings sum to zero — a v0.2 zk check)",
+        hex::encode(a.claimant_clerk.0),
+        hex::encode(b.claimant_clerk.0),
+        hex::encode(sum.0),
     );
     Ok(())
 }
