@@ -15,6 +15,24 @@ helpers = ["signing"]
 # Test-only shadow oracle: lets property tests track plaintext alongside commitments.
 shadow = []
 
+# === Roadmap features ===
+# Module skeletons; bodies land in subsequent releases. Listed here so the
+# upcoming API surface is visible in `cargo doc` and so consumers can wire
+# them into their feature graph today.
+#
+# See docs/privacy-levels.md for the full ladder.
+
+# Per-account viewing keys (cross-cutting; needed at L1+).
+viewing-keys = []
+# Cross-clerk voucher type + verifier shell.
+voucher = ["viewing-keys"]
+# Disclosure-proof helpers (balance/transfer/aggregate claims).
+disclosure = []
+# L2 — parallel notes-and-nullifiers pool for graph privacy.
+notes = ["viewing-keys"]
+# Umbrella turning on every roadmap module at once.
+roadmap = ["viewing-keys", "voucher", "disclosure", "notes"]
+
 [dependencies]
 rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck", "little_endian", "pointer_width_32"] }
 curve25519-dalek = { version = "4.1", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
@@ -34,3 +52,6 @@ required-features = ["helpers"]
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[package.metadata.docs.rs]
+all-features = true

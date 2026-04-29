@@ -12,6 +12,21 @@ pub mod types;
 #[cfg(feature = "helpers")]
 pub mod helpers;
 
+// === Roadmap modules ===
+// Skeletons with documented signatures; bodies land in subsequent releases.
+// Visible only with the matching feature so default builds stay clean.
+#[cfg(feature = "viewing-keys")]
+pub mod viewing_keys;
+
+#[cfg(feature = "voucher")]
+pub mod voucher;
+
+#[cfg(feature = "disclosure")]
+pub mod disclosure;
+
+#[cfg(feature = "notes")]
+pub mod notes;
+
 pub mod prelude;
 
 pub use kernel::{apply_account_creations, apply_batch};
