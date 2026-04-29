@@ -149,11 +149,10 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
     if t.journal_id.is_zero() { return EventStatus::JournalIdMustNotBeZero; }
     if t.entries.is_empty() { return EventStatus::EntriesMustNotBeEmpty; }
 
-    if let Some(eid) = t.external_id {
-        if shadow.external_ids.contains(&eid.0) {
+    if let Some(eid) = t.external_id
+        && shadow.external_ids.contains(&eid.0) {
             return EventStatus::ExternalIdAlreadyUsed;
         }
-    }
 
     if let Some(orig) = t.void_of {
         if !shadow.transfers.contains(&orig.0) { return EventStatus::TransferNotFound; }
@@ -171,14 +170,14 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
             Direction::Credit => g.1 = g.1.saturating_add(e.value as u128),
         }
     }
-    for (_, (d, c)) in &groups {
+    for (d, c) in groups.values() {
         if d != c { return EventStatus::UnbalancedTransfer; }
     }
 
     // Distinct accounts must exist + share journal + not be closed.
     let mut distinct: Vec<AccountId> = Vec::new();
     for e in &t.entries {
-        if !distinct.iter().any(|a| *a == e.account_id) { distinct.push(e.account_id); }
+        if !distinct.contains(&e.account_id) { distinct.push(e.account_id); }
     }
     for id in &distinct {
         let acct = match shadow.accounts.get(&id.0) {
@@ -207,11 +206,11 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
         match e.direction {
             Direction::Debit => {
                 a.balances[li].0 = a.balances[li].0.saturating_add(e.value as u128);
-                a.balances[li].1 = a.balances[li].1 + e.blinding;
+                a.balances[li].1 += e.blinding;
             }
             Direction::Credit => {
                 a.balances[li].2 = a.balances[li].2.saturating_add(e.value as u128);
-                a.balances[li].3 = a.balances[li].3 + e.blinding;
+                a.balances[li].3 += e.blinding;
             }
         }
     }
@@ -334,7 +333,7 @@ fn realize(
     if expected_status == EventStatus::Created {
         let mut distinct: Vec<AccountId> = Vec::new();
         for e in &t.entries {
-            if !distinct.iter().any(|a| *a == e.account_id) { distinct.push(e.account_id); }
+            if !distinct.contains(&e.account_id) { distinct.push(e.account_id); }
         }
         for id in &distinct {
             let real_acct = state.accounts.get(&id.0).expect("account loaded from real state");
@@ -372,12 +371,11 @@ fn realize(
                         (v, b, p)
                     }
                 };
-                if let Some(v) = net_v {
-                    if v <= u64::MAX as u128 {
+                if let Some(v) = net_v
+                    && v <= u64::MAX as u128 {
                         witness.record(&Amount::from_point(&net_point), v as u64, net_b);
                     }
                     // else: too big for u64 → kernel will fail range check; no opening recorded.
-                }
                 // else: net is negative → no opening recorded; kernel will fail.
             }
         }
@@ -401,7 +399,7 @@ fn realize(
     // Sign with each distinct debited account's secret key.
     let mut debited_ids: Vec<AccountId> = Vec::new();
     for e in &t.entries {
-        if e.direction == Direction::Debit && !debited_ids.iter().any(|a| *a == e.account_id) {
+        if e.direction == Direction::Debit && !debited_ids.contains(&e.account_id) {
             debited_ids.push(e.account_id);
         }
     }

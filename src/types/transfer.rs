@@ -316,7 +316,7 @@ impl TransferBuilder {
         let mut debited_ids: alloc::vec::Vec<crate::ids::AccountId> = alloc::vec::Vec::new();
         for e in &t.entries {
             if matches!(e.direction, crate::types::Direction::Debit)
-                && !debited_ids.iter().any(|a| *a == e.account_id) {
+                && !debited_ids.contains(&e.account_id) {
                 debited_ids.push(e.account_id);
             }
         }

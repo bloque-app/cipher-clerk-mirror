@@ -9,11 +9,10 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{sign, AuthKey, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{sign, AuthKey, Keypair, SecretKey};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
 use cipher_clerk::kernel::create_account::signing_message_for;
@@ -117,7 +116,7 @@ fn signed_creation(account: Account, registrar_sk: &SecretKey) -> CreateAccount 
 #[test]
 fn registrar_can_create_an_account() {
     let mut state = MemState::default();
-    let mut oracle = NoopOracle::default();
+    let mut oracle = NoopOracle;
     let journal_id = JournalId(rand_id_16());
 
     // Bootstrap: host writes the journal directly.
@@ -140,7 +139,7 @@ fn registrar_can_create_an_account() {
 #[test]
 fn unauthorized_creation_is_rejected() {
     let mut state = MemState::default();
-    let mut oracle = NoopOracle::default();
+    let mut oracle = NoopOracle;
     let journal_id = JournalId(rand_id_16());
 
     let (_real_registrar_sk, registrar_pk) = keypair();
@@ -158,7 +157,7 @@ fn unauthorized_creation_is_rejected() {
 #[test]
 fn nonzero_balance_creation_is_rejected() {
     let mut state = MemState::default();
-    let mut oracle = NoopOracle::default();
+    let mut oracle = NoopOracle;
     let journal_id = JournalId(rand_id_16());
 
     let (registrar_sk, registrar_pk) = keypair();
@@ -176,7 +175,7 @@ fn nonzero_balance_creation_is_rejected() {
 #[test]
 fn duplicate_account_id_is_rejected() {
     let mut state = MemState::default();
-    let mut oracle = NoopOracle::default();
+    let mut oracle = NoopOracle;
     let journal_id = JournalId(rand_id_16());
 
     let (registrar_sk, registrar_pk) = keypair();
@@ -196,7 +195,7 @@ fn duplicate_account_id_is_rejected() {
 #[test]
 fn creation_in_unknown_journal_is_rejected() {
     let mut state = MemState::default();
-    let mut oracle = NoopOracle::default();
+    let mut oracle = NoopOracle;
 
     let (registrar_sk, _) = keypair();
     let unknown_journal = JournalId(rand_id_16());

@@ -992,7 +992,7 @@ fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Re
     // Collect debited accounts in first-appearance order.
     let mut debited: Vec<AccountId> = Vec::new();
     for e in &pending.entries {
-        if e.direction == Direction::Debit && !debited.iter().any(|a| *a == e.account_id) {
+        if e.direction == Direction::Debit && !debited.contains(&e.account_id) {
             debited.push(e.account_id);
         }
     }

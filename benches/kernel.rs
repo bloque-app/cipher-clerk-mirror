@@ -114,7 +114,7 @@ fn bench_apply_chain(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || {
-                    let (mut ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) =
+                    let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) =
                         bootstrapped();
                     let mut transfers = Vec::with_capacity(n);
                     for k in 0..n {

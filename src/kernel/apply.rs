@@ -229,11 +229,10 @@ fn apply_one<L: LedgerState, W: Oracle>(
     }
 
     // ----- idempotency -----
-    if let Some(eid) = &event.external_id {
-        if state.external_id_seen(eid, oracle) {
+    if let Some(eid) = &event.external_id
+        && state.external_id_seen(eid, oracle) {
             return EventStatus::ExternalIdAlreadyUsed;
         }
-    }
 
     // ----- per-entry range check via oracle opening -----
     for e in &event.entries {
@@ -250,7 +249,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
     // ----- collect distinct accounts and load -----
     let mut distinct_accounts: Vec<AccountId> = Vec::new();
     for e in &event.entries {
-        if !distinct_accounts.iter().any(|a| *a == e.account_id) {
+        if !distinct_accounts.contains(&e.account_id) {
             distinct_accounts.push(e.account_id);
         }
     }
@@ -288,7 +287,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
                 if let Err(s) = check_not_closed(acct, Direction::Credit) {
                     return s;
                 }
-                if !credited.iter().any(|id| *id == acct.id) {
+                if !credited.contains(&acct.id) {
                     credited.push(acct.id);
                 }
             }
@@ -416,11 +415,10 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     if state.get_transfer(&event.id, oracle).is_some() {
         return EventStatus::TransferIdAlreadyExists;
     }
-    if let Some(eid) = &event.external_id {
-        if state.external_id_seen(eid, oracle) {
+    if let Some(eid) = &event.external_id
+        && state.external_id_seen(eid, oracle) {
             return EventStatus::ExternalIdAlreadyUsed;
         }
-    }
 
     let pending = match state.get_transfer(&pending_id, oracle) {
         Some(t) => t,
@@ -450,17 +448,17 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     let mut debited: Vec<AccountId> = Vec::new();
     let mut credited: Vec<AccountId> = Vec::new();
     for e in &pending.entries {
-        if !distinct.iter().any(|a| *a == e.account_id) {
+        if !distinct.contains(&e.account_id) {
             distinct.push(e.account_id);
         }
         match e.direction {
             Direction::Debit => {
-                if !debited.iter().any(|a| *a == e.account_id) {
+                if !debited.contains(&e.account_id) {
                     debited.push(e.account_id);
                 }
             }
             Direction::Credit => {
-                if !credited.iter().any(|a| *a == e.account_id) {
+                if !credited.contains(&e.account_id) {
                     credited.push(e.account_id);
                 }
             }
@@ -478,7 +476,7 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         if a.flags.contains(AccountFlags::CLOSED) {
             // Distinguish which side the closed account is on for an
             // accurate error.
-            if debited.iter().any(|id| *id == a.id) {
+            if debited.contains(&a.id) {
                 return EventStatus::DebitAccountAlreadyClosed;
             }
             return EventStatus::CreditAccountAlreadyClosed;
