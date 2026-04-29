@@ -177,45 +177,18 @@ impl Voucher {
     /// [`Self::verify_signature`] separately.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut p = 0;
-        if bytes.len() < VOUCHER_DOMAIN.len() { return None; }
-        if &bytes[p..p + VOUCHER_DOMAIN.len()] != VOUCHER_DOMAIN { return None; }
-        p += VOUCHER_DOMAIN.len();
-        if bytes.len() < p + 32 { return None; }
-        let mut amount_bytes = [0u8; 32];
-        amount_bytes.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 32 { return None; }
-        let mut ephemeral = [0u8; 32];
-        ephemeral.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 8 { return None; }
-        let mut len_bytes = [0u8; 8];
-        len_bytes.copy_from_slice(&bytes[p..p + 8]);
-        let ct_len = u64::from_le_bytes(len_bytes) as usize;
-        p += 8;
-        if bytes.len() < p + ct_len { return None; }
-        let ct = bytes[p..p + ct_len].to_vec();
-        p += ct_len;
-        if bytes.len() < p + 32 { return None; }
-        let mut root_before = [0u8; 32];
-        root_before.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 32 { return None; }
-        let mut root_after = [0u8; 32];
-        root_after.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 8 { return None; }
-        len_bytes.copy_from_slice(&bytes[p..p + 8]);
-        let proof_len = u64::from_le_bytes(len_bytes) as usize;
-        p += 8;
-        if bytes.len() < p + proof_len { return None; }
-        let proof_bytes = bytes[p..p + proof_len].to_vec();
-        p += proof_len;
-        if bytes.len() != p + 64 { return None; }
-        let mut r = [0u8; 32];
-        let mut s = [0u8; 32];
-        r.copy_from_slice(&bytes[p..p + 32]);
-        s.copy_from_slice(&bytes[p + 32..p + 64]);
+        if !read_match(bytes, &mut p, VOUCHER_DOMAIN) { return None; }
+        let amount_bytes = read_array_32(bytes, &mut p)?;
+        let ephemeral = read_array_32(bytes, &mut p)?;
+        let ct_len = read_u64_as_usize(bytes, &mut p)?;
+        let ct = read_vec(bytes, &mut p, ct_len)?;
+        let root_before = read_array_32(bytes, &mut p)?;
+        let root_after = read_array_32(bytes, &mut p)?;
+        let proof_len = read_u64_as_usize(bytes, &mut p)?;
+        let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
+        let r = read_array_32(bytes, &mut p)?;
+        let s = read_array_32(bytes, &mut p)?;
+        if p != bytes.len() { return None; }
         Some(Self {
             amount_commit: Amount(amount_bytes),
             envelope: EncryptedEnvelope {
@@ -228,6 +201,51 @@ impl Voucher {
             signature: Signature { r, s },
         })
     }
+}
+
+// ----- bounded byte-stream readers -----
+//
+// Length fields are wire-format `u64` but we only have `usize` storage.
+// On 32-bit targets a naive `as usize` truncates a 64-bit length past
+// the bound check; `usize::try_from` rejects overflow cleanly.
+// `checked_add` prevents pointer arithmetic from wrapping.
+
+fn read_array_32(bytes: &[u8], p: &mut usize) -> Option<[u8; 32]> {
+    let end = p.checked_add(32)?;
+    if end > bytes.len() { return None; }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes[*p..end]);
+    *p = end;
+    Some(out)
+}
+
+fn read_u64_as_usize(bytes: &[u8], p: &mut usize) -> Option<usize> {
+    let end = p.checked_add(8)?;
+    if end > bytes.len() { return None; }
+    let mut buf = [0u8; 8];
+    buf.copy_from_slice(&bytes[*p..end]);
+    *p = end;
+    usize::try_from(u64::from_le_bytes(buf)).ok()
+}
+
+fn read_vec(bytes: &[u8], p: &mut usize, len: usize) -> Option<alloc::vec::Vec<u8>> {
+    let end = p.checked_add(len)?;
+    if end > bytes.len() { return None; }
+    let v = bytes[*p..end].to_vec();
+    *p = end;
+    Some(v)
+}
+
+fn read_match(bytes: &[u8], p: &mut usize, expected: &[u8]) -> bool {
+    let end = match p.checked_add(expected.len()) {
+        Some(e) => e,
+        None => return false,
+    };
+    if end > bytes.len() || &bytes[*p..end] != expected {
+        return false;
+    }
+    *p = end;
+    true
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -342,49 +360,19 @@ impl ShieldedVoucher {
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut p = 0;
-        if bytes.len() < SHIELDED_VOUCHER_DOMAIN.len() { return None; }
-        if &bytes[p..p + SHIELDED_VOUCHER_DOMAIN.len()] != SHIELDED_VOUCHER_DOMAIN { return None; }
-        p += SHIELDED_VOUCHER_DOMAIN.len();
-        if bytes.len() < p + 32 { return None; }
-        let mut amount = [0u8; 32];
-        amount.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 32 { return None; }
-        let mut note_commit = [0u8; 32];
-        note_commit.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 32 { return None; }
-        let mut ephemeral = [0u8; 32];
-        ephemeral.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 8 { return None; }
-        let mut len_bytes = [0u8; 8];
-        len_bytes.copy_from_slice(&bytes[p..p + 8]);
-        let ct_len = u64::from_le_bytes(len_bytes) as usize;
-        p += 8;
-        if bytes.len() < p + ct_len { return None; }
-        let ct = bytes[p..p + ct_len].to_vec();
-        p += ct_len;
-        if bytes.len() < p + 32 { return None; }
-        let mut root_before = [0u8; 32];
-        root_before.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 32 { return None; }
-        let mut root_after = [0u8; 32];
-        root_after.copy_from_slice(&bytes[p..p + 32]);
-        p += 32;
-        if bytes.len() < p + 8 { return None; }
-        len_bytes.copy_from_slice(&bytes[p..p + 8]);
-        let proof_len = u64::from_le_bytes(len_bytes) as usize;
-        p += 8;
-        if bytes.len() < p + proof_len { return None; }
-        let proof_bytes = bytes[p..p + proof_len].to_vec();
-        p += proof_len;
-        if bytes.len() != p + 64 { return None; }
-        let mut r = [0u8; 32];
-        let mut s = [0u8; 32];
-        r.copy_from_slice(&bytes[p..p + 32]);
-        s.copy_from_slice(&bytes[p + 32..p + 64]);
+        if !read_match(bytes, &mut p, SHIELDED_VOUCHER_DOMAIN) { return None; }
+        let amount = read_array_32(bytes, &mut p)?;
+        let note_commit = read_array_32(bytes, &mut p)?;
+        let ephemeral = read_array_32(bytes, &mut p)?;
+        let ct_len = read_u64_as_usize(bytes, &mut p)?;
+        let ct = read_vec(bytes, &mut p, ct_len)?;
+        let root_before = read_array_32(bytes, &mut p)?;
+        let root_after = read_array_32(bytes, &mut p)?;
+        let proof_len = read_u64_as_usize(bytes, &mut p)?;
+        let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
+        let r = read_array_32(bytes, &mut p)?;
+        let s = read_array_32(bytes, &mut p)?;
+        if p != bytes.len() { return None; }
         Some(Self {
             amount_commit: Amount(amount),
             note_commit: Amount(note_commit),
@@ -438,6 +426,29 @@ mod tests {
             &issuer.secret,
         );
         assert_eq!(v.verify_signature(&other.public), Err(VoucherError::BadSignature));
+    }
+
+    #[test]
+    fn from_bytes_rejects_oversized_length_field() {
+        // Build a minimal but malformed voucher payload claiming a
+        // ciphertext length of u64::MAX. On 32-bit targets a naive
+        // `u64 as usize` would truncate; the safe parser must reject.
+        let mut buf = Vec::with_capacity(VOUCHER_DOMAIN.len() + 32 + 32 + 8);
+        buf.extend_from_slice(VOUCHER_DOMAIN);
+        buf.extend_from_slice(&[0u8; 32]); // amount_commit
+        buf.extend_from_slice(&[0u8; 32]); // ephemeral_pub
+        buf.extend_from_slice(&u64::MAX.to_le_bytes()); // bogus ct_len
+        // No more bytes → out of bounds even if usize were huge.
+        assert!(Voucher::from_bytes(&buf).is_none());
+
+        // Same shape on the shielded variant.
+        let mut sbuf = Vec::with_capacity(SHIELDED_VOUCHER_DOMAIN.len() + 32 * 3 + 8);
+        sbuf.extend_from_slice(SHIELDED_VOUCHER_DOMAIN);
+        sbuf.extend_from_slice(&[0u8; 32]); // amount_commit
+        sbuf.extend_from_slice(&[0u8; 32]); // note_commit
+        sbuf.extend_from_slice(&[0u8; 32]); // ephemeral_pub
+        sbuf.extend_from_slice(&u64::MAX.to_le_bytes());
+        assert!(ShieldedVoucher::from_bytes(&sbuf).is_none());
     }
 
     #[test]

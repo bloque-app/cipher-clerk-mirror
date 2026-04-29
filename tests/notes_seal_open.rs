@@ -84,7 +84,7 @@ fn seal_open_round_trip_with_double_spend_protection() {
     )
     .expect("seal succeeds");
     assert_eq!(stx.created.len(), 1);
-    assert!(pool.contains_commitment(&note.commitment()));
+    assert!(pool.contains_commitment(&note.commitment().unwrap()));
 
     // ----- open: bob spends the note -----
     let stx = open(

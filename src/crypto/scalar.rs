@@ -8,6 +8,23 @@ use rkyv::{Archive, Deserialize, Serialize};
 /// and when revealing them (`Reveal { value, blinding }` returned from
 /// the oracle). Two amounts that share a blinding compose easily;
 /// otherwise blindings must be coordinated to make a transfer balance.
+///
+/// # Canonicality contract
+///
+/// **Always construct via [`Blinding::from_bytes`] (validating) or
+/// [`Blinding::random`] (signing feature).** The inner `pub [u8; 32]`
+/// is exposed for read access and rkyv serialization; constructing
+/// `Blinding(arbitrary_bytes)` directly is *unchecked* — non-canonical
+/// scalar bytes will cause `Amount::commit` and `Note::commitment` to
+/// behave unsoundly:
+///
+/// - [`crate::crypto::Amount::commit`] panics on non-canonical input.
+/// - [`crate::notes::Note::commitment`] returns `None`.
+///
+/// In `no_std` and zkVM contexts the panic is preferable to silent
+/// corruption — non-canonical bytes are a host bug, not a runtime
+/// condition. Off-chain code reading from disk / wire should use
+/// `from_bytes` and propagate the `None`.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]

@@ -483,13 +483,24 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         }
     }
 
-    // Note on negativity: finalize doesn't run net-balance checks
+    // Note on negativity: finalize doesn't re-run net-balance checks
     // because posting only moves value across layers within the same
-    // account (Pending → Settled with directions preserved). If the
-    // pending's deltas were neg-safe at creation (the kernel rejected
-    // them otherwise), the post is also neg-safe — the dr/cr balances
-    // grow on settled and shrink on pending in matching directions,
-    // so neither layer's net can move toward negative.
+    // account, and the pending's *creation* already ran the per-layer
+    // negativity check on Layer::Pending. Concretely:
+    //
+    //   - Debit-normal flagged account + credit-side pending entry →
+    //     Pending net (dr − cr) goes negative → rejected at creation.
+    //   - Credit-normal flagged account + debit-side pending entry →
+    //     Pending net (cr − dr) goes negative → rejected at creation.
+    //
+    // So the only pending entries that survive into post are those
+    // whose direction matches the account's `normal_balance`. Post adds
+    // that same delta to Settled in the matching-side direction, which
+    // can only *grow* Settled's signed net — never push it negative.
+    // (Void releases Pending only and never touches Settled.)
+    //
+    // `tests/kernel_pending_flagged_invariants.rs` exercises the
+    // edge cases that confirm this.
 
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;

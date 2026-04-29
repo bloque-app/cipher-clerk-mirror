@@ -92,7 +92,13 @@ impl Note {
     /// Wire shape: `commit_scalar * G + blinding * H`, with
     /// `commit_scalar = blake2b_512_to_scalar(domain, asset_tag,
     /// value, owner, rho)`.
-    pub fn commitment(&self) -> Amount {
+    ///
+    /// Returns `None` if `blinding` is non-canonical (i.e. raw bytes
+    /// were stuffed into `Blinding(...)` instead of going through
+    /// `Blinding::from_bytes` / `Blinding::random`). Without this
+    /// check, two distinct ill-formed notes could collide on
+    /// `Amount::ZERO` and silently end up in the same pool slot.
+    pub fn commitment(&self) -> Option<Amount> {
         let parts: [&[u8]; 4] = [
             &self.asset_tag.to_le_bytes(),
             &self.value.to_le_bytes(),
@@ -101,12 +107,9 @@ impl Note {
         ];
         let wide = blake2b_512(NOTE_COMMIT_DOMAIN, &parts);
         let v_scalar = Scalar::from_bytes_mod_order_wide(&wide);
-        let b_scalar = match Scalar::from_canonical_bytes(self.blinding.0).into_option() {
-            Some(s) => s,
-            None => return Amount::ZERO,
-        };
+        let b_scalar = Scalar::from_canonical_bytes(self.blinding.0).into_option()?;
         let p = &v_scalar * RISTRETTO_BASEPOINT_TABLE + b_scalar * pedersen_h();
-        Amount::from_point(&p)
+        Some(Amount::from_point(&p))
     }
 
     /// Compute the nullifier — a deterministic, unlinkable tag derived
@@ -245,12 +248,12 @@ pub fn seal(
         .debit(source, crate::types::Layer::Settled, amt)
         .credit(shielded_pool, crate::types::Layer::Settled, amt)
         .signed_with(&[(source, source_secret)]);
+    let commitment = note.commitment().ok_or(NotePoolError::InvalidProof)?;
     let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
     if results[0].status != crate::error::EventStatus::Created {
         return Err(NotePoolError::InvalidProof);
     }
 
-    let commitment = note.commitment();
     pool.insert_commitment(commitment);
 
     Ok(ShieldedTransfer {
@@ -287,7 +290,7 @@ pub fn open(
     dest: &crate::types::Account,
     timestamp: u64,
 ) -> Result<ShieldedTransfer, NotePoolError> {
-    let commitment = note.commitment();
+    let commitment = note.commitment().ok_or(NotePoolError::InvalidProof)?;
     if !pool.contains_commitment(&commitment) {
         return Err(NotePoolError::NoteNotInTree);
     }
@@ -340,8 +343,8 @@ mod tests {
             blinding,
             rho,
         };
-        let c1 = note.commitment();
-        let c2 = note.commitment();
+        let c1 = note.commitment().unwrap();
+        let c2 = note.commitment().unwrap();
         assert_eq!(c1.0, c2.0);
     }
 
@@ -358,27 +361,27 @@ mod tests {
             blinding,
             rho,
         };
-        let c0 = base.commitment();
+        let c0 = base.commitment().unwrap();
 
         let mut alt = base.clone();
         alt.value = 101;
-        assert_ne!(c0.0, alt.commitment().0);
+        assert_ne!(c0.0, alt.commitment().unwrap().0);
 
         let mut alt = base.clone();
         alt.asset_tag = 978;
-        assert_ne!(c0.0, alt.commitment().0);
+        assert_ne!(c0.0, alt.commitment().unwrap().0);
 
         let mut alt = base.clone();
         alt.owner = kp2.public;
-        assert_ne!(c0.0, alt.commitment().0);
+        assert_ne!(c0.0, alt.commitment().unwrap().0);
 
         let mut alt = base.clone();
         alt.rho = [9u8; 32];
-        assert_ne!(c0.0, alt.commitment().0);
+        assert_ne!(c0.0, alt.commitment().unwrap().0);
 
         let mut alt = base.clone();
         alt.blinding = random_blinding();
-        assert_ne!(c0.0, alt.commitment().0);
+        assert_ne!(c0.0, alt.commitment().unwrap().0);
     }
 
     #[test]
@@ -429,7 +432,7 @@ mod tests {
             blinding: random_blinding(),
             rho: random_rho(),
         };
-        pool.insert_commitment(note.commitment());
+        pool.insert_commitment(note.commitment().unwrap());
         let nf = note.nullifier(&spend);
         assert!(!pool.is_spent(&nf));
         pool.spend(nf).unwrap();
@@ -449,7 +452,7 @@ mod tests {
             blinding: random_blinding(),
             rho: random_rho(),
         };
-        pool.insert_commitment(note.commitment());
+        pool.insert_commitment(note.commitment().unwrap());
         let r1 = pool.anchor();
         assert_ne!(r0, r1);
     }
@@ -465,7 +468,7 @@ mod tests {
             blinding: random_blinding(),
             rho: random_rho(),
         };
-        let c = note.commitment();
+        let c = note.commitment().unwrap();
         assert!(!pool.contains_commitment(&c));
         pool.insert_commitment(c);
         assert!(pool.contains_commitment(&c));

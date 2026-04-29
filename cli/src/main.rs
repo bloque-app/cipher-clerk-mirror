@@ -1384,7 +1384,9 @@ fn shielded_send(
         blinding: note_blinding,
         rho,
     };
-    let note_commit = note.commitment();
+    let note_commit = note
+        .commitment()
+        .ok_or_else(|| anyhow!("note's blinding is non-canonical (internal error)"))?;
 
     let envelope = EncryptedNoteEnvelope::seal_note(
         note.asset_tag,
@@ -1455,7 +1457,8 @@ fn shielded_receive(
             voucher.envelope.open_note(&ivk)
         {
             let candidate = Note { asset_tag, value, owner, blinding: note_blinding, rho };
-            if candidate.commitment().0 != voucher.note_commit.0 {
+            let Some(candidate_commit) = candidate.commitment() else { continue };
+            if candidate_commit.0 != voucher.note_commit.0 {
                 continue;
             }
             decrypted = Some((candidate, transfer_blinding));
