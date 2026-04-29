@@ -102,6 +102,36 @@ After: alice -100 / `outgoing-to-{clerk2}-USD` +100 on clerk1's books;
 side balances independently; the outgoing/incoming pseudo-accounts
 mirror each other and would net out at settlement.
 
+### Bilateral settlement
+
+Each clerk produces a signed [`SettlementClaim`] for net flow vs each
+peer; chain-side reconciliation checks they sum to identity:
+
+```sh
+cipherclerk -p clerk1 settle --peer "$CLERK2_PK" -o claim1.bin
+cipherclerk -p clerk2 settle --peer "$CLERK1_PK" -o claim2.bin
+cipherclerk             settle-reconcile claim1.bin claim2.bin
+```
+
+The two claims' Pedersen-commitment `net_flow`s sum to the identity
+point exactly, because both clerks reference the same voucher amount
+commitments (so blindings line up automatically). When the v0.2 zkVM
+lands, this becomes the on-chain settlement check.
+
+### Other CLI surface
+
+- `pending` / `post` / `void` — two-phase transfers (kernel's
+  `PENDING` / `POST_PENDING_TRANSFER` / `VOID_PENDING_TRANSFER`).
+- `exchange <from> <to> <from-amount> <to-amount>` — 4-entry cross-
+  currency transfer; per-currency zero-sum holds independently.
+  Auto-creates a `vault-{currency}` for any new currency.
+- `prove balance-at-least <name> <threshold> -o proof.bin` /
+  `prove transfer-existed <id-prefix> -o proof.bin` /
+  `verify <file> --clerk <hex>` — signed disclosure proofs (today)
+  with the same wire shape v0.2 zk proofs will use.
+- `account ivk-pk <name>` — per-account incoming-viewing-key pubkey
+  for cross-clerk envelope sealing.
+
 ---
 
 ## Why you might want this
@@ -298,16 +328,24 @@ Production:
   `MemLedger::bootstrap_journal`. Use for tests and prototypes; not
   for production storage.
 
-Roadmap (skeletons stubbed today, bodies in v0.2+):
+Roadmap features:
 
-- `viewing-keys` — per-account ivk/ovk/fvk hierarchy.
-- `voucher` (implies `viewing-keys`) — cross-clerk wire format.
-- `disclosure` — disclosure proof helpers.
-- `notes` (implies `viewing-keys`) — L2 notes + nullifiers.
+- `viewing-keys` — per-account ivk/ovk/fvk hierarchy + ECDH-sealed
+  envelope (working v0.1 implementation).
+- `voucher` (implies `viewing-keys`) — cross-clerk wire format with
+  signing + verification (zk proof body still stub for v0.2).
+- `disclosure` — `prove_balance_at_least` / `prove_transfer_existed` /
+  `prove_aggregate_in_window` as signed assertions today; v0.2 swaps
+  in zk proofs at the same wire shape.
+- `settlement` (implies `voucher`) — bilateral net-flow `SettlementClaim`
+  + `reconcile` for paired chain-side validation.
+- `notes` (implies `viewing-keys`) — L2 notes + nullifiers + in-memory
+  `NotePool`. Pedersen note commitments and blake2b-derived nullifiers
+  work end-to-end; the seal/open kernel bridges and the spend zk proof
+  still stub for v0.2.
 - `roadmap` — umbrella turning on every roadmap module.
 
-`cargo doc --all-features` shows the full API surface including
-roadmap stubs.
+`cargo doc --all-features` shows the full API surface.
 
 ## Privacy levels
 
@@ -368,8 +406,11 @@ deployment.
 
 Pre-1.0. Core kernel, all v1 transfer-flag semantics, kernel-proven
 genesis (CreateAccount), DevX-clean public API, typed conventions,
-batching + paginated history helpers, a CSV-backed CLI showcase, and
-70 tests (including shadow-mode and chain-rollback property tests)
-are in place. Module skeletons for viewing keys, vouchers,
-disclosure proofs, and notes/nullifiers are visible in `cargo doc
---all-features`; bodies land in v0.2+.
+batching + paginated history helpers, a CSV-backed CLI showcase
+including pending transfers / multi-currency exchange / cross-clerk
+vouchers / bilateral settlement / disclosure proofs / per-account
+viewing keys, an in-memory note pool, deterministic blake2b-rooted
+state commitment, and 98 tests (including shadow-mode and
+chain-rollback property tests) in place. The signing-as-proof bodies
+across the voucher / disclosure / settlement / notes modules will be
+swapped for zkVM-produced proofs in v0.2 at the same wire shapes.
