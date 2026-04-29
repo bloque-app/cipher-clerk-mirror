@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use cipher_clerk::crypto::Blinding;
 use cipher_clerk::helpers::{HistoryEntry, MemLedger, MemOracle};
+use cipher_clerk::notes::{Note, NotePool, Nullifier};
 use cipher_clerk::prelude::*;
 use cipher_clerk::state::PendingStatus;
 
@@ -39,6 +40,11 @@ pub struct State {
     /// account id bytes → secret key (demo-mode key escrow; real
     /// wallets would hold these).
     pub secrets: BTreeMap<[u8; 16], SecretKey>,
+    /// Note pool (commitments + nullifiers).
+    pub note_pool: NotePool,
+    /// commit-hex → Note record (so unspent notes can be looked up
+    /// by commitment prefix).
+    pub notes: BTreeMap<[u8; 32], Note>,
 }
 
 impl Default for State {
@@ -50,6 +56,8 @@ impl Default for State {
             registrar_secret: None,
             names: BTreeMap::new(),
             secrets: BTreeMap::new(),
+            note_pool: NotePool::new(),
+            notes: BTreeMap::new(),
         }
     }
 }
@@ -102,6 +110,21 @@ struct PendingStatusRow {
 #[derive(Serialize, Deserialize)]
 struct VoidedRow {
     transfer_id_hex: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NoteRow {
+    commit_hex: String,
+    asset_tag: u32,
+    value: u64,
+    owner_hex: String,
+    blinding_hex: String,
+    rho_hex: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NullifierRow {
+    nullifier_hex: String,
 }
 
 impl State {
@@ -193,6 +216,34 @@ impl State {
         for row in voided_rows {
             let id_bytes = decode_id_16(&row.transfer_id_hex, "voided.transfer_id")?;
             state.ledger.voided.insert(id_bytes);
+        }
+
+        // --- note pool ---
+        let note_rows: Vec<NoteRow> = read_all(&path.join("notes.csv"))?;
+        for row in note_rows {
+            let commit_bytes = decode_bytes_32(&row.commit_hex, "note.commit")?;
+            let owner_bytes = decode_bytes_32(&row.owner_hex, "note.owner")?;
+            let blinding_bytes = decode_bytes_32(&row.blinding_hex, "note.blinding")?;
+            let rho = decode_bytes_32(&row.rho_hex, "note.rho")?;
+            let blinding = Blinding::from_bytes(blinding_bytes)
+                .ok_or_else(|| anyhow!("non-canonical note blinding"))?;
+            let note = Note {
+                asset_tag: row.asset_tag,
+                value: row.value,
+                owner: AuthKey(owner_bytes),
+                blinding,
+                rho,
+            };
+            // Re-insert the commitment into the pool (in original
+            // order; round-trip approximation).
+            state.note_pool.insert_commitment(cipher_clerk::crypto::Amount(commit_bytes));
+            state.notes.insert(commit_bytes, note);
+        }
+
+        let nf_rows: Vec<NullifierRow> = read_all(&path.join("nullifiers.csv"))?;
+        for row in nf_rows {
+            let nf = decode_bytes_32(&row.nullifier_hex, "nullifier")?;
+            state.note_pool.spend(Nullifier(nf)).ok();
         }
 
         Ok(state)
@@ -312,6 +363,30 @@ impl State {
             .map(|id| VoidedRow { transfer_id_hex: hex::encode(id) })
             .collect();
         write_all(&path.join("voided.csv"), &voided_rows)?;
+
+        // --- notes (commitment + opening side-table) ---
+        let note_rows: Vec<NoteRow> = self
+            .notes
+            .iter()
+            .map(|(commit, n)| NoteRow {
+                commit_hex: hex::encode(commit),
+                asset_tag: n.asset_tag,
+                value: n.value,
+                owner_hex: hex::encode(n.owner.0),
+                blinding_hex: hex::encode(n.blinding.0),
+                rho_hex: hex::encode(n.rho),
+            })
+            .collect();
+        write_all(&path.join("notes.csv"), &note_rows)?;
+
+        // --- nullifier set ---
+        let nf_rows: Vec<NullifierRow> = self
+            .note_pool
+            .nullifiers
+            .iter()
+            .map(|nf| NullifierRow { nullifier_hex: hex::encode(nf) })
+            .collect();
+        write_all(&path.join("nullifiers.csv"), &nf_rows)?;
 
         Ok(())
     }

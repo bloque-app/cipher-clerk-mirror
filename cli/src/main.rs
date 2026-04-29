@@ -226,6 +226,33 @@ enum Cmd {
         #[arg(long)]
         clerk: String,
     },
+    /// Move value from a transparent account into the note pool (L2).
+    /// Debits `from` by `amount`; credits the standing `pool-{currency}`
+    /// asset account; mints a fresh note owned by `to`'s account
+    /// auth_key. Each note has a freshly-drawn rho and blinding.
+    Seal {
+        /// Source account (debited; must be `--allow-negative` if it
+        /// participates in pending too).
+        from: String,
+        /// Recipient account (its pubkey owns the new note; can be
+        /// the same as `from` for self-shielding).
+        to: String,
+        /// Plaintext amount.
+        amount: u64,
+    },
+    /// Move value from the note pool back to a transparent account.
+    /// Resolves the note by commitment-hex prefix; uses the
+    /// owner-account's secret as the spend key for nullifier
+    /// derivation. Posts a kernel transfer debiting the standing
+    /// `pool-{currency}` and crediting `dest`.
+    Open {
+        /// Note commitment prefix (hex).
+        commit_prefix: String,
+        /// Destination account (credited with the note's value).
+        dest: String,
+    },
+    /// List unspent and spent notes in the local pool.
+    NotesList,
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -357,6 +384,15 @@ fn main() -> Result<()> {
             prove_transfer_existed_cli(&state, &id_prefix, &out)?;
         }
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
+        Cmd::Seal { from, to, amount } => {
+            seal_note(&mut state, &from, &to, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Open { commit_prefix, dest } => {
+            open_note(&mut state, &commit_prefix, &dest)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::NotesList => notes_list(&state)?,
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -923,6 +959,230 @@ fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Resul
         hex::encode(b.claimant_clerk.0),
         hex::encode(sum.0),
     );
+    Ok(())
+}
+
+/// Reserved name prefix for per-currency shielded-pool pseudo-accounts.
+const POOL_PREFIX: &str = "pool-";
+
+fn pool_name(currency: u32) -> String {
+    match Iso4217::from_ledger_id(currency) {
+        Some(c) => format!("{POOL_PREFIX}{c:?}"),
+        None => format!("{POOL_PREFIX}{currency}"),
+    }
+}
+
+/// Look up (or create) the standing shielded-pool asset account for a
+/// currency. Mirrors the note pool's total balance — debited on `open`,
+/// credited on `seal`.
+fn ensure_pool(state: &mut State, currency: u32) -> Result<Account> {
+    let name = pool_name(currency);
+    if let Some(id) = state.names.get(&name).copied() {
+        return state
+            .ledger
+            .accounts
+            .get(&id.0)
+            .cloned()
+            .ok_or_else(|| anyhow!("`{name}` in name index but missing in ledger"));
+    }
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let kp = Keypair::generate();
+    let account =
+        Account::open(AccountKind::Asset, journal, kp.public, currency, BankCode::Vault);
+    let create = CreateAccount::signed(account.clone(), registrar);
+    let results = cipher_clerk::apply_account_creations(
+        &mut state.ledger,
+        &[create],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected pool-account creation `{name}`: {:?}", results[0].status);
+    }
+    state.names.insert(name.clone(), account.id);
+    state.secrets.insert(account.id.0, kp.secret);
+    println!("created shielded-pool account `{name}` ({})", hex::encode(account.id.0));
+    Ok(account)
+}
+
+fn seal_note(
+    state: &mut State,
+    from: &str,
+    to: &str,
+    amount: u64,
+) -> Result<()> {
+    use rand_core::RngCore;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let to_acc = state.account_by_name(to)?.clone();
+    if from_acc.ledger != to_acc.ledger {
+        bail!("seal requires source and recipient on the same currency");
+    }
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+    let pool_acc = ensure_pool(state, from_acc.ledger)?;
+
+    let mut rho = [0u8; 32];
+    rand_core::OsRng.fill_bytes(&mut rho);
+    let blinding = Blinding::random(&mut rand_core::OsRng);
+    let note = cipher_clerk::notes::Note {
+        asset_tag: from_acc.ledger,
+        value: amount,
+        owner: to_acc.auth_key,
+        blinding,
+        rho,
+    };
+    let stx = cipher_clerk::notes::seal(
+        &mut state.ledger,
+        &mut state.note_pool,
+        &mut state.oracle,
+        journal,
+        &from_acc,
+        &from_secret,
+        &pool_acc,
+        note.clone(),
+        timestamp_seed(),
+    )
+    .map_err(|e| anyhow!("seal failed: {e:?}"))?;
+    let commit = stx.created[0];
+    state.notes.insert(commit.0, note);
+    let cur_label = Iso4217::from_ledger_id(from_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| from_acc.ledger.to_string());
+    println!(
+        "sealed {amount} {cur_label} from `{from}` → note for `{to}` (commit {})",
+        hex::encode(commit.0),
+    );
+    Ok(())
+}
+
+fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
+    use cipher_clerk::viewing_keys::SpendKey;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let dest_acc = state.account_by_name(dest)?.clone();
+
+    // Resolve the commitment prefix to a unique unspent note.
+    let prefix_bytes = hex::decode(commit_prefix.trim()).context("commit-prefix hex decode")?;
+    let mut hits: Vec<&[u8; 32]> = state
+        .notes
+        .keys()
+        .filter(|k| k.starts_with(&prefix_bytes))
+        .collect();
+    if hits.is_empty() {
+        bail!("no note matches commit prefix `{commit_prefix}`");
+    }
+    if hits.len() > 1 {
+        bail!("ambiguous prefix `{commit_prefix}`: matches {} notes", hits.len());
+    }
+    let commit_bytes = *hits.remove(0);
+    let note = state.notes.get(&commit_bytes).cloned().unwrap();
+
+    if note.asset_tag != dest_acc.ledger {
+        bail!(
+            "currency mismatch: note is in {} but dest `{dest}` is in {}",
+            note.asset_tag,
+            dest_acc.ledger
+        );
+    }
+
+    // Find the owner account by matching auth_key. The owner's secret
+    // is its SpendKey for nullifier derivation.
+    let owner_id = state
+        .ledger
+        .accounts
+        .iter()
+        .find_map(|(id, a)| (a.auth_key.0 == note.owner.0).then_some(*id))
+        .ok_or_else(|| anyhow!("no local account matches the note's owner pubkey"))?;
+    let owner_secret = state
+        .secrets
+        .get(&owner_id)
+        .ok_or_else(|| anyhow!("no secret on file for note owner"))?
+        .clone();
+    let spend = SpendKey::from_bytes(owner_secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical owner secret"))?;
+
+    let pool_acc = ensure_pool(state, dest_acc.ledger)?;
+    let pool_secret = state
+        .secrets
+        .get(&pool_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret for pool account"))?
+        .clone();
+
+    let _stx = cipher_clerk::notes::open(
+        &mut state.ledger,
+        &mut state.note_pool,
+        &mut state.oracle,
+        journal,
+        &note,
+        &spend,
+        &pool_acc,
+        &pool_secret,
+        &dest_acc,
+        timestamp_seed(),
+    )
+    .map_err(|e| anyhow!("open failed: {e:?}"))?;
+
+    // Drop the now-spent note from the side index.
+    state.notes.remove(&commit_bytes);
+
+    let cur_label = Iso4217::from_ledger_id(dest_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| dest_acc.ledger.to_string());
+    println!(
+        "opened note → `{dest}` (+{} {cur_label}, commit {})",
+        note.value,
+        hex::encode(commit_bytes),
+    );
+    Ok(())
+}
+
+fn notes_list(state: &State) -> Result<()> {
+    if state.notes.is_empty() && state.note_pool.nullifiers.is_empty() {
+        println!("no notes");
+        return Ok(());
+    }
+    if !state.notes.is_empty() {
+        println!("{:<14} {:>10} {:<10} {:<14}", "COMMIT", "VALUE", "CURRENCY", "OWNER");
+        for (commit, note) in &state.notes {
+            let owner_name = state
+                .ledger
+                .accounts
+                .iter()
+                .find(|(_, a)| a.auth_key.0 == note.owner.0)
+                .and_then(|(id, _)| state.name_by_id(&AccountId(*id)))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| hex::encode(&note.owner.0[..6]));
+            let cur = Iso4217::from_ledger_id(note.asset_tag)
+                .map(|c| format!("{c:?}"))
+                .unwrap_or_else(|| note.asset_tag.to_string());
+            println!(
+                "{:<14} {:>10} {:<10} {:<14}",
+                &hex::encode(commit)[..12],
+                note.value,
+                cur,
+                owner_name,
+            );
+        }
+    }
+    if !state.note_pool.nullifiers.is_empty() {
+        println!("\nspent (nullifiers):");
+        for nf in &state.note_pool.nullifiers {
+            println!("  {}", hex::encode(nf));
+        }
+    }
     Ok(())
 }
 
