@@ -13,10 +13,16 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use curve25519_dalek::ristretto::RistrettoPoint;
+use curve25519_dalek::scalar::Scalar;
+use curve25519_dalek::traits::Identity;
+
 use crate::crypto::{Amount, AuthKey, Blinding};
+use crate::error::EventResult;
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use crate::types::{Account, Journal, Transfer};
+use crate::types::flags::{AccountFlags, Direction};
+use crate::types::{Account, Entry, Journal, Transfer};
 
 /// One row in an account's transfer history. Sorted ascending by
 /// `timestamp` since the kernel stamps strictly-monotonic timestamps.
@@ -67,6 +73,142 @@ impl MemLedger {
         let id = JournalId::random();
         self.journals.insert(id.0, Journal::new(id, registrar, code));
         id
+    }
+
+    /// Pre-record the post-transfer net-balance opening for any account
+    /// in `transfer` flagged `BALANCE_MUST_NOT_BE_NEGATIVE`. Call this
+    /// before [`crate::apply_batch`] so the kernel's range check sees an
+    /// honest opening when the post-state is non-negative; otherwise no
+    /// opening is recorded and the kernel correctly rejects via
+    /// `EventStatus::BalanceMustNotBeNegative`.
+    ///
+    /// Walks the per-account transfer history (the same secondary index
+    /// `account_history` reads) to derive each side's running
+    /// `(value, blinding)` opening, then applies the upcoming transfer's
+    /// contribution to predict the new net.
+    pub fn precompute_negativity_openings(&self, transfer: &Transfer, oracle: &mut MemOracle) {
+        // Group entries by (account_id, layer_index). The kernel's
+        // negativity check is per-(account, layer).
+        let mut by_account_layer: BTreeMap<([u8; 16], usize), Vec<&Entry>> = BTreeMap::new();
+        for entry in &transfer.entries {
+            by_account_layer
+                .entry((entry.account_id.0, entry.layer.as_index()))
+                .or_default()
+                .push(entry);
+        }
+
+        for ((acct_bytes, layer_idx), new_entries) in by_account_layer {
+            let account = match self.accounts.get(&acct_bytes) {
+                Some(a) => a,
+                None => continue,
+            };
+            if !account.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
+                continue;
+            }
+
+            // Walk history to derive current per-side openings.
+            let mut dr_v: u128 = 0;
+            let mut cr_v: u128 = 0;
+            let mut dr_b: Scalar = Scalar::ZERO;
+            let mut cr_b: Scalar = Scalar::ZERO;
+            let mut bail = false;
+            for he in self.account_transfers.get(&acct_bytes).into_iter().flatten() {
+                let prior = match self.transfers.get(&he.transfer_id.0) {
+                    Some(t) => t,
+                    None => { bail = true; break; }
+                };
+                for e in &prior.entries {
+                    if e.account_id.0 != acct_bytes || e.layer.as_index() != layer_idx {
+                        continue;
+                    }
+                    if let Some((v, b)) = oracle.openings.get(&e.amount.0).copied() {
+                        let s = match Scalar::from_canonical_bytes(b.0).into_option() {
+                            Some(s) => s,
+                            None => { bail = true; break; }
+                        };
+                        match e.direction {
+                            Direction::Debit  => { dr_v += v as u128; dr_b += s; }
+                            Direction::Credit => { cr_v += v as u128; cr_b += s; }
+                        }
+                    } else {
+                        bail = true;
+                        break;
+                    }
+                }
+                if bail { break; }
+            }
+            if bail { continue; }
+
+            // Apply this transfer's contribution.
+            for e in &new_entries {
+                if let Some((v, b)) = oracle.openings.get(&e.amount.0).copied() {
+                    let s = match Scalar::from_canonical_bytes(b.0).into_option() {
+                        Some(s) => s,
+                        None => { bail = true; break; }
+                    };
+                    match e.direction {
+                        Direction::Debit  => { dr_v += v as u128; dr_b += s; }
+                        Direction::Credit => { cr_v += v as u128; cr_b += s; }
+                    }
+                } else {
+                    bail = true;
+                    break;
+                }
+            }
+            if bail { continue; }
+
+            // Compute net (signed in u128 space; reject if it would go
+            // negative — the kernel will catch it anyway).
+            let (net_v, net_b) = match account.normal_balance {
+                Direction::Debit  => (dr_v.checked_sub(cr_v), dr_b - cr_b),
+                Direction::Credit => (cr_v.checked_sub(dr_v), cr_b - dr_b),
+            };
+            let net_v = match net_v {
+                Some(v) if v <= u64::MAX as u128 => v as u64,
+                _ => continue,
+            };
+
+            // Compute the net commitment as the kernel will: walk the
+            // account's stored balance points + this transfer's entry
+            // points, then subtract per normal_balance.
+            let bp = &account.balances[layer_idx];
+            let mut post_dr = bp.dr.to_point().unwrap_or(RistrettoPoint::identity());
+            let mut post_cr = bp.cr.to_point().unwrap_or(RistrettoPoint::identity());
+            for e in &new_entries {
+                let p = match e.amount.to_point() {
+                    Some(p) => p,
+                    None => { bail = true; break; }
+                };
+                match e.direction {
+                    Direction::Debit  => post_dr += p,
+                    Direction::Credit => post_cr += p,
+                }
+            }
+            if bail { continue; }
+            let net_point = match account.normal_balance {
+                Direction::Debit  => post_dr - post_cr,
+                Direction::Credit => post_cr - post_dr,
+            };
+            let net_commit = Amount::from_point(&net_point);
+            oracle.openings.insert(net_commit.0, (net_v, Blinding(net_b.to_bytes())));
+        }
+    }
+
+    /// Apply a batch of transfers, pre-computing the post-state net
+    /// openings for any flagged accounts so the kernel's negativity
+    /// check sees honest openings on the happy path. Equivalent to
+    /// calling [`Self::precompute_negativity_openings`] on each transfer
+    /// followed by [`crate::apply_batch`].
+    pub fn apply_batch_with_openings(
+        &mut self,
+        transfers: &[Transfer],
+        oracle: &mut MemOracle,
+        timestamp: u64,
+    ) -> Vec<EventResult> {
+        for t in transfers {
+            self.precompute_negativity_openings(t, oracle);
+        }
+        crate::apply_batch(self, transfers, oracle, timestamp)
     }
 
     /// Newest-first paginated transfer history for an account.
@@ -211,12 +353,15 @@ impl MemOracle {
 
 impl Oracle for MemOracle {
     fn reveal_amount(&mut self, a: &Amount) -> Reveal {
-        let (value, blinding) = self
-            .openings
-            .get(&a.0)
-            .copied()
-            .expect("MemOracle: no opening recorded for this Amount");
-        Reveal { value, blinding }
+        if let Some((value, blinding)) = self.openings.get(&a.0).copied() {
+            return Reveal { value, blinding };
+        }
+        // Unknown amount: return a non-matching opening so the kernel's
+        // verify_reveal step fails. Used by the negative-balance check
+        // flow — when a flagged account would go negative, no valid u64
+        // opening exists for the net commitment, and the kernel maps
+        // the reveal failure to `EventStatus::BalanceMustNotBeNegative`.
+        Reveal { value: 0, blinding: Blinding::ZERO }
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }

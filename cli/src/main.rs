@@ -133,6 +133,11 @@ enum AccountCmd {
         /// values cannot transact directly.
         #[arg(long, default_value_t = 840)]
         currency: u32,
+        /// Allow this account to go negative. Default: false (kernel
+        /// enforces non-negativity via the BALANCE_MUST_NOT_BE_NEGATIVE
+        /// flag — overdrafts are rejected).
+        #[arg(long, default_value_t = false)]
+        allow_negative: bool,
     },
 }
 
@@ -145,8 +150,8 @@ fn main() -> Result<()> {
             init(&mut state, code)?;
             state.save(&args.path).context("save state")?;
         }
-        Cmd::Account(AccountCmd::Create { name, kind, code, currency }) => {
-            account_create(&mut state, &name, kind, code, currency)?;
+        Cmd::Account(AccountCmd::Create { name, kind, code, currency, allow_negative }) => {
+            account_create(&mut state, &name, kind, code, currency, allow_negative)?;
             state.save(&args.path).context("save state")?;
         }
         Cmd::Transfer { from, to, amount } => {
@@ -183,6 +188,11 @@ fn init(state: &mut State, code: u16) -> Result<()> {
     // reserves) and credits the target customer account (liability up
     // — clerk now owes them more).
     let vault_kp = Keypair::generate();
+    // The vault is debit-normal and never needs the non-negativity
+    // flag (asset balances should grow on debits; an empty vault
+    // can't fund deposits anyway). Leaving the flag off lets future
+    // bookkeeping like writeoffs go through without spurious
+    // rejections.
     let vault = Account::open(
         AccountKind::Asset,
         journal,
@@ -213,6 +223,7 @@ fn account_create(
     kind: CliKind,
     code: u16,
     currency: u32,
+    allow_negative: bool,
 ) -> Result<()> {
     let journal = state
         .journal_id
@@ -229,7 +240,10 @@ fn account_create(
         .ok_or_else(|| anyhow!("registrar secret missing — re-init"))?;
     let kp = Keypair::generate();
     let kind: AccountKind = kind.into();
-    let account = Account::open(kind, journal, kp.public, currency, code);
+    let mut account = Account::open(kind, journal, kp.public, currency, code);
+    if !allow_negative {
+        account = account.with_flags(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE);
+    }
     let create = CreateAccount::signed(account.clone(), registrar);
     let results = cipher_clerk::apply_account_creations(
         &mut state.ledger,
@@ -271,8 +285,11 @@ fn transfer(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> 
         .signed_with(&[(&from_acc, &from_secret)]);
     let transfer_id = t.id;
 
-    let batch = TransferBatch::new().push(t);
-    let results = batch.apply(&mut state.ledger, &mut state.oracle, timestamp_seed());
+    let results = state.ledger.apply_batch_with_openings(
+        &[t],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected transfer: {:?}", r.status);
@@ -307,8 +324,11 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
         .signed_with(&[(&vault, &vault_secret)]);
     let transfer_id = t.id;
 
-    let batch = TransferBatch::new().push(t);
-    let results = batch.apply(&mut state.ledger, &mut state.oracle, timestamp_seed());
+    let results = state.ledger.apply_batch_with_openings(
+        &[t],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected deposit: {:?}", r.status);
