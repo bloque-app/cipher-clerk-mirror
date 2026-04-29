@@ -370,6 +370,17 @@ enum ProveCmd {
         #[arg(long, short = 'o')]
         out: PathBuf,
     },
+    /// "Transfer `<id-prefix>`'s underlying value equals N." Refuses
+    /// to sign if the local oracle's recorded opening doesn't match.
+    TransferAmountEquals {
+        /// Any unique prefix of the transfer id.
+        id_prefix: String,
+        /// Claimed plaintext value.
+        value: u64,
+        /// Output path for the proof file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -470,6 +481,9 @@ fn main() -> Result<()> {
         }
         Cmd::Prove(ProveCmd::TransferExisted { id_prefix, out }) => {
             prove_transfer_existed_cli(&state, &id_prefix, &out)?;
+        }
+        Cmd::Prove(ProveCmd::TransferAmountEquals { id_prefix, value, out }) => {
+            prove_transfer_amount_equals_cli(&state, &id_prefix, value, &out)?;
         }
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
         Cmd::Seal { from, to, amount } => {
@@ -1590,9 +1604,58 @@ fn prove_transfer_existed_cli(
     Ok(())
 }
 
+fn prove_transfer_amount_equals_cli(
+    state: &State,
+    id_prefix: &str,
+    value: u64,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let transfer = find_transfer_by_prefix(&state.ledger, id_prefix)?;
+    // Refuse to attest if any of the transfer's entry values doesn't
+    // match the claim. (For multi-entry transfers, all entries on the
+    // settled layer should share the same value.)
+    let mut found = false;
+    for entry in &transfer.entries {
+        if let Some((v, _)) = state.oracle.openings.get(&entry.amount.0).copied() {
+            if v != value {
+                bail!(
+                    "refusing to attest: transfer {}'s entry value is {v}, not {value}",
+                    hex::encode(transfer.id.0)
+                );
+            }
+            found = true;
+        }
+    }
+    if !found {
+        bail!("refusing to attest: no openings found for transfer entries");
+    }
+    let secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let state_root = state.ledger.root();
+    let proof = cipher_clerk::disclosure::prove_transfer_amount_equals(
+        transfer.id,
+        value,
+        state_root,
+        secret,
+    );
+    std::fs::write(out_path, &proof.bytes)
+        .context(format!("write {}", out_path.display()))?;
+    println!(
+        "disclosure proof → {}\n  claim: transfer {} amount = {value}\n  state_root: {}\n  clerk:      {}",
+        out_path.display(),
+        hex::encode(transfer.id.0),
+        hex::encode(state_root),
+        hex::encode(secret.public_key().0),
+    );
+    Ok(())
+}
+
 fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()> {
     use cipher_clerk::disclosure::{
-        verify_balance_at_least, verify_transfer_existed, DisclosureKind, DisclosureProof,
+        verify_balance_at_least, verify_transfer_amount_equals, verify_transfer_existed,
+        DisclosureKind, DisclosureProof,
     };
     let bytes = std::fs::read(proof_path).context(format!("read {}", proof_path.display()))?;
     let proof = DisclosureProof { bytes };
@@ -1621,6 +1684,20 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
             }
             println!(
                 "verified transfer-existed:\n  transfer:   {}\n  state_root: {}\n  clerk:      {}",
+                hex::encode(tid.0),
+                hex::encode(state_root),
+                hex::encode(clerk.0),
+            );
+        }
+        Some(DisclosureKind::TransferAmountEquals) => {
+            let (tid, value, state_root) = proof
+                .parse_transfer_amount_equals()
+                .ok_or_else(|| anyhow!("malformed transfer-amount-equals proof"))?;
+            if !verify_transfer_amount_equals(&proof, tid, value, state_root, &clerk) {
+                bail!("verification FAILED");
+            }
+            println!(
+                "verified transfer-amount-equals:\n  transfer:   {}\n  value:      {value}\n  state_root: {}\n  clerk:      {}",
                 hex::encode(tid.0),
                 hex::encode(state_root),
                 hex::encode(clerk.0),

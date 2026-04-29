@@ -25,6 +25,7 @@ use crate::types::{Direction, Layer};
 const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
 const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
 const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
+const DOMAIN_TX_AMT: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v1";
 
 /// Opaque handle to a disclosure proof. Stable wire shape: domain tag
 /// + serialized claim public inputs + 64-byte signature (today) or
@@ -134,6 +135,55 @@ pub fn verify_transfer_existed(
     verify_signature(clerk_key, &header, &Signature { r, s })
 }
 
+/// Prove that a specific transfer's underlying value equals a public
+/// `value`. Useful when a payee wants attestation of a specific amount
+/// changing hands without revealing other transfer details.
+#[cfg(feature = "signing")]
+pub fn prove_transfer_amount_equals(
+    transfer_id: TransferId,
+    value: u64,
+    state_root: [u8; 32],
+    clerk_secret: &crate::crypto::SecretKey,
+) -> DisclosureProof {
+    let mut header = Vec::with_capacity(DOMAIN_TX_AMT.len() + 16 + 8 + 32);
+    header.extend_from_slice(DOMAIN_TX_AMT);
+    header.extend_from_slice(&transfer_id.0);
+    header.extend_from_slice(&value.to_le_bytes());
+    header.extend_from_slice(&state_root);
+    let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
+    let mut bytes = header;
+    bytes.extend_from_slice(&sig.r);
+    bytes.extend_from_slice(&sig.s);
+    DisclosureProof { bytes }
+}
+
+/// Verify a transfer-amount-equals proof.
+pub fn verify_transfer_amount_equals(
+    proof: &DisclosureProof,
+    transfer_id: TransferId,
+    value: u64,
+    state_root: [u8; 32],
+    clerk_key: &AuthKey,
+) -> bool {
+    let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32;
+    if proof.bytes.len() != header_len + 64 {
+        return false;
+    }
+    let mut header = Vec::with_capacity(header_len);
+    header.extend_from_slice(DOMAIN_TX_AMT);
+    header.extend_from_slice(&transfer_id.0);
+    header.extend_from_slice(&value.to_le_bytes());
+    header.extend_from_slice(&state_root);
+    if proof.bytes[..header_len] != header[..] {
+        return false;
+    }
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
+    s.copy_from_slice(&proof.bytes[header_len + 32..]);
+    verify_signature(clerk_key, &header, &Signature { r, s })
+}
+
 /// Prove an aggregate claim over transfers in a time window.
 #[cfg(feature = "signing")]
 pub fn prove_aggregate_in_window(
@@ -198,6 +248,12 @@ impl DisclosureProof {
         if self.bytes.starts_with(DOMAIN_BAL) {
             return Some(DisclosureKind::BalanceAtLeast);
         }
+        // DOMAIN_TX_AMT is a prefix-superset of DOMAIN_TX (both start
+        // with `cipher-clerk/disclosure/transfer-`), so check the
+        // longer one first.
+        if self.bytes.starts_with(DOMAIN_TX_AMT) {
+            return Some(DisclosureKind::TransferAmountEquals);
+        }
         if self.bytes.starts_with(DOMAIN_TX) {
             return Some(DisclosureKind::TransferExisted);
         }
@@ -205,6 +261,28 @@ impl DisclosureProof {
             return Some(DisclosureKind::AggregateInWindow);
         }
         None
+    }
+
+    /// Extract the public inputs of a transfer-amount-equals proof.
+    pub fn parse_transfer_amount_equals(&self) -> Option<(TransferId, u64, [u8; 32])> {
+        let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32;
+        if self.bytes.len() != header_len + 64 {
+            return None;
+        }
+        if !self.bytes.starts_with(DOMAIN_TX_AMT) {
+            return None;
+        }
+        let mut p = DOMAIN_TX_AMT.len();
+        let mut tid = [0u8; 16];
+        tid.copy_from_slice(&self.bytes[p..p + 16]);
+        p += 16;
+        let mut vbytes = [0u8; 8];
+        vbytes.copy_from_slice(&self.bytes[p..p + 8]);
+        let value = u64::from_le_bytes(vbytes);
+        p += 8;
+        let mut root = [0u8; 32];
+        root.copy_from_slice(&self.bytes[p..p + 32]);
+        Some((TransferId(tid), value, root))
     }
 
     /// Extract the public inputs of a balance-at-least proof. Returns
@@ -263,6 +341,7 @@ pub enum DisclosureKind {
     BalanceAtLeast,
     TransferExisted,
     AggregateInWindow,
+    TransferAmountEquals,
 }
 
 /// Filter selecting which transfers to aggregate.
@@ -352,6 +431,24 @@ mod tests {
         assert!(verify_transfer_existed(&proof, tid, [9u8; 32], &clerk.public));
         // Wrong root rejects.
         assert!(!verify_transfer_existed(&proof, tid, [10u8; 32], &clerk.public));
+    }
+
+    #[test]
+    fn transfer_amount_equals_round_trips() {
+        let clerk = Keypair::generate();
+        let tid = TransferId::random();
+        let proof = prove_transfer_amount_equals(tid, 250, [11u8; 32], &clerk.secret);
+        assert!(verify_transfer_amount_equals(&proof, tid, 250, [11u8; 32], &clerk.public));
+        // Different value rejects.
+        assert!(!verify_transfer_amount_equals(&proof, tid, 251, [11u8; 32], &clerk.public));
+        // Different transfer rejects.
+        assert!(!verify_transfer_amount_equals(&proof, TransferId::random(), 250, [11u8; 32], &clerk.public));
+        // kind() identifies it.
+        assert_eq!(proof.kind(), Some(DisclosureKind::TransferAmountEquals));
+        let (parsed_tid, parsed_v, parsed_root) = proof.parse_transfer_amount_equals().unwrap();
+        assert_eq!(parsed_tid.0, tid.0);
+        assert_eq!(parsed_v, 250);
+        assert_eq!(parsed_root, [11u8; 32]);
     }
 
     #[test]
