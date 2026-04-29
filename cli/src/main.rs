@@ -24,6 +24,28 @@ use clap::{Parser, Subcommand, ValueEnum};
 use cipher_clerk::prelude::*;
 use state::State;
 
+/// Parse a currency from either an ISO 4217 name (USD, EUR, GBP,
+/// JPY, CHF, CAD) or a raw u32 ledger id (e.g. 840 for USD,
+/// 200_840 for a custom USDC namespace). Used by clap's value_parser
+/// so `--currency USD` and `--currency 840` are equivalent.
+fn parse_currency(s: &str) -> std::result::Result<u32, String> {
+    if let Ok(n) = s.parse::<u32>() {
+        return Ok(n);
+    }
+    let upper = s.to_ascii_uppercase();
+    match upper.as_str() {
+        "USD" => Ok(840),
+        "EUR" => Ok(978),
+        "GBP" => Ok(826),
+        "JPY" => Ok(392),
+        "CHF" => Ok(756),
+        "CAD" => Ok(124),
+        _ => Err(format!(
+            "unknown currency `{s}` — expected an ISO 4217 name (USD, EUR, GBP, JPY, CHF, CAD) or a u32 ledger id"
+        )),
+    }
+}
+
 /// Local CLI mirror of `AccountKind` for clap's ValueEnum derive.
 /// Shipped at the CLI layer so we don't put a clap dep on the lib.
 #[derive(Clone, Copy, ValueEnum)]
@@ -183,8 +205,8 @@ enum Cmd {
         /// Peer clerk's pubkey (hex).
         #[arg(long)]
         peer: String,
-        /// Currency / sub-ledger tag.
-        #[arg(long, default_value_t = 840)]
+        /// Currency / sub-ledger tag (ISO 4217 name or u32 id).
+        #[arg(long, default_value = "USD", value_parser = parse_currency)]
         currency: u32,
         /// Window start timestamp (currently informational; v0.2 zk
         /// proof will tie it to actual transfer timestamps).
@@ -311,11 +333,11 @@ enum AccountCmd {
         /// interpret it). Defaults to BankCode::Checking (100).
         #[arg(long, default_value_t = 100)]
         code: u16,
-        /// Currency / sub-ledger tag — ISO 4217 for fiat (e.g.
-        /// 840 = USD, 978 = EUR), pick a higher namespace for crypto
-        /// or your own assets. Two accounts with different currency
-        /// values cannot transact directly.
-        #[arg(long, default_value_t = 840)]
+        /// Currency / sub-ledger tag — ISO 4217 name (USD, EUR, GBP,
+        /// JPY, CHF, CAD) or a raw u32 ledger id (e.g. 840 = USD,
+        /// 200_840 for crypto / custom namespaces). Two accounts with
+        /// different currency values cannot transact directly.
+        #[arg(long, default_value = "USD", value_parser = parse_currency)]
         currency: u32,
         /// Allow this account to go negative. Default: false (kernel
         /// enforces non-negativity via the BALANCE_MUST_NOT_BE_NEGATIVE
