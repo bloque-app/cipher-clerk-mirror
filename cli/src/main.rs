@@ -645,6 +645,10 @@ fn cross_send(
         from_acc.ledger,
     )?;
 
+    // Snapshot the pre-debit ledger root so the voucher can pin its
+    // claim to a specific state.
+    let root_before = state.ledger.root();
+
     // Local debit: from_acc → outgoing-to-peer (in `from`'s currency).
     let amt = state.oracle.commit(amount);
     let t = Transfer::builder(journal)
@@ -659,11 +663,8 @@ fn cross_send(
         bail!("kernel rejected local debit: {:?}", results[0].status);
     }
 
-    // Build voucher. Use the post-debit ledger root (stub today; real
-    // Merkle root lands in a later iteration). For the demo, derive
-    // pseudo-roots from the local id so two consecutive vouchers
-    // differ visibly.
-    let root_after = blake2_id_root(&local_id.0);
+    // Snapshot the post-debit root.
+    let root_after = state.ledger.root();
     let blinding = state
         .oracle
         .openings
@@ -679,7 +680,7 @@ fn cross_send(
     let voucher = Voucher::sign(
         amt,
         envelope,
-        [0u8; 32],
+        root_before,
         root_after,
         ZkProof::default(),
         issuer_secret,
@@ -879,10 +880,6 @@ fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Resul
         hex::encode(sum.0),
     );
     Ok(())
-}
-
-fn blake2_id_root(id: &[u8; 16]) -> [u8; 32] {
-    cipher_clerk::crypto::blake2b_256(b"cipher-clerk/cli/state-root-stub", &[id])
 }
 
 fn exchange(

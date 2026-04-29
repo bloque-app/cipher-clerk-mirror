@@ -280,7 +280,42 @@ impl MemLedger {
 }
 
 impl LedgerState for MemLedger {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    /// Deterministic blake2b-rooted commitment over all stored
+    /// accounts + transfers + journals. Leaves are
+    /// `blake2b(rkyv(record))` (with kind-prefixed domain tags so
+    /// account leaves can't collide with transfer leaves), sorted
+    /// for stable ordering.
+    fn root(&self) -> [u8; 32] {
+        let mut leaves: Vec<[u8; 32]> = Vec::with_capacity(
+            self.accounts.len() + self.transfers.len() + self.journals.len(),
+        );
+        for a in self.accounts.values() {
+            if let Ok(b) = rkyv::to_bytes::<rkyv::rancor::Error>(a) {
+                let mut content: Vec<u8> = Vec::with_capacity(b.len() + 1);
+                content.push(0); // kind=account
+                content.extend_from_slice(b.as_ref());
+                leaves.push(crate::merkle::leaf_hash(&content));
+            }
+        }
+        for t in self.transfers.values() {
+            if let Ok(b) = rkyv::to_bytes::<rkyv::rancor::Error>(t) {
+                let mut content: Vec<u8> = Vec::with_capacity(b.len() + 1);
+                content.push(1); // kind=transfer
+                content.extend_from_slice(b.as_ref());
+                leaves.push(crate::merkle::leaf_hash(&content));
+            }
+        }
+        for j in self.journals.values() {
+            if let Ok(b) = rkyv::to_bytes::<rkyv::rancor::Error>(j) {
+                let mut content: Vec<u8> = Vec::with_capacity(b.len() + 1);
+                content.push(2); // kind=journal
+                content.extend_from_slice(b.as_ref());
+                leaves.push(crate::merkle::leaf_hash(&content));
+            }
+        }
+        leaves.sort_unstable();
+        crate::merkle::merkle_root(&leaves)
+    }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
