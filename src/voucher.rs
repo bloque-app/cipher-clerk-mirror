@@ -143,6 +143,72 @@ impl Voucher {
         out.extend_from_slice(&self.proof.bytes);
         out
     }
+
+    /// Canonical wire bytes: [signing_payload || signature]. Round-trips
+    /// via [`Self::from_bytes`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.signing_payload();
+        out.extend_from_slice(&self.signature.r);
+        out.extend_from_slice(&self.signature.s);
+        out
+    }
+
+    /// Parse a voucher from its canonical wire bytes. Returns `None`
+    /// on any malformed input. Does NOT verify the signature — call
+    /// [`Self::verify_signature`] separately.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut p = 0;
+        if bytes.len() < VOUCHER_DOMAIN.len() { return None; }
+        if &bytes[p..p + VOUCHER_DOMAIN.len()] != VOUCHER_DOMAIN { return None; }
+        p += VOUCHER_DOMAIN.len();
+        if bytes.len() < p + 32 { return None; }
+        let mut amount_bytes = [0u8; 32];
+        amount_bytes.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 32 { return None; }
+        let mut ephemeral = [0u8; 32];
+        ephemeral.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 8 { return None; }
+        let mut len_bytes = [0u8; 8];
+        len_bytes.copy_from_slice(&bytes[p..p + 8]);
+        let ct_len = u64::from_le_bytes(len_bytes) as usize;
+        p += 8;
+        if bytes.len() < p + ct_len { return None; }
+        let ct = bytes[p..p + ct_len].to_vec();
+        p += ct_len;
+        if bytes.len() < p + 32 { return None; }
+        let mut root_before = [0u8; 32];
+        root_before.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 32 { return None; }
+        let mut root_after = [0u8; 32];
+        root_after.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 8 { return None; }
+        len_bytes.copy_from_slice(&bytes[p..p + 8]);
+        let proof_len = u64::from_le_bytes(len_bytes) as usize;
+        p += 8;
+        if bytes.len() < p + proof_len { return None; }
+        let proof_bytes = bytes[p..p + proof_len].to_vec();
+        p += proof_len;
+        if bytes.len() != p + 64 { return None; }
+        let mut r = [0u8; 32];
+        let mut s = [0u8; 32];
+        r.copy_from_slice(&bytes[p..p + 32]);
+        s.copy_from_slice(&bytes[p + 32..p + 64]);
+        Some(Self {
+            amount_commit: Amount(amount_bytes),
+            envelope: EncryptedEnvelope {
+                ephemeral_pub: AuthKey(ephemeral),
+                ciphertext: ct,
+            },
+            state_root_before: root_before,
+            state_root_after: root_after,
+            proof: ZkProof { bytes: proof_bytes },
+            signature: Signature { r, s },
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -194,6 +260,30 @@ mod tests {
             &issuer.secret,
         );
         assert_eq!(v.verify_signature(&other.public), Err(VoucherError::BadSignature));
+    }
+
+    #[test]
+    fn voucher_bytes_round_trip() {
+        let issuer = Keypair::generate();
+        let amount_commit = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let v = Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [1u8; 32],
+            [2u8; 32],
+            ZkProof { bytes: alloc::vec![9; 16] },
+            &issuer.secret,
+        );
+        let bytes = v.to_bytes();
+        let v2 = Voucher::from_bytes(&bytes).expect("round-trip");
+        assert_eq!(v.amount_commit.0, v2.amount_commit.0);
+        assert_eq!(v.envelope.ephemeral_pub.0, v2.envelope.ephemeral_pub.0);
+        assert_eq!(v.envelope.ciphertext, v2.envelope.ciphertext);
+        assert_eq!(v.state_root_before, v2.state_root_before);
+        assert_eq!(v.state_root_after, v2.state_root_after);
+        assert_eq!(v.proof.bytes, v2.proof.bytes);
+        assert_eq!(v.signature, v2.signature);
+        assert_eq!(v2.verify_signature(&issuer.public), Ok(()));
     }
 
     #[test]

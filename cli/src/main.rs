@@ -137,6 +137,44 @@ enum Cmd {
         /// Amount received in `to`'s currency.
         to_amount: u64,
     },
+    /// Print the local clerk's signing pubkey (the registrar key).
+    /// Hand this to a peer clerk so they can verify vouchers we emit.
+    ClerkPubkey,
+    /// Cross-clerk send: locally debit `from`, credit a peer-bound
+    /// pseudo-account, and emit a signed voucher file the peer clerk
+    /// can verify and post on its end. Sealed envelope is encrypted
+    /// to `--to-ivk-pk` (the recipient account's incoming-viewing-key
+    /// pubkey, fetched via `account ivk-pk` on the peer side).
+    CrossSend {
+        /// Local source account (debited).
+        from: String,
+        /// Amount in `from`'s currency.
+        amount: u64,
+        /// Recipient clerk's pubkey (hex).
+        #[arg(long)]
+        to_clerk: String,
+        /// Recipient account's IVK pubkey (hex).
+        #[arg(long)]
+        to_ivk_pk: String,
+        /// Output path for the voucher file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Cross-clerk receive: read a voucher file produced by a peer
+    /// clerk's `cross-send`, verify its signature against the issuing
+    /// clerk's pubkey, decrypt the sealed envelope using the local
+    /// recipient's incoming viewing key, and post the local credit.
+    CrossReceive {
+        /// Local destination account (credited).
+        to: String,
+        /// Path to the voucher file.
+        #[arg(long)]
+        voucher: PathBuf,
+        /// Issuing clerk's pubkey (hex). The voucher signature is
+        /// checked against this.
+        #[arg(long)]
+        from_clerk: String,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -153,6 +191,12 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum AccountCmd {
+    /// Print the account's incoming-viewing-key pubkey (hex). Hand
+    /// this to a peer-clerk sender so they can seal an envelope to
+    /// you in a `cross-send`.
+    IvkPk {
+        name: String,
+    },
     /// Create a new account in the journal.
     ///
     /// Defaults to `liability` — the standard bank-customer pattern,
@@ -193,6 +237,7 @@ fn main() -> Result<()> {
             account_create(&mut state, &name, kind, code, currency, allow_negative)?;
             state.save(&args.path).context("save state")?;
         }
+        Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(&state, &name)?,
         Cmd::Transfer { from, to, amount } => {
             transfer(&mut state, &from, &to, amount)?;
             state.save(&args.path).context("save state")?;
@@ -215,6 +260,15 @@ fn main() -> Result<()> {
         }
         Cmd::Exchange { from, to, from_amount, to_amount } => {
             exchange(&mut state, &from, &to, from_amount, to_amount)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::ClerkPubkey => clerk_pubkey(&state)?,
+        Cmd::CrossSend { from, amount, to_clerk, to_ivk_pk, out } => {
+            cross_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::CrossReceive { to, voucher, from_clerk } => {
+            cross_receive(&mut state, &to, &voucher, &from_clerk)?;
             state.save(&args.path).context("save state")?;
         }
         Cmd::Balance { name } => show_balance(&state, &name)?,
@@ -417,6 +471,269 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
         r.timestamp,
     );
     Ok(())
+}
+
+/// Reserved name prefix for cross-clerk pseudo-accounts.
+const OUTGOING_PREFIX: &str = "outgoing-to-";
+const INCOMING_PREFIX: &str = "incoming-from-";
+
+/// Pseudo-account name for the local "outgoing to peer clerk" account.
+/// The peer clerk's pubkey is keyed by its first 12 hex chars to keep
+/// names readable.
+fn outgoing_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
+    let prefix = &hex::encode(peer_clerk_pub.0)[..12];
+    let cur_label = match Iso4217::from_ledger_id(currency) {
+        Some(c) => format!("{c:?}"),
+        None => currency.to_string(),
+    };
+    format!("{OUTGOING_PREFIX}{prefix}-{cur_label}")
+}
+
+fn incoming_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
+    let prefix = &hex::encode(peer_clerk_pub.0)[..12];
+    let cur_label = match Iso4217::from_ledger_id(currency) {
+        Some(c) => format!("{c:?}"),
+        None => currency.to_string(),
+    };
+    format!("{INCOMING_PREFIX}{prefix}-{cur_label}")
+}
+
+/// Look up (or create) a peer-bound pseudo-account.
+/// `outgoing` accounts are credit-normal liabilities (clerk owes peer);
+/// `incoming` accounts are debit-normal assets (clerk's claim on peer).
+fn ensure_peer_account(
+    state: &mut State,
+    name: String,
+    kind: AccountKind,
+    currency: u32,
+) -> Result<Account> {
+    if let Some(id) = state.names.get(&name).copied() {
+        return state
+            .ledger
+            .accounts
+            .get(&id.0)
+            .cloned()
+            .ok_or_else(|| anyhow!("`{name}` in name index but missing in ledger"));
+    }
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let kp = Keypair::generate();
+    let account = Account::open(kind, journal, kp.public, currency, BankCode::Vault);
+    let create = CreateAccount::signed(account.clone(), registrar);
+    let results = cipher_clerk::apply_account_creations(
+        &mut state.ledger,
+        &[create],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected peer-account creation `{name}`: {:?}", results[0].status);
+    }
+    state.names.insert(name.clone(), account.id);
+    state.secrets.insert(account.id.0, kp.secret);
+    println!("created peer-bound account `{name}` ({})", hex::encode(account.id.0));
+    Ok(account)
+}
+
+fn clerk_pubkey(state: &State) -> Result<()> {
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let pk = registrar.public_key();
+    println!("{}", hex::encode(pk.0));
+    Ok(())
+}
+
+fn account_ivk_pk(state: &State, name: &str) -> Result<()> {
+    use cipher_clerk::viewing_keys::SpendKey;
+    let account = state.account_by_name(name)?;
+    let secret = state
+        .secrets
+        .get(&account.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{name}`"))?;
+    // Reuse the account's signing scalar as its spend key.
+    let spend = SpendKey::from_bytes(secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
+    let ivk_pk = spend.incoming_viewing_key().public();
+    println!("{}", hex::encode(ivk_pk.0));
+    Ok(())
+}
+
+fn parse_pubkey(label: &str, hex_str: &str) -> Result<AuthKey> {
+    let v = hex::decode(hex_str.trim()).context(format!("hex decode {label}"))?;
+    if v.len() != 32 {
+        bail!("{label}: expected 32-byte hex, got {} bytes", v.len());
+    }
+    let mut buf = [0u8; 32];
+    buf.copy_from_slice(&v);
+    Ok(AuthKey(buf))
+}
+
+fn cross_send(
+    state: &mut State,
+    from: &str,
+    amount: u64,
+    to_clerk_hex: &str,
+    to_ivk_pk_hex: &str,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    use cipher_clerk::viewing_keys::EncryptedEnvelope;
+    use cipher_clerk::voucher::{Voucher, ZkProof};
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
+    let to_ivk_pk = parse_pubkey("to-ivk-pk", to_ivk_pk_hex)?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+    let outgoing = ensure_peer_account(
+        state,
+        outgoing_account_name(&to_clerk, from_acc.ledger),
+        AccountKind::Liability,
+        from_acc.ledger,
+    )?;
+
+    // Local debit: from_acc → outgoing-to-peer (in `from`'s currency).
+    let amt = state.oracle.commit(amount);
+    let t = Transfer::builder(journal)
+        .debit(&from_acc, Layer::Settled, amt)
+        .credit(&outgoing, Layer::Settled, amt)
+        .signed_with(&[(&from_acc, &from_secret)]);
+    let local_id = t.id;
+
+    let results =
+        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected local debit: {:?}", results[0].status);
+    }
+
+    // Build voucher. Use the post-debit ledger root (stub today; real
+    // Merkle root lands in a later iteration). For the demo, derive
+    // pseudo-roots from the local id so two consecutive vouchers
+    // differ visibly.
+    let root_after = blake2_id_root(&local_id.0);
+    let blinding = state
+        .oracle
+        .openings
+        .get(&amt.0)
+        .map(|(_, b)| *b)
+        .ok_or_else(|| anyhow!("opening missing for committed amount"))?;
+    let envelope = EncryptedEnvelope::seal(amount, &blinding, &to_ivk_pk)
+        .ok_or_else(|| anyhow!("failed to seal envelope (recipient ivk_pk decoding)"))?;
+    let issuer_secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let voucher = Voucher::sign(
+        amt,
+        envelope,
+        [0u8; 32],
+        root_after,
+        ZkProof::default(),
+        issuer_secret,
+    );
+
+    std::fs::write(out_path, voucher.to_bytes()).context(format!("write {}", out_path.display()))?;
+    println!(
+        "cross-send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
+        Iso4217::from_ledger_id(from_acc.ledger).map(|c| format!("{c:?}")).unwrap_or_else(|| from_acc.ledger.to_string()),
+        out_path.display(),
+        hex::encode(local_id.0),
+    );
+    Ok(())
+}
+
+fn cross_receive(
+    state: &mut State,
+    to: &str,
+    voucher_path: &std::path::Path,
+    from_clerk_hex: &str,
+) -> Result<()> {
+    use cipher_clerk::voucher::Voucher;
+    use cipher_clerk::viewing_keys::SpendKey;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
+    let bytes = std::fs::read(voucher_path)
+        .context(format!("read {}", voucher_path.display()))?;
+    let voucher = Voucher::from_bytes(&bytes)
+        .ok_or_else(|| anyhow!("malformed voucher file"))?;
+    voucher
+        .verify_signature(&from_clerk)
+        .map_err(|e| anyhow!("voucher signature failed: {e:?}"))?;
+
+    let to_acc = state.account_by_name(to)?.clone();
+    let to_secret = state
+        .secrets
+        .get(&to_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{to}`"))?
+        .clone();
+    let to_spend = SpendKey::from_bytes(to_secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{to}`"))?;
+    let to_ivk = to_spend.incoming_viewing_key();
+    let (value, blinding) = voucher
+        .envelope
+        .open(&to_ivk)
+        .ok_or_else(|| anyhow!("envelope MAC failed — wrong recipient or tampered voucher"))?;
+
+    // Re-record the (commit, opening) so subsequent local operations
+    // can sum/reveal it (e.g. balance_value walking history).
+    state
+        .oracle
+        .openings
+        .insert(voucher.amount_commit.0, (value, blinding));
+
+    // Verify the opening actually opens amount_commit.
+    let recommit = cipher_clerk::crypto::Amount::commit(value, &blinding);
+    if recommit.0 != voucher.amount_commit.0 {
+        bail!("decrypted opening does not match voucher amount_commit");
+    }
+
+    // Local credit: incoming-from-peer (asset) → to_acc.
+    let incoming = ensure_peer_account(
+        state,
+        incoming_account_name(&from_clerk, to_acc.ledger),
+        AccountKind::Asset,
+        to_acc.ledger,
+    )?;
+    let incoming_secret = state
+        .secrets
+        .get(&incoming.id.0)
+        .ok_or_else(|| anyhow!("no secret for incoming pseudo-account"))?
+        .clone();
+    let t = Transfer::builder(journal)
+        .debit(&incoming, Layer::Settled, voucher.amount_commit)
+        .credit(&to_acc, Layer::Settled, voucher.amount_commit)
+        .signed_with(&[(&incoming, &incoming_secret)]);
+    let local_id = t.id;
+    let results =
+        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected local credit: {:?}", results[0].status);
+    }
+    let cur_label = Iso4217::from_ledger_id(to_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| to_acc.ledger.to_string());
+    println!(
+        "cross-receive {value} {cur_label} → `{to}` (local transfer {})",
+        hex::encode(local_id.0),
+    );
+    Ok(())
+}
+
+fn blake2_id_root(id: &[u8; 16]) -> [u8; 32] {
+    cipher_clerk::crypto::blake2b_256(b"cipher-clerk/cli/state-root-stub", &[id])
 }
 
 fn exchange(
