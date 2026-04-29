@@ -275,6 +275,13 @@ enum Cmd {
     },
     /// List unspent and spent notes in the local pool.
     NotesList,
+    /// Print the metadata of a voucher file: amount commit, ephemeral
+    /// pubkey, state roots, signature. Does NOT verify the signature
+    /// (use `cross-receive` for full verification + posting).
+    /// Diagnostic / transparency tool.
+    VoucherInspect {
+        path: PathBuf,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -415,6 +422,7 @@ fn main() -> Result<()> {
             state.save(&args.path).context("save state")?;
         }
         Cmd::NotesList => notes_list(&state)?,
+        Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -1205,6 +1213,25 @@ fn notes_list(state: &State) -> Result<()> {
             println!("  {}", hex::encode(nf));
         }
     }
+    Ok(())
+}
+
+fn voucher_inspect(path: &std::path::Path) -> Result<()> {
+    use cipher_clerk::voucher::Voucher;
+    let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
+    let voucher = Voucher::from_bytes(&bytes)
+        .ok_or_else(|| anyhow!("malformed voucher file"))?;
+    println!("voucher inspection:");
+    println!("  file size:           {} bytes", bytes.len());
+    println!("  amount commit:       {}", hex::encode(voucher.amount_commit.0));
+    println!("  ephemeral pubkey:    {}", hex::encode(voucher.envelope.ephemeral_pub.0));
+    println!("  envelope ciphertext: {} bytes ({})", voucher.envelope.ciphertext.len(), hex::encode(&voucher.envelope.ciphertext));
+    println!("  state_root_before:   {}", hex::encode(voucher.state_root_before));
+    println!("  state_root_after:    {}", hex::encode(voucher.state_root_after));
+    println!("  proof bytes:         {} bytes", voucher.proof.bytes.len());
+    println!("  signature.r:         {}", hex::encode(voucher.signature.r));
+    println!("  signature.s:         {}", hex::encode(voucher.signature.s));
+    println!("\n  (run `cross-receive` to verify signature + decrypt envelope + post locally)");
     Ok(())
 }
 
