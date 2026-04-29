@@ -1,10 +1,26 @@
 //! Notes & nullifiers — L2 graph privacy.
 //!
-//! **Roadmap module — types and signatures are visible; bodies land in v0.3+.**
-//!
 //! L2 hides not just amounts but *the graph itself*: the clerk learns
 //! that some notes were spent and others created, but not which user
 //! is involved. Same model as Zcash, Penumbra, or Aztec.
+//!
+//! ## What works today
+//!
+//! - [`Note::commitment`] — domain-separated Pedersen commit over
+//!   `(asset_tag, value, owner, rho)` with `blinding`.
+//! - [`Note::nullifier`] — blake2b-derived deterministic tag from
+//!   `(spend_key, rho)`. Unlinkable to the commitment without the
+//!   spend key, but unique per note so double-spends are detectable.
+//! - [`NotePool`] — append-only Merkle tree of note commitments + a
+//!   nullifier set with O(log n) insert and double-spend detection.
+//!
+//! ## What's stubbed
+//!
+//! [`seal`] / [`open`] — the kernel-level account-↔-note bridges and
+//! [`ShieldedTransfer`]'s zk proof body. Without the proof, a v0.1
+//! note pool is *data-structurally* correct but not *privacy-preserving*:
+//! anyone watching the chain can link spends to creates by amount and
+//! timing. The zk proof is what hides the graph.
 //!
 //! ## What changes vs. the account model
 //!
@@ -33,13 +49,23 @@
 //! between them via [`seal`] (account → note) and [`open`] (note →
 //! account). This mirrors Zcash's transparent ↔ shielded pool.
 
-use crate::crypto::{Amount, AuthKey, Blinding};
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+use curve25519_dalek::scalar::Scalar;
+
+use crate::crypto::{blake2b_256, blake2b_512, pedersen_h, Amount, AuthKey, Blinding};
 use crate::ids::AccountId;
 use crate::viewing_keys::SpendKey;
 
-/// Opaque handle to a note-pool zk proof.
+const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
+const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v1";
+
+/// Opaque handle to a note-pool zk proof. **Stub** until v0.2.
+#[derive(Clone, Debug, Default)]
 pub struct ShieldedProof {
-    pub bytes: alloc::vec::Vec<u8>,
+    pub bytes: Vec<u8>,
 }
 
 /// An unspent note — the equivalent of a coin/bill in this model.
@@ -48,6 +74,7 @@ pub struct ShieldedProof {
 /// [`Note::commitment`]. `rho` is a per-note nonce that makes
 /// nullifiers distinct even across notes with identical
 /// (asset, value, owner).
+#[derive(Clone, Debug)]
 pub struct Note {
     pub asset_tag: u32,
     pub value: u64,
@@ -57,54 +84,305 @@ pub struct Note {
 }
 
 impl Note {
-    /// Commitment to the note: a domain-separated Pedersen commit over
-    /// `(asset_tag, value, owner, rho)` with `blinding`. This is what's
-    /// published to the Merkle tree.
+    /// Commitment to the note: a domain-separated Pedersen commit
+    /// where the "value scalar" is `blake2b_512_to_scalar` of the
+    /// note's public attributes (asset_tag || value || owner || rho).
+    /// This binds the commitment to all four fields while still being
+    /// homomorphic over the blinding factor.
+    ///
+    /// Wire shape: `commit_scalar * G + blinding * H`, with
+    /// `commit_scalar = blake2b_512_to_scalar(domain, asset_tag,
+    /// value, owner, rho)`.
     pub fn commitment(&self) -> Amount {
-        todo!("v0.3: domain-separated Pedersen commit")
+        let parts: [&[u8]; 4] = [
+            &self.asset_tag.to_le_bytes(),
+            &self.value.to_le_bytes(),
+            &self.owner.0,
+            &self.rho,
+        ];
+        let wide = blake2b_512(NOTE_COMMIT_DOMAIN, &parts);
+        let v_scalar = Scalar::from_bytes_mod_order_wide(&wide);
+        let b_scalar = match Scalar::from_canonical_bytes(self.blinding.0).into_option() {
+            Some(s) => s,
+            None => return Amount::ZERO,
+        };
+        let p = &v_scalar * RISTRETTO_BASEPOINT_TABLE + b_scalar * pedersen_h();
+        Amount::from_point(&p)
     }
 
     /// Compute the nullifier — a deterministic, unlinkable tag derived
-    /// from the spend key and `rho`. Publishing this consumes the note.
-    pub fn nullifier(&self, _spend_key: &SpendKey) -> Nullifier {
-        todo!("v0.3: blake2b(spend_key || rho) reduced mod ℓ")
+    /// from the spend key and `rho`. Publishing this consumes the
+    /// note.
+    pub fn nullifier(&self, spend_key: &SpendKey) -> Nullifier {
+        let bytes = blake2b_256(
+            NULLIFIER_DOMAIN,
+            &[&spend_key_bytes(spend_key), &self.rho],
+        );
+        Nullifier(bytes)
     }
+}
+
+fn spend_key_bytes(sk: &SpendKey) -> [u8; 32] {
+    sk.scalar.to_bytes()
 }
 
 /// Tag published to mark a note as spent. Unlinkable to the note's
 /// commitment without the spend key, but unique per note so the clerk
 /// can detect double-spend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Nullifier(pub [u8; 32]);
 
 /// A note-pool transfer: spend some notes, create some notes, all
 /// proven balanced and authorized in a single zk proof.
+#[derive(Clone, Debug)]
 pub struct ShieldedTransfer {
     /// Nullifiers of consumed notes.
-    pub spent: alloc::vec::Vec<Nullifier>,
+    pub spent: Vec<Nullifier>,
     /// Commitments of newly-minted notes.
-    pub created: alloc::vec::Vec<Amount>,
+    pub created: Vec<Amount>,
     /// Merkle root the membership proofs reference.
     pub anchor: [u8; 32],
     /// zk proof binding the above (membership + nullifier-derivation
-    /// + spend-key knowledge + value balance).
+    /// + spend-key knowledge + value balance). Stubbed in v0.1.
     pub proof: ShieldedProof,
 }
 
+/// In-memory note pool: append-only Merkle tree of commitments + a
+/// nullifier set with O(log n) insert and double-spend detection.
+///
+/// Production storage would back the tree with a persistent KV; this
+/// in-memory variant is the host-side prototype.
+#[derive(Default, Clone, Debug)]
+pub struct NotePool {
+    /// All commitments in insertion order (defines tree leaves).
+    pub commitments: Vec<Amount>,
+    /// Spent-note tags. Each must be unique on insert.
+    pub nullifiers: BTreeSet<[u8; 32]>,
+}
+
+impl NotePool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Insert a fresh note commitment. Caller is responsible for
+    /// having authorized the create (via the spend's zk proof in v0.2).
+    pub fn insert_commitment(&mut self, commit: Amount) {
+        self.commitments.push(commit);
+    }
+
+    /// Mark a nullifier as spent. Returns `Err(NotePoolError::DoubleSpend)`
+    /// if it was already present.
+    pub fn spend(&mut self, nf: Nullifier) -> Result<(), NotePoolError> {
+        if !self.nullifiers.insert(nf.0) {
+            return Err(NotePoolError::DoubleSpend);
+        }
+        Ok(())
+    }
+
+    /// Whether a nullifier has been published.
+    pub fn is_spent(&self, nf: &Nullifier) -> bool {
+        self.nullifiers.contains(&nf.0)
+    }
+
+    /// Whether a commitment is in the tree (linear scan; v0.2 swaps
+    /// for an indexed lookup).
+    pub fn contains_commitment(&self, commit: &Amount) -> bool {
+        self.commitments.iter().any(|c| c.0 == commit.0)
+    }
+
+    /// Anchor: blake2b-Merkle root over all commitments in insertion
+    /// order. Domain-separated by [`crate::merkle::MERKLE_NODE`].
+    pub fn anchor(&self) -> [u8; 32] {
+        let leaves: Vec<[u8; 32]> = self
+            .commitments
+            .iter()
+            .map(|c| crate::merkle::leaf_hash(&c.0))
+            .collect();
+        crate::merkle::merkle_root(&leaves)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotePoolError {
+    DoubleSpend,
+    NoteNotInTree,
+    InvalidProof,
+    UnbalancedShieldedTransfer,
+}
+
 /// Move value from a transparent account into the note pool.
-/// Debits the account and mints fresh notes summing to the same value.
+/// **Stubbed** — kernel integration in v0.2.
 pub fn seal(
     _from_account: AccountId,
     _amount: u64,
     _new_notes: &[Note],
 ) -> ShieldedTransfer {
-    todo!("v0.3: account-debit + note-mint compound transfer")
+    todo!("v0.2: account-debit + note-mint compound transfer")
 }
 
 /// Move value from the note pool into a transparent account.
-/// Spends notes and credits the account with their summed value.
-pub fn open(
-    _spent_notes: &[Note],
-    _to_account: AccountId,
-) -> ShieldedTransfer {
-    todo!("v0.3: note-spend + account-credit compound transfer")
+/// **Stubbed** — kernel integration in v0.2.
+pub fn open(_spent_notes: &[Note], _to_account: AccountId) -> ShieldedTransfer {
+    todo!("v0.2: note-spend + account-credit compound transfer")
+}
+
+#[cfg(all(test, feature = "signing"))]
+mod tests {
+    use super::*;
+    use crate::crypto::Keypair;
+
+    fn random_blinding() -> Blinding {
+        Blinding::random(&mut rand_core::OsRng)
+    }
+
+    fn random_rho() -> [u8; 32] {
+        use rand_core::RngCore;
+        let mut buf = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut buf);
+        buf
+    }
+
+    #[test]
+    fn note_commit_is_deterministic() {
+        let kp = Keypair::generate();
+        let blinding = random_blinding();
+        let rho = random_rho();
+        let note = Note {
+            asset_tag: 840,
+            value: 100,
+            owner: kp.public,
+            blinding,
+            rho,
+        };
+        let c1 = note.commitment();
+        let c2 = note.commitment();
+        assert_eq!(c1.0, c2.0);
+    }
+
+    #[test]
+    fn changing_any_field_changes_the_commit() {
+        let kp = Keypair::generate();
+        let kp2 = Keypair::generate();
+        let blinding = random_blinding();
+        let rho = random_rho();
+        let base = Note {
+            asset_tag: 840,
+            value: 100,
+            owner: kp.public,
+            blinding,
+            rho,
+        };
+        let c0 = base.commitment();
+
+        let mut alt = base.clone();
+        alt.value = 101;
+        assert_ne!(c0.0, alt.commitment().0);
+
+        let mut alt = base.clone();
+        alt.asset_tag = 978;
+        assert_ne!(c0.0, alt.commitment().0);
+
+        let mut alt = base.clone();
+        alt.owner = kp2.public;
+        assert_ne!(c0.0, alt.commitment().0);
+
+        let mut alt = base.clone();
+        alt.rho = [9u8; 32];
+        assert_ne!(c0.0, alt.commitment().0);
+
+        let mut alt = base.clone();
+        alt.blinding = random_blinding();
+        assert_ne!(c0.0, alt.commitment().0);
+    }
+
+    #[test]
+    fn nullifier_is_deterministic_per_note() {
+        let owner = Keypair::generate();
+        let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
+        let blinding = random_blinding();
+        let rho = random_rho();
+        let note = Note {
+            asset_tag: 840,
+            value: 7,
+            owner: owner.public,
+            blinding,
+            rho,
+        };
+        let n1 = note.nullifier(&spend);
+        let n2 = note.nullifier(&spend);
+        assert_eq!(n1, n2);
+    }
+
+    #[test]
+    fn different_rho_yields_different_nullifier() {
+        let owner = Keypair::generate();
+        let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
+        let blinding = random_blinding();
+
+        let make = |rho| Note {
+            asset_tag: 840,
+            value: 7,
+            owner: owner.public,
+            blinding,
+            rho,
+        };
+        let n1 = make([1u8; 32]).nullifier(&spend);
+        let n2 = make([2u8; 32]).nullifier(&spend);
+        assert_ne!(n1, n2);
+    }
+
+    #[test]
+    fn note_pool_double_spend_detected() {
+        let mut pool = NotePool::new();
+        let owner = Keypair::generate();
+        let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
+        let note = Note {
+            asset_tag: 840,
+            value: 50,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho: random_rho(),
+        };
+        pool.insert_commitment(note.commitment());
+        let nf = note.nullifier(&spend);
+        assert!(!pool.is_spent(&nf));
+        pool.spend(nf).unwrap();
+        assert!(pool.is_spent(&nf));
+        assert_eq!(pool.spend(nf), Err(NotePoolError::DoubleSpend));
+    }
+
+    #[test]
+    fn note_pool_anchor_changes_on_insert() {
+        let mut pool = NotePool::new();
+        let r0 = pool.anchor();
+        let owner = Keypair::generate();
+        let note = Note {
+            asset_tag: 840,
+            value: 1,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho: random_rho(),
+        };
+        pool.insert_commitment(note.commitment());
+        let r1 = pool.anchor();
+        assert_ne!(r0, r1);
+    }
+
+    #[test]
+    fn note_pool_finds_inserted_commitment() {
+        let mut pool = NotePool::new();
+        let owner = Keypair::generate();
+        let note = Note {
+            asset_tag: 840,
+            value: 1,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho: random_rho(),
+        };
+        let c = note.commitment();
+        assert!(!pool.contains_commitment(&c));
+        pool.insert_commitment(c);
+        assert!(pool.contains_commitment(&c));
+    }
 }
