@@ -212,6 +212,20 @@ enum Cmd {
         /// Path to claim B.
         b: PathBuf,
     },
+    /// Produce a signed disclosure proof attesting a claim about
+    /// local ledger state. Today's body is a clerk-key signature; v0.2
+    /// upgrades to a stwo zk proof at the same wire shape.
+    #[command(subcommand)]
+    Prove(ProveCmd),
+    /// Verify a self-describing disclosure proof file. Dispatches on
+    /// the embedded domain tag; checks the signature against
+    /// `--clerk`. Prints the parsed claim on success.
+    Verify {
+        proof: PathBuf,
+        /// Asserting clerk's pubkey (hex).
+        #[arg(long)]
+        clerk: String,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -224,6 +238,29 @@ enum Cmd {
     },
     /// List every account in the journal.
     List,
+}
+
+#[derive(Subcommand)]
+enum ProveCmd {
+    /// "Account `<name>`'s settled-layer balance is ≥ threshold."
+    /// Refuses to sign if the balance is actually below threshold.
+    BalanceAtLeast {
+        /// Local account name.
+        name: String,
+        /// Threshold to claim against.
+        threshold: u64,
+        /// Output path for the proof file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// "Transfer `<id-prefix>` exists at the current state root."
+    TransferExisted {
+        /// Any unique prefix of the transfer id.
+        id_prefix: String,
+        /// Output path for the proof file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -313,6 +350,13 @@ fn main() -> Result<()> {
         }
         Cmd::SettleVerify { path } => settle_verify(&path)?,
         Cmd::SettleReconcile { a, b } => settle_reconcile(&a, &b)?,
+        Cmd::Prove(ProveCmd::BalanceAtLeast { name, threshold, out }) => {
+            prove_balance_at_least(&state, &name, threshold, &out)?;
+        }
+        Cmd::Prove(ProveCmd::TransferExisted { id_prefix, out }) => {
+            prove_transfer_existed_cli(&state, &id_prefix, &out)?;
+        }
+        Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -879,6 +923,114 @@ fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Resul
         hex::encode(b.claimant_clerk.0),
         hex::encode(sum.0),
     );
+    Ok(())
+}
+
+fn prove_balance_at_least(
+    state: &State,
+    name: &str,
+    threshold: u64,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let account = state.account_by_name(name)?;
+    let balance = state.balance_value(account)?;
+    if balance < threshold as i64 {
+        bail!(
+            "refusing to attest: `{name}` settled balance is {balance}, below threshold {threshold}"
+        );
+    }
+    let secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let state_root = state.ledger.root();
+    let proof = cipher_clerk::disclosure::prove_balance_at_least(
+        account.id,
+        Layer::Settled,
+        threshold,
+        state_root,
+        secret,
+    );
+    std::fs::write(out_path, &proof.bytes)
+        .context(format!("write {}", out_path.display()))?;
+    println!(
+        "disclosure proof → {}\n  claim: balance(`{name}` @ Settled) ≥ {threshold}\n  state_root: {}\n  clerk:      {}",
+        out_path.display(),
+        hex::encode(state_root),
+        hex::encode(secret.public_key().0),
+    );
+    Ok(())
+}
+
+fn prove_transfer_existed_cli(
+    state: &State,
+    id_prefix: &str,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let transfer = find_transfer_by_prefix(&state.ledger, id_prefix)?;
+    let secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let state_root = state.ledger.root();
+    let proof = cipher_clerk::disclosure::prove_transfer_existed(
+        transfer.id,
+        state_root,
+        secret,
+    );
+    std::fs::write(out_path, &proof.bytes)
+        .context(format!("write {}", out_path.display()))?;
+    println!(
+        "disclosure proof → {}\n  claim: transfer {} exists\n  state_root: {}\n  clerk:      {}",
+        out_path.display(),
+        hex::encode(transfer.id.0),
+        hex::encode(state_root),
+        hex::encode(secret.public_key().0),
+    );
+    Ok(())
+}
+
+fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()> {
+    use cipher_clerk::disclosure::{
+        verify_balance_at_least, verify_transfer_existed, DisclosureKind, DisclosureProof,
+    };
+    let bytes = std::fs::read(proof_path).context(format!("read {}", proof_path.display()))?;
+    let proof = DisclosureProof { bytes };
+    let clerk = parse_pubkey("clerk", clerk_hex)?;
+    match proof.kind() {
+        Some(DisclosureKind::BalanceAtLeast) => {
+            let (account, layer, threshold, state_root) = proof
+                .parse_balance_at_least()
+                .ok_or_else(|| anyhow!("malformed balance proof"))?;
+            if !verify_balance_at_least(&proof, account, layer, threshold, state_root, &clerk) {
+                bail!("verification FAILED");
+            }
+            println!(
+                "verified balance-at-least:\n  account:    {}\n  layer:      {layer:?}\n  threshold:  {threshold}\n  state_root: {}\n  clerk:      {}",
+                hex::encode(account.0),
+                hex::encode(state_root),
+                hex::encode(clerk.0),
+            );
+        }
+        Some(DisclosureKind::TransferExisted) => {
+            let (tid, state_root) = proof
+                .parse_transfer_existed()
+                .ok_or_else(|| anyhow!("malformed transfer-existed proof"))?;
+            if !verify_transfer_existed(&proof, tid, state_root, &clerk) {
+                bail!("verification FAILED");
+            }
+            println!(
+                "verified transfer-existed:\n  transfer:   {}\n  state_root: {}\n  clerk:      {}",
+                hex::encode(tid.0),
+                hex::encode(state_root),
+                hex::encode(clerk.0),
+            );
+        }
+        Some(DisclosureKind::AggregateInWindow) => {
+            bail!("aggregate-in-window verification not yet wired into CLI");
+        }
+        None => bail!("unknown disclosure kind"),
+    }
     Ok(())
 }
 

@@ -188,6 +188,83 @@ pub fn verify_aggregate_in_window(
     verify_signature(clerk_key, &header, &Signature { r, s })
 }
 
+/// Self-describing parse helpers — extract a proof's public inputs
+/// from its byte representation so verifiers can introspect a
+/// received proof file before deciding which `verify_*` to call.
+impl DisclosureProof {
+    /// Returns the proof's domain tag (the leading bytes), useful
+    /// for dispatch.
+    pub fn kind(&self) -> Option<DisclosureKind> {
+        if self.bytes.starts_with(DOMAIN_BAL) {
+            return Some(DisclosureKind::BalanceAtLeast);
+        }
+        if self.bytes.starts_with(DOMAIN_TX) {
+            return Some(DisclosureKind::TransferExisted);
+        }
+        if self.bytes.starts_with(DOMAIN_AGG) {
+            return Some(DisclosureKind::AggregateInWindow);
+        }
+        None
+    }
+
+    /// Extract the public inputs of a balance-at-least proof. Returns
+    /// `None` if the proof is a different kind or malformed.
+    pub fn parse_balance_at_least(&self) -> Option<(AccountId, Layer, u64, [u8; 32])> {
+        let header_len = DOMAIN_BAL.len() + 16 + 1 + 8 + 32;
+        if self.bytes.len() != header_len + 64 {
+            return None;
+        }
+        if !self.bytes.starts_with(DOMAIN_BAL) {
+            return None;
+        }
+        let mut p = DOMAIN_BAL.len();
+        let mut acct = [0u8; 16];
+        acct.copy_from_slice(&self.bytes[p..p + 16]);
+        p += 16;
+        let layer = match self.bytes[p] {
+            0 => Layer::Settled,
+            1 => Layer::Pending,
+            2 => Layer::Encumbrance,
+            _ => return None,
+        };
+        p += 1;
+        let mut tbytes = [0u8; 8];
+        tbytes.copy_from_slice(&self.bytes[p..p + 8]);
+        let threshold = u64::from_le_bytes(tbytes);
+        p += 8;
+        let mut root = [0u8; 32];
+        root.copy_from_slice(&self.bytes[p..p + 32]);
+        Some((AccountId(acct), layer, threshold, root))
+    }
+
+    /// Extract the public inputs of a transfer-existed proof.
+    pub fn parse_transfer_existed(&self) -> Option<(TransferId, [u8; 32])> {
+        let header_len = DOMAIN_TX.len() + 16 + 32;
+        if self.bytes.len() != header_len + 64 {
+            return None;
+        }
+        if !self.bytes.starts_with(DOMAIN_TX) {
+            return None;
+        }
+        let mut p = DOMAIN_TX.len();
+        let mut tid = [0u8; 16];
+        tid.copy_from_slice(&self.bytes[p..p + 16]);
+        p += 16;
+        let mut root = [0u8; 32];
+        root.copy_from_slice(&self.bytes[p..p + 32]);
+        Some((TransferId(tid), root))
+    }
+}
+
+/// What kind of claim a [`DisclosureProof`] holds. Returned by
+/// [`DisclosureProof::kind`] so verifiers can dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisclosureKind {
+    BalanceAtLeast,
+    TransferExisted,
+    AggregateInWindow,
+}
+
 /// Filter selecting which transfers to aggregate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AggregateFilter {
