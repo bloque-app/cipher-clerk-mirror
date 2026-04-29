@@ -56,7 +56,6 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar;
 
 use crate::crypto::{blake2b_256, blake2b_512, pedersen_h, Amount, AuthKey, Blinding};
-use crate::ids::AccountId;
 use crate::viewing_keys::SpendKey;
 
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
@@ -212,19 +211,105 @@ pub enum NotePoolError {
 }
 
 /// Move value from a transparent account into the note pool.
-/// **Stubbed** — kernel integration in v0.2.
+///
+/// Compound operation:
+/// 1. Debit `source` by `note.value` (signed by `source_secret`).
+/// 2. Credit the `shielded_pool` pseudo-account (a single asset
+///    account that mirrors the note pool's total balance).
+/// 3. Insert `note.commitment()` into the pool.
+///
+/// The kernel transfer's amount uses a fresh blinding tracked in the
+/// oracle; the note's commitment uses its own blinding (binding to
+/// the note's full attribute set). The `shielded_pool` balance grows
+/// by the same value as the note represents — so the pool's balance
+/// always equals the sum of unspent note values.
+///
+/// **No zk proof yet** — this is the v0.1 data-structural version.
+/// An on-chain observer can link `seal` to its later `open` by
+/// matching the kernel transfer's amount; the v0.2 zk proof closes
+/// that channel.
+#[cfg(feature = "helpers")]
 pub fn seal(
-    _from_account: AccountId,
-    _amount: u64,
-    _new_notes: &[Note],
-) -> ShieldedTransfer {
-    todo!("v0.2: account-debit + note-mint compound transfer")
+    ledger: &mut crate::helpers::MemLedger,
+    pool: &mut NotePool,
+    oracle: &mut crate::helpers::MemOracle,
+    journal: crate::ids::JournalId,
+    source: &crate::types::Account,
+    source_secret: &crate::crypto::SecretKey,
+    shielded_pool: &crate::types::Account,
+    note: Note,
+    timestamp: u64,
+) -> Result<ShieldedTransfer, NotePoolError> {
+    let amt = oracle.commit(note.value);
+    let t = crate::types::Transfer::builder(journal)
+        .debit(source, crate::types::Layer::Settled, amt)
+        .credit(shielded_pool, crate::types::Layer::Settled, amt)
+        .signed_with(&[(source, source_secret)]);
+    let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
+    if results[0].status != crate::error::EventStatus::Created {
+        return Err(NotePoolError::InvalidProof);
+    }
+
+    let commitment = note.commitment();
+    pool.insert_commitment(commitment);
+
+    Ok(ShieldedTransfer {
+        spent: alloc::vec::Vec::new(),
+        created: alloc::vec![commitment],
+        anchor: pool.anchor(),
+        proof: ShieldedProof::default(),
+    })
 }
 
-/// Move value from the note pool into a transparent account.
-/// **Stubbed** — kernel integration in v0.2.
-pub fn open(_spent_notes: &[Note], _to_account: AccountId) -> ShieldedTransfer {
-    todo!("v0.2: note-spend + account-credit compound transfer")
+/// Move value from the note pool back to a transparent account.
+///
+/// Compound operation:
+/// 1. Verify the note's commitment is in the pool.
+/// 2. Derive its nullifier and publish it in the pool (rejects on
+///    double-spend).
+/// 3. Debit `shielded_pool` by `note.value` (signed by
+///    `pool_secret`); credit `dest`.
+///
+/// `spend_key` authorizes the nullifier derivation; in v0.2 a zk
+/// proof would prove knowledge of the spend key without revealing
+/// it. Today's signature on the kernel-transfer side is from the
+/// pool's clerk-managed secret.
+#[cfg(feature = "helpers")]
+pub fn open(
+    ledger: &mut crate::helpers::MemLedger,
+    pool: &mut NotePool,
+    oracle: &mut crate::helpers::MemOracle,
+    journal: crate::ids::JournalId,
+    note: &Note,
+    spend_key: &SpendKey,
+    shielded_pool: &crate::types::Account,
+    pool_secret: &crate::crypto::SecretKey,
+    dest: &crate::types::Account,
+    timestamp: u64,
+) -> Result<ShieldedTransfer, NotePoolError> {
+    let commitment = note.commitment();
+    if !pool.contains_commitment(&commitment) {
+        return Err(NotePoolError::NoteNotInTree);
+    }
+    let nf = note.nullifier(spend_key);
+    pool.spend(nf)?;
+
+    let amt = oracle.commit(note.value);
+    let t = crate::types::Transfer::builder(journal)
+        .debit(shielded_pool, crate::types::Layer::Settled, amt)
+        .credit(dest, crate::types::Layer::Settled, amt)
+        .signed_with(&[(shielded_pool, pool_secret)]);
+    let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
+    if results[0].status != crate::error::EventStatus::Created {
+        return Err(NotePoolError::InvalidProof);
+    }
+
+    Ok(ShieldedTransfer {
+        spent: alloc::vec![nf],
+        created: alloc::vec::Vec::new(),
+        anchor: pool.anchor(),
+        proof: ShieldedProof::default(),
+    })
 }
 
 #[cfg(all(test, feature = "signing"))]
