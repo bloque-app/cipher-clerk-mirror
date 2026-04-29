@@ -13,9 +13,12 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::Identity;
+
+use crate::crypto::pedersen_h;
 
 use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::error::EventResult;
@@ -189,6 +192,17 @@ impl MemLedger {
                 Direction::Debit  => post_dr - post_cr,
                 Direction::Credit => post_cr - post_dr,
             };
+            // Verify our derived (net_v, net_b) actually opens net_point.
+            // If not (e.g. our naive history walk missed post/void
+            // auto-derived effects), skip the insertion. The kernel then
+            // sees no honest opening and rejects via
+            // BalanceMustNotBeNegative, which is preferable to an
+            // incorrect insertion that could collide with an entry's
+            // real opening.
+            let expected = &Scalar::from(net_v) * RISTRETTO_BASEPOINT_TABLE + net_b * pedersen_h();
+            if expected != net_point {
+                continue;
+            }
             let net_commit = Amount::from_point(&net_point);
             oracle.openings.insert(net_commit.0, (net_v, Blinding(net_b.to_bytes())));
         }

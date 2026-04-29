@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use cipher_clerk::crypto::Blinding;
 use cipher_clerk::helpers::{HistoryEntry, MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
+use cipher_clerk::state::PendingStatus;
 
 /// Demo state. `pub` everywhere for the CLI's convenience.
 pub struct State {
@@ -89,6 +90,18 @@ struct OpeningRow {
     amount_commit_hex: String,
     value: u64,
     blinding_hex: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingStatusRow {
+    transfer_id_hex: String,
+    /// `pending` | `posted` | `voided`
+    status: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct VoidedRow {
+    transfer_id_hex: String,
 }
 
 impl State {
@@ -160,6 +173,26 @@ impl State {
             let blinding = Blinding::from_bytes(blinding_bytes)
                 .ok_or_else(|| anyhow!("non-canonical blinding"))?;
             state.oracle.openings.insert(commit_bytes, (row.value, blinding));
+        }
+
+        // --- pending statuses ---
+        let pending_rows: Vec<PendingStatusRow> = read_all(&path.join("pending.csv"))?;
+        for row in pending_rows {
+            let id_bytes = decode_id_16(&row.transfer_id_hex, "pending.transfer_id")?;
+            let status = match row.status.as_str() {
+                "pending" => PendingStatus::Pending,
+                "posted" => PendingStatus::Posted,
+                "voided" => PendingStatus::Voided,
+                other => bail!("unknown pending status `{other}`"),
+            };
+            state.ledger.pending_statuses.insert(id_bytes, status);
+        }
+
+        // --- voided transfers (for double-void protection) ---
+        let voided_rows: Vec<VoidedRow> = read_all(&path.join("voided.csv"))?;
+        for row in voided_rows {
+            let id_bytes = decode_id_16(&row.transfer_id_hex, "voided.transfer_id")?;
+            state.ledger.voided.insert(id_bytes);
         }
 
         Ok(state)
@@ -254,6 +287,32 @@ impl State {
             .collect();
         write_all(&path.join("openings.csv"), &opening_rows)?;
 
+        // --- pending statuses ---
+        let pending_rows: Vec<PendingStatusRow> = self
+            .ledger
+            .pending_statuses
+            .iter()
+            .map(|(id, status)| PendingStatusRow {
+                transfer_id_hex: hex::encode(id),
+                status: match status {
+                    PendingStatus::Pending => "pending",
+                    PendingStatus::Posted => "posted",
+                    PendingStatus::Voided => "voided",
+                }
+                .to_string(),
+            })
+            .collect();
+        write_all(&path.join("pending.csv"), &pending_rows)?;
+
+        // --- voided ---
+        let voided_rows: Vec<VoidedRow> = self
+            .ledger
+            .voided
+            .iter()
+            .map(|id| VoidedRow { transfer_id_hex: hex::encode(id) })
+            .collect();
+        write_all(&path.join("voided.csv"), &voided_rows)?;
+
         Ok(())
     }
 
@@ -275,32 +334,64 @@ impl State {
             .map(|(k, _)| k.as_str())
     }
 
-    /// Walk the account's history and sum entry values per side; return
-    /// the signed net (positive on the account's `normal_balance` side,
-    /// negative if overdrawn).
+    /// Compute the *Settled-layer* signed net balance for `account`,
+    /// summing entry values per side and applying the auto-derived
+    /// effects of any post/void of a pending transfer.
     pub fn balance_value(&self, account: &Account) -> Result<i64> {
         let id = account.id;
-        let mut total_dr: u64 = 0;
-        let mut total_cr: u64 = 0;
-        let history = self.ledger.account_history(&id, None, usize::MAX);
-        for transfer in &history.transfers {
+        let mut settled_dr: u64 = 0;
+        let mut settled_cr: u64 = 0;
+
+        // First pass: account for direct entries on Settled.
+        for transfer in self.ledger.transfers.values() {
             for entry in &transfer.entries {
-                if entry.account_id != id {
+                if entry.account_id != id || entry.layer != Layer::Settled {
                     continue;
                 }
-                let (value, _) = self.oracle.openings.get(&entry.amount.0).copied().ok_or_else(
-                    || anyhow!("opening missing for entry on transfer {}", hex::encode(transfer.id.0)),
-                )?;
+                let (value, _) =
+                    self.oracle.openings.get(&entry.amount.0).copied().ok_or_else(|| {
+                        anyhow!("opening missing for entry on transfer {}", hex::encode(transfer.id.0))
+                    })?;
                 match entry.direction {
-                    Direction::Debit => total_dr = total_dr.saturating_add(value),
-                    Direction::Credit => total_cr = total_cr.saturating_add(value),
+                    Direction::Debit => settled_dr = settled_dr.saturating_add(value),
+                    Direction::Credit => settled_cr = settled_cr.saturating_add(value),
                 }
             }
         }
-        let (signed_total_dr, signed_total_cr) = (total_dr as i128, total_cr as i128);
+
+        // Second pass: posts of a prior pending also add to Settled
+        // (kernel's auto-derived delta).
+        for transfer in self.ledger.transfers.values() {
+            if !transfer.flags.contains(TransferFlags::POST_PENDING_TRANSFER) {
+                continue;
+            }
+            let pending_id = match transfer.pending_id {
+                Some(id) => id,
+                None => continue,
+            };
+            let pending = match self.ledger.transfers.get(&pending_id.0) {
+                Some(p) => p,
+                None => continue,
+            };
+            for entry in &pending.entries {
+                if entry.account_id != id {
+                    continue;
+                }
+                let (value, _) =
+                    self.oracle.openings.get(&entry.amount.0).copied().ok_or_else(|| {
+                        anyhow!("opening missing for pending entry on transfer {}", hex::encode(pending.id.0))
+                    })?;
+                match entry.direction {
+                    Direction::Debit => settled_dr = settled_dr.saturating_add(value),
+                    Direction::Credit => settled_cr = settled_cr.saturating_add(value),
+                }
+            }
+        }
+
+        let net = settled_cr as i128 - settled_dr as i128;
         let net = match account.normal_balance {
-            Direction::Debit => signed_total_dr - signed_total_cr,
-            Direction::Credit => signed_total_cr - signed_total_dr,
+            Direction::Debit => -net,
+            Direction::Credit => net,
         };
         Ok(net as i64)
     }

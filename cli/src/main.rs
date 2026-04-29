@@ -98,6 +98,27 @@ enum Cmd {
         /// Amount to deposit.
         amount: u64,
     },
+    /// Authorize a payment without settling it (two-phase first leg).
+    /// Posts entries on `Layer::Pending`. Note: this puts the source's
+    /// pending-layer balance into a hold, which trips the
+    /// non-negative flag — `pending` requires the source account to
+    /// have been created with `--allow-negative`.
+    Pending {
+        from: String,
+        to: String,
+        amount: u64,
+    },
+    /// Finalize a prior `pending` by releasing its hold and posting
+    /// to `Layer::Settled`. Pass any unique prefix of the pending
+    /// transfer's id (12 chars usually suffices).
+    Post {
+        pending_id_prefix: String,
+    },
+    /// Cancel a prior `pending` by releasing its hold without
+    /// settling. Pass any unique prefix of the pending transfer's id.
+    Void {
+        pending_id_prefix: String,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -160,6 +181,18 @@ fn main() -> Result<()> {
         }
         Cmd::Deposit { account, amount } => {
             deposit(&mut state, &account, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Pending { from, to, amount } => {
+            pending(&mut state, &from, &to, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Post { pending_id_prefix } => {
+            post_or_void(&mut state, &pending_id_prefix, true)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Void { pending_id_prefix } => {
+            post_or_void(&mut state, &pending_id_prefix, false)?;
             state.save(&args.path).context("save state")?;
         }
         Cmd::Balance { name } => show_balance(&state, &name)?,
@@ -339,6 +372,127 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
         r.timestamp,
     );
     Ok(())
+}
+
+fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let to_acc = state.account_by_name(to)?.clone();
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+
+    let amt = state.oracle.commit(amount);
+    let t = Transfer::builder(journal)
+        .flags(TransferFlags::PENDING)
+        .debit(&from_acc, Layer::Pending, amt)
+        .credit(&to_acc, Layer::Pending, amt)
+        .signed_with(&[(&from_acc, &from_secret)]);
+    let pending_id = t.id;
+
+    let results =
+        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!("kernel rejected pending: {:?}", r.status);
+    }
+    let prefix = &hex::encode(pending_id.0)[..12];
+    println!(
+        "pending {amount} from `{from}` to `{to}` (id {}, ts {}) — finalize with `post {prefix}` or `void {prefix}`",
+        hex::encode(pending_id.0),
+        r.timestamp,
+    );
+    Ok(())
+}
+
+fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Result<()> {
+    use cipher_clerk::ids::TxTemplateId;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let pending = find_transfer_by_prefix(&state.ledger, pending_id_prefix)?;
+
+    // Collect debited accounts in first-appearance order.
+    let mut debited: Vec<AccountId> = Vec::new();
+    for e in &pending.entries {
+        if e.direction == Direction::Debit && !debited.iter().any(|a| *a == e.account_id) {
+            debited.push(e.account_id);
+        }
+    }
+    let secrets: Vec<SecretKey> = debited
+        .iter()
+        .map(|id| {
+            state
+                .secrets
+                .get(&id.0)
+                .cloned()
+                .ok_or_else(|| anyhow!("no secret for debited account {}", hex::encode(id.0)))
+        })
+        .collect::<Result<_>>()?;
+
+    let flags = if is_post {
+        TransferFlags::POST_PENDING_TRANSFER
+    } else {
+        TransferFlags::VOID_PENDING_TRANSFER
+    };
+    let mut t = Transfer::default();
+    t.id = TransferId::random();
+    t.journal_id = journal;
+    t.tx_template_id = TxTemplateId::random();
+    t.correlation_id = t.id;
+    t.pending_id = Some(pending.id);
+    t.flags = flags;
+
+    let msg = t
+        .signing_payload()
+        .ok_or_else(|| anyhow!("invalid transfer payload"))?;
+    use rand_core::OsRng;
+    t.signatures = secrets.iter().map(|sk| sk.sign(&msg, &mut OsRng)).collect();
+
+    let results = state.ledger.apply_batch_with_openings(
+        &[t.clone()],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!(
+            "kernel rejected {}: {:?}",
+            if is_post { "post" } else { "void" },
+            r.status
+        );
+    }
+    println!(
+        "{} pending {} (transfer {}, ts {})",
+        if is_post { "posted" } else { "voided" },
+        hex::encode(pending.id.0),
+        hex::encode(t.id.0),
+        r.timestamp,
+    );
+    Ok(())
+}
+
+fn find_transfer_by_prefix(
+    ledger: &cipher_clerk::helpers::MemLedger,
+    prefix: &str,
+) -> Result<Transfer> {
+    let bytes = hex::decode(prefix.trim()).map_err(|_| anyhow!("invalid hex prefix"))?;
+    let mut hits: Vec<&Transfer> = ledger
+        .transfers
+        .values()
+        .filter(|t| t.id.0.starts_with(&bytes))
+        .collect();
+    if hits.is_empty() {
+        bail!("no transfer found matching `{prefix}`");
+    }
+    if hits.len() > 1 {
+        bail!("ambiguous prefix `{prefix}`: matches {} transfers", hits.len());
+    }
+    Ok(hits.remove(0).clone())
 }
 
 fn show_balance(state: &State, name: &str) -> Result<()> {
