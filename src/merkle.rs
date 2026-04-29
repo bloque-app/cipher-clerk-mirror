@@ -1,18 +1,22 @@
-//! Deterministic Merkle root over a sorted list of leaves.
+//! Two Merkle commitments:
 //!
-//! Pairwise blake2b_256 with domain-separated leaf and internal nodes;
-//! odd levels duplicate the last node into the next pair (Bitcoin
-//! convention). Empty input → all-zeros root.
+//! 1. [`merkle_root`] — pairwise blake2b over a sorted leaf list, the
+//!    simplest shape for committing to a set of items. Used by
+//!    [`crate::helpers::MemLedger::root`] for the lightweight per-state
+//!    snapshot.
 //!
-//! This is the simplest Merkle shape that gives a stable per-state
-//! commitment — used by [`crate::helpers::MemLedger::root`] to anchor
-//! cross-clerk vouchers and disclosure proofs to a specific ledger
-//! snapshot.
+//! 2. [`SparseMerkleTree`] — depth-128 SMT keyed by 16-byte ids
+//!    (matching the kernel's `AccountId` / `TransferId` shape). Each
+//!    leaf is a 32-byte content hash; non-existent leaves hash to
+//!    [`SMT_EMPTY_LEAF`]. Supports inclusion + non-inclusion proofs
+//!    via [`SparseMerkleTree::prove`], verifiable with
+//!    [`SmtProof::verify`]. The path is exactly 128 sibling hashes;
+//!    matches what a v0.2 zk circuit would re-derive.
 //!
-//! Inclusion-proof support and sparse-tree variants land in v0.2 when
-//! the zkVM integration needs them; the v0.1 root is sufficient for
-//! anchoring claims that are verified by the trusted clerk's signature.
+//! Both trees use blake2b_256 with domain-separated tags so leaf
+//! bytes can't collide with internal-node bytes.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::crypto::blake2b_256;
@@ -22,6 +26,18 @@ use crate::crypto::blake2b_256;
 pub const MERKLE_LEAF: &[u8] = b"cipher-clerk/merkle/leaf/v1";
 /// Domain tag for internal node hashing.
 pub const MERKLE_NODE: &[u8] = b"cipher-clerk/merkle/node/v1";
+/// Domain tag for SMT leaf hashing.
+pub const SMT_LEAF: &[u8] = b"cipher-clerk/smt/leaf/v1";
+/// Domain tag for SMT internal node hashing.
+pub const SMT_NODE: &[u8] = b"cipher-clerk/smt/node/v1";
+
+/// Hash representing an empty SMT leaf. All-zeros sentinel; precomputed
+/// "empty subtree" hashes per level use [`empty_subtree_hash`].
+pub const SMT_EMPTY_LEAF: [u8; 32] = [0u8; 32];
+
+/// Bit depth of the SMT — keyed by the 16-byte id space the kernel
+/// uses for `AccountId` / `TransferId` etc.
+pub const SMT_DEPTH: usize = 128;
 
 /// Hash a leaf's content bytes into a tagged 32-byte digest.
 pub fn leaf_hash(content: &[u8]) -> [u8; 32] {
@@ -51,6 +67,234 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
         current = next;
     }
     current[0]
+}
+
+/// Hash an SMT leaf: the value content with a domain tag, or the
+/// empty-leaf sentinel for a key not in the tree.
+pub fn smt_leaf_hash(content: &[u8]) -> [u8; 32] {
+    blake2b_256(SMT_LEAF, &[content])
+}
+
+/// Hash an SMT internal node from its (left, right) children.
+pub fn smt_node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    blake2b_256(SMT_NODE, &[left, right])
+}
+
+/// Pre-computed hash of an all-empty subtree at a given depth from the
+/// leaves. `empty_subtree_hash(0) == SMT_EMPTY_LEAF`, then each level
+/// up doubles the empty-subtree hash with itself.
+pub fn empty_subtree_hash(depth_from_leaf: usize) -> [u8; 32] {
+    if depth_from_leaf == 0 {
+        return SMT_EMPTY_LEAF;
+    }
+    let mut h = SMT_EMPTY_LEAF;
+    for _ in 0..depth_from_leaf {
+        h = smt_node_hash(&h, &h);
+    }
+    h
+}
+
+/// Sparse Merkle Tree keyed by 16-byte ids (`SMT_DEPTH = 128`). The
+/// "tree" is stored sparsely — only the populated leaves and the
+/// minimum set of internal nodes needed to compute the root.
+///
+/// Insert is `O(SMT_DEPTH)` per key; root + proof generation walks
+/// the path from root to leaf in `O(SMT_DEPTH)`.
+#[derive(Clone, Debug, Default)]
+pub struct SparseMerkleTree {
+    leaves: BTreeMap<[u8; 16], [u8; 32]>,
+}
+
+impl SparseMerkleTree {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Insert (or overwrite) a leaf at `key` with content `content`.
+    pub fn insert(&mut self, key: [u8; 16], content: &[u8]) {
+        self.leaves.insert(key, smt_leaf_hash(content));
+    }
+
+    /// Remove a leaf — the key reverts to the empty-leaf sentinel.
+    pub fn remove(&mut self, key: &[u8; 16]) {
+        self.leaves.remove(key);
+    }
+
+    /// Look up a leaf hash; `None` if the key is not present.
+    pub fn get(&self, key: &[u8; 16]) -> Option<[u8; 32]> {
+        self.leaves.get(key).copied()
+    }
+
+    /// Compute the SMT root by recursing from the highest bit down.
+    pub fn root(&self) -> [u8; 32] {
+        compute_subtree_root(&self.leaves, 0, SMT_DEPTH)
+    }
+
+    /// Produce a proof for `key`. The proof has exactly [`SMT_DEPTH`]
+    /// sibling hashes, ordered from leaf-level (depth 0) to root-level
+    /// (depth SMT_DEPTH-1). For an empty leaf, the leaf hash is
+    /// [`SMT_EMPTY_LEAF`].
+    pub fn prove(&self, key: [u8; 16]) -> SmtProof {
+        let mut siblings = Vec::with_capacity(SMT_DEPTH);
+        for depth in (0..SMT_DEPTH).rev() {
+            let bit = bit_at(&key, depth);
+            // For each level from root, the siblings on the path are:
+            // if bit is 0, the right subtree's root.
+            // if bit is 1, the left subtree's root.
+            // The current path branches into the matching subtree.
+            let level_from_leaf = depth;
+            let sibling_prefix_len = SMT_DEPTH - 1 - depth;
+            let prefix = key_prefix(&key, sibling_prefix_len);
+            let sibling_subtree = subtree_with_prefix(
+                &self.leaves,
+                &prefix,
+                sibling_prefix_len,
+                bit ^ true,
+            );
+            let sibling_hash =
+                compute_subtree_root(&sibling_subtree, sibling_prefix_len + 1, level_from_leaf);
+            siblings.push(sibling_hash);
+        }
+        // Reverse so siblings[0] = sibling at leaf level.
+        siblings.reverse();
+        let leaf = self.leaves.get(&key).copied().unwrap_or(SMT_EMPTY_LEAF);
+        SmtProof { key, leaf, siblings }
+    }
+}
+
+/// An SMT inclusion-or-non-inclusion proof. `leaf == SMT_EMPTY_LEAF`
+/// signals non-inclusion; otherwise it's the leaf hash of the
+/// committed content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmtProof {
+    pub key: [u8; 16],
+    pub leaf: [u8; 32],
+    pub siblings: Vec<[u8; 32]>,
+}
+
+impl SmtProof {
+    /// Recompute the root from the proof and verify it matches
+    /// `expected_root`.
+    pub fn verify(&self, expected_root: &[u8; 32]) -> bool {
+        if self.siblings.len() != SMT_DEPTH {
+            return false;
+        }
+        let mut hash = self.leaf;
+        for (depth, sibling) in self.siblings.iter().enumerate() {
+            let bit = bit_at(&self.key, depth);
+            hash = if bit {
+                smt_node_hash(sibling, &hash)
+            } else {
+                smt_node_hash(&hash, sibling)
+            };
+        }
+        &hash == expected_root
+    }
+
+    /// Convenience: returns whether the proof witnesses inclusion of a
+    /// content (vs non-inclusion).
+    pub fn is_inclusion(&self) -> bool {
+        self.leaf != SMT_EMPTY_LEAF
+    }
+}
+
+// ----- internal helpers -----
+
+/// Test bit `depth` of `key`, where depth 0 is the LSB and
+/// depth SMT_DEPTH-1 is the MSB of byte 0.
+fn bit_at(key: &[u8; 16], depth: usize) -> bool {
+    debug_assert!(depth < SMT_DEPTH);
+    let bit_from_msb = SMT_DEPTH - 1 - depth;
+    let byte_idx = bit_from_msb / 8;
+    let bit_idx = 7 - (bit_from_msb % 8);
+    (key[byte_idx] >> bit_idx) & 1 == 1
+}
+
+/// First `len` MSB-bits of `key` packed into a 16-byte buffer with
+/// trailing zeros.
+fn key_prefix(key: &[u8; 16], len: usize) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for i in 0..len {
+        let byte_idx = i / 8;
+        let bit_idx = 7 - (i % 8);
+        if (key[byte_idx] >> bit_idx) & 1 == 1 {
+            out[byte_idx] |= 1 << bit_idx;
+        }
+    }
+    out
+}
+
+/// Whether `key` matches `prefix` in its first `prefix_len` MSB bits
+/// AND the next bit (at position `prefix_len`) equals `next_bit`.
+fn key_in_subtree(
+    key: &[u8; 16],
+    prefix: &[u8; 16],
+    prefix_len: usize,
+    next_bit: bool,
+) -> bool {
+    for i in 0..prefix_len {
+        let byte_idx = i / 8;
+        let bit_idx = 7 - (i % 8);
+        let kb = (key[byte_idx] >> bit_idx) & 1;
+        let pb = (prefix[byte_idx] >> bit_idx) & 1;
+        if kb != pb {
+            return false;
+        }
+    }
+    if prefix_len >= SMT_DEPTH {
+        return true;
+    }
+    let byte_idx = prefix_len / 8;
+    let bit_idx = 7 - (prefix_len % 8);
+    let kb = (key[byte_idx] >> bit_idx) & 1 == 1;
+    kb == next_bit
+}
+
+fn subtree_with_prefix<'a>(
+    leaves: &'a BTreeMap<[u8; 16], [u8; 32]>,
+    prefix: &[u8; 16],
+    prefix_len: usize,
+    next_bit: bool,
+) -> BTreeMap<[u8; 16], [u8; 32]> {
+    leaves
+        .iter()
+        .filter(|(k, _)| key_in_subtree(k, prefix, prefix_len, next_bit))
+        .map(|(k, v)| (*k, *v))
+        .collect()
+}
+
+/// Recursive subtree root computation. `depth_from_leaf` levels remain
+/// below this node. `prefix_len_from_root` is the number of MSB bits
+/// already determined by the path.
+fn compute_subtree_root(
+    leaves: &BTreeMap<[u8; 16], [u8; 32]>,
+    prefix_len_from_root: usize,
+    depth_from_leaf: usize,
+) -> [u8; 32] {
+    if leaves.is_empty() {
+        return empty_subtree_hash(depth_from_leaf);
+    }
+    if depth_from_leaf == 0 {
+        // Single leaf at this position.
+        return leaves.values().next().copied().unwrap_or(SMT_EMPTY_LEAF);
+    }
+    // Split by the next bit.
+    let bit_pos_from_msb = prefix_len_from_root;
+    let byte_idx = bit_pos_from_msb / 8;
+    let bit_idx = 7 - (bit_pos_from_msb % 8);
+    let mut left = BTreeMap::new();
+    let mut right = BTreeMap::new();
+    for (k, v) in leaves {
+        let bit = (k[byte_idx] >> bit_idx) & 1 == 1;
+        if bit {
+            right.insert(*k, *v);
+        } else {
+            left.insert(*k, *v);
+        }
+    }
+    let l = compute_subtree_root(&left, prefix_len_from_root + 1, depth_from_leaf - 1);
+    let r = compute_subtree_root(&right, prefix_len_from_root + 1, depth_from_leaf - 1);
+    smt_node_hash(&l, &r)
 }
 
 #[cfg(test)]
@@ -85,5 +329,84 @@ mod tests {
         let cc = blake2b_256(MERKLE_NODE, &[&c, &c]);
         let expected = blake2b_256(MERKLE_NODE, &[&ab, &cc]);
         assert_eq!(merkle_root(&[a, b, c]), expected);
+    }
+
+    // ----- SMT tests -----
+
+    #[test]
+    fn smt_empty_root_matches_subtree_zero_chain() {
+        let smt = SparseMerkleTree::new();
+        assert_eq!(smt.root(), empty_subtree_hash(SMT_DEPTH));
+    }
+
+    #[test]
+    fn smt_inclusion_proof_round_trips() {
+        let mut smt = SparseMerkleTree::new();
+        let key = [0xABu8; 16];
+        smt.insert(key, b"hello");
+        let proof = smt.prove(key);
+        assert!(proof.is_inclusion());
+        assert!(proof.verify(&smt.root()));
+    }
+
+    #[test]
+    fn smt_non_inclusion_proof_round_trips() {
+        let smt = SparseMerkleTree::new();
+        let key = [0x12u8; 16];
+        let proof = smt.prove(key);
+        assert!(!proof.is_inclusion());
+        assert_eq!(proof.leaf, SMT_EMPTY_LEAF);
+        assert!(proof.verify(&smt.root()));
+    }
+
+    #[test]
+    fn smt_proof_is_root_specific() {
+        let mut smt = SparseMerkleTree::new();
+        let key = [0xCDu8; 16];
+        smt.insert(key, b"v1");
+        let proof = smt.prove(key);
+        let root_v1 = smt.root();
+        smt.insert(key, b"v2");
+        let root_v2 = smt.root();
+        assert_ne!(root_v1, root_v2);
+        assert!(proof.verify(&root_v1));
+        assert!(!proof.verify(&root_v2));
+    }
+
+    #[test]
+    fn smt_two_distinct_leaves_change_root() {
+        let mut smt = SparseMerkleTree::new();
+        let r0 = smt.root();
+        smt.insert([1u8; 16], b"first");
+        let r1 = smt.root();
+        smt.insert([2u8; 16], b"second");
+        let r2 = smt.root();
+        assert_ne!(r0, r1);
+        assert_ne!(r1, r2);
+        // Both leaves still verify against r2.
+        assert!(smt.prove([1u8; 16]).verify(&r2));
+        assert!(smt.prove([2u8; 16]).verify(&r2));
+    }
+
+    #[test]
+    fn smt_remove_reverts_root() {
+        let mut smt = SparseMerkleTree::new();
+        let key = [9u8; 16];
+        let r_empty = smt.root();
+        smt.insert(key, b"x");
+        assert_ne!(smt.root(), r_empty);
+        smt.remove(&key);
+        assert_eq!(smt.root(), r_empty);
+    }
+
+    #[test]
+    fn smt_tampering_is_caught() {
+        let mut smt = SparseMerkleTree::new();
+        smt.insert([7u8; 16], b"truth");
+        let mut proof = smt.prove([7u8; 16]);
+        let root = smt.root();
+        // Mutate one sibling — verification must fail.
+        proof.siblings[0][0] ^= 1;
+        assert!(!proof.verify(&root));
     }
 }
