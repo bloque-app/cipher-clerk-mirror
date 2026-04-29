@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod batch;
 pub mod crypto;
 pub mod error;
 pub mod ids;

@@ -11,11 +11,36 @@
 //! for getting started quickly.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
 
 use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use crate::types::{Account, Journal, Transfer};
+
+/// One row in an account's transfer history. Sorted ascending by
+/// `timestamp` since the kernel stamps strictly-monotonic timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub timestamp: u64,
+    pub transfer_id: TransferId,
+}
+
+/// Cursor into an account's transfer history. Opaque to callers —
+/// pass back the `next_cursor` from the previous [`TransferPage`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryCursor {
+    pub timestamp: u64,
+    pub transfer_id: TransferId,
+}
+
+/// One page of transfers from [`MemLedger::account_history`].
+/// `next_cursor` is `Some` iff more pages remain.
+#[derive(Clone, Debug)]
+pub struct TransferPage {
+    pub transfers: Vec<Transfer>,
+    pub next_cursor: Option<HistoryCursor>,
+}
 
 /// In-memory `LedgerState` impl. Use for tests / prototyping; back
 /// production with persistent storage and Merkle proofs.
@@ -27,6 +52,9 @@ pub struct MemLedger {
     pub voided: BTreeSet<[u8; 16]>,
     pub journals: BTreeMap<[u8; 16], Journal>,
     pub pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
+    /// Secondary index: per-account list of touched transfers in
+    /// timestamp-ascending order. Maintained by `put_transfer`.
+    pub account_transfers: BTreeMap<[u8; 16], Vec<HistoryEntry>>,
 }
 
 impl MemLedger {
@@ -39,6 +67,59 @@ impl MemLedger {
         let id = JournalId::random();
         self.journals.insert(id.0, Journal::new(id, registrar, code));
         id
+    }
+
+    /// Newest-first paginated transfer history for an account.
+    ///
+    /// Pass `cursor = None` for the first page, then feed back the
+    /// returned `next_cursor` until it's `None`. If the account
+    /// touched fewer than `limit` transfers, returns them all in one
+    /// page with `next_cursor == None`.
+    pub fn account_history(
+        &self,
+        account: &AccountId,
+        cursor: Option<HistoryCursor>,
+        limit: usize,
+    ) -> TransferPage {
+        if limit == 0 {
+            return TransferPage { transfers: Vec::new(), next_cursor: None };
+        }
+        let history: &[HistoryEntry] = self
+            .account_transfers
+            .get(&account.0)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+
+        // history is ascending; "newest-first" means iterate in reverse.
+        // The cursor (if Some) is the oldest entry of the previous page;
+        // the next page must contain entries strictly older than it.
+        let end_exclusive = match cursor {
+            None => history.len(),
+            Some(c) => history.partition_point(|h| {
+                (h.timestamp, h.transfer_id.0) < (c.timestamp, c.transfer_id.0)
+            }),
+        };
+
+        let entries: Vec<&HistoryEntry> = history[..end_exclusive]
+            .iter()
+            .rev()
+            .take(limit)
+            .collect();
+
+        let next_cursor = if end_exclusive > limit {
+            entries
+                .last()
+                .map(|e| HistoryCursor { timestamp: e.timestamp, transfer_id: e.transfer_id })
+        } else {
+            None
+        };
+
+        let transfers: Vec<Transfer> = entries
+            .iter()
+            .filter_map(|e| self.transfers.get(&e.transfer_id.0).cloned())
+            .collect();
+
+        TransferPage { transfers, next_cursor }
     }
 }
 
@@ -54,6 +135,16 @@ impl LedgerState for MemLedger {
         self.transfers.get(&id.0).cloned()
     }
     fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) {
+        // Append history rows for each unique account touched.
+        let mut seen = BTreeSet::new();
+        for entry in &t.entries {
+            if seen.insert(entry.account_id.0) {
+                self.account_transfers
+                    .entry(entry.account_id.0)
+                    .or_default()
+                    .push(HistoryEntry { timestamp: t.timestamp, transfer_id: t.id });
+            }
+        }
         self.transfers.insert(t.id.0, t);
     }
     fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
