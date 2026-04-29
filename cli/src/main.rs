@@ -149,15 +149,25 @@ enum Cmd {
     /// `vault-{to-currency}`, credit `to`. The destination vault is
     /// auto-created if missing. Both `from` and the destination vault
     /// are debited, so both must sign.
+    ///
+    /// With `--fee N`: 5-entry variant. The clerk takes N from the
+    /// `from`-currency side: debit `from` for `from_amount + fee`
+    /// instead, and credit a `fx_revenue-{from-currency}` account
+    /// (auto-created, liability/equity-style) by `fee`. Per-currency
+    /// zero-sum still holds: total debits = total credits in each
+    /// currency.
     Exchange {
         /// Source account (debited in its own currency).
         from: String,
         /// Destination account (credited in its own currency).
         to: String,
-        /// Amount given up in `from`'s currency.
+        /// Amount given up in `from`'s currency (before fee).
         from_amount: u64,
         /// Amount received in `to`'s currency.
         to_amount: u64,
+        /// Optional fee in the `from` currency taken by the clerk.
+        #[arg(long, default_value_t = 0)]
+        fee: u64,
     },
     /// Print the local clerk's signing pubkey (the registrar key).
     /// Hand this to a peer clerk so they can verify vouchers we emit.
@@ -431,8 +441,8 @@ fn main() -> Result<()> {
             post_or_void(&mut state, &pending_id_prefix, false)?;
             state.save(&args.path).context("save state")?;
         }
-        Cmd::Exchange { from, to, from_amount, to_amount } => {
-            exchange(&mut state, &from, &to, from_amount, to_amount)?;
+        Cmd::Exchange { from, to, from_amount, to_amount, fee } => {
+            exchange(&mut state, &from, &to, from_amount, to_amount, fee)?;
             state.save(&args.path).context("save state")?;
         }
         Cmd::ClerkPubkey => clerk_pubkey(&state)?,
@@ -1624,12 +1634,68 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
     Ok(())
 }
 
+/// Reserved name prefix for FX revenue accounts (clerk's earnings on
+/// exchanges).
+const FX_REVENUE_PREFIX: &str = "fx_revenue-";
+
+fn fx_revenue_name(currency: u32) -> String {
+    match Iso4217::from_ledger_id(currency) {
+        Some(c) => format!("{FX_REVENUE_PREFIX}{c:?}"),
+        None => format!("{FX_REVENUE_PREFIX}{currency}"),
+    }
+}
+
+/// Look up (or create) the standing FX-revenue liability account for a
+/// currency. Liability/equity-style: clerk's accumulated earnings in
+/// that currency.
+fn ensure_fx_revenue(state: &mut State, currency: u32) -> Result<Account> {
+    let name = fx_revenue_name(currency);
+    if let Some(id) = state.names.get(&name).copied() {
+        return state
+            .ledger
+            .accounts
+            .get(&id.0)
+            .cloned()
+            .ok_or_else(|| anyhow!("`{name}` in name index but missing in ledger"));
+    }
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let kp = Keypair::generate();
+    let acct = Account::open(
+        AccountKind::Equity,
+        journal,
+        kp.public,
+        currency,
+        BankCode::Equity,
+    );
+    let create = CreateAccount::signed(acct.clone(), registrar);
+    let results = cipher_clerk::apply_account_creations(
+        &mut state.ledger,
+        &[create],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected fx-revenue creation `{name}`: {:?}", results[0].status);
+    }
+    state.names.insert(name.clone(), acct.id);
+    state.secrets.insert(acct.id.0, kp.secret);
+    println!("created standing FX-revenue account `{name}` ({})", hex::encode(acct.id.0));
+    Ok(acct)
+}
+
 fn exchange(
     state: &mut State,
     from: &str,
     to: &str,
     from_amount: u64,
     to_amount: u64,
+    fee: u64,
 ) -> Result<()> {
     let journal = state
         .journal_id
@@ -1654,18 +1720,66 @@ fn exchange(
         .ok_or_else(|| anyhow!("no secret on file for vault `{}`", vault_name(to_acc.ledger)))?
         .clone();
 
-    let from_amt = state.oracle.commit(from_amount);
+    if fee == 0 {
+        // 4-entry exchange (no fee).
+        let from_amt = state.oracle.commit(from_amount);
+        let to_amt = state.oracle.commit(to_amount);
+        let t = Transfer::builder(journal)
+            .debit(&from_acc, Layer::Settled, from_amt)
+            .credit(&from_vault, Layer::Settled, from_amt)
+            .debit(&to_vault, Layer::Settled, to_amt)
+            .credit(&to_acc, Layer::Settled, to_amt)
+            .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
+        let transfer_id = t.id;
+        let results =
+            state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+        let r = &results[0];
+        if r.status != EventStatus::Created {
+            bail!("kernel rejected exchange: {:?}", r.status);
+        }
+        let from_label = Iso4217::from_ledger_id(from_acc.ledger)
+            .map(|c| format!("{c:?}"))
+            .unwrap_or_else(|| from_acc.ledger.to_string());
+        let to_label = Iso4217::from_ledger_id(to_acc.ledger)
+            .map(|c| format!("{c:?}"))
+            .unwrap_or_else(|| to_acc.ledger.to_string());
+        println!(
+            "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (transfer {}, ts {})",
+            hex::encode(transfer_id.0),
+            r.timestamp,
+        );
+        return Ok(());
+    }
+
+    // 5-entry exchange with FX-revenue fee.
+    // Per-currency zero-sum on USD: alice's debit (total_from, b1)
+    // must point-equal the sum of the two credits ((from_amount, b2)
+    // + (fee, b3)). For values that's automatic (total = from + fee).
+    // For blindings we need b1 = b2 + b3, so we compose b1 explicitly
+    // from two fresh draws.
+    let fx_revenue = ensure_fx_revenue(state, from_acc.ledger)?;
+    let total_from = from_amount.checked_add(fee).ok_or_else(|| anyhow!("from + fee overflow"))?;
+    let payout_blinding = Blinding::random(&mut rand_core::OsRng);
+    let fee_blinding = Blinding::random(&mut rand_core::OsRng);
+    let total_blinding = {
+        use curve25519_dalek::scalar::Scalar;
+        let p = Scalar::from_canonical_bytes(payout_blinding.0).into_option().unwrap();
+        let f = Scalar::from_canonical_bytes(fee_blinding.0).into_option().unwrap();
+        Blinding((p + f).to_bytes())
+    };
+    let from_total_amt = state.oracle.commit_with_blinding(total_from, total_blinding);
+    let from_payout_amt = state.oracle.commit_with_blinding(from_amount, payout_blinding);
+    let fee_amt = state.oracle.commit_with_blinding(fee, fee_blinding);
     let to_amt = state.oracle.commit(to_amount);
 
-    // Four entries; per-currency zero-sum holds independently.
     let t = Transfer::builder(journal)
-        .debit(&from_acc, Layer::Settled, from_amt)
-        .credit(&from_vault, Layer::Settled, from_amt)
+        .debit(&from_acc, Layer::Settled, from_total_amt)
+        .credit(&from_vault, Layer::Settled, from_payout_amt)
+        .credit(&fx_revenue, Layer::Settled, fee_amt)
         .debit(&to_vault, Layer::Settled, to_amt)
         .credit(&to_acc, Layer::Settled, to_amt)
         .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
     let transfer_id = t.id;
-
     let results =
         state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
@@ -1679,7 +1793,7 @@ fn exchange(
         .map(|c| format!("{c:?}"))
         .unwrap_or_else(|| to_acc.ledger.to_string());
     println!(
-        "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (transfer {}, ts {})",
+        "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (+{fee} {from_label} fee → fx_revenue) (transfer {}, ts {})",
         hex::encode(transfer_id.0),
         r.timestamp,
     );
