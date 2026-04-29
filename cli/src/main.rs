@@ -119,6 +119,24 @@ enum Cmd {
     Void {
         pending_id_prefix: String,
     },
+    /// Cross-currency exchange via a 4-entry transfer that satisfies
+    /// the kernel's per-(ledger, layer) zero-sum invariant for *each*
+    /// currency independently.
+    ///
+    /// Posts: debit `from`, credit `vault-{from-currency}`, debit
+    /// `vault-{to-currency}`, credit `to`. The destination vault is
+    /// auto-created if missing. Both `from` and the destination vault
+    /// are debited, so both must sign.
+    Exchange {
+        /// Source account (debited in its own currency).
+        from: String,
+        /// Destination account (credited in its own currency).
+        to: String,
+        /// Amount given up in `from`'s currency.
+        from_amount: u64,
+        /// Amount received in `to`'s currency.
+        to_amount: u64,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -195,6 +213,10 @@ fn main() -> Result<()> {
             post_or_void(&mut state, &pending_id_prefix, false)?;
             state.save(&args.path).context("save state")?;
         }
+        Cmd::Exchange { from, to, from_amount, to_amount } => {
+            exchange(&mut state, &from, &to, from_amount, to_amount)?;
+            state.save(&args.path).context("save state")?;
+        }
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -202,9 +224,18 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Reserved account name for the standing vault asset account.
-/// Created by `init` and used as the source side of `deposit`.
-const VAULT_NAME: &str = "vault";
+/// Reserved name prefix for per-currency standing vault accounts.
+const VAULT_PREFIX: &str = "vault-";
+
+/// Compute the standing vault name for a currency. Pretty-prints the
+/// currency symbol when ISO 4217 recognizes it, falls back to the
+/// numeric ledger id otherwise.
+fn vault_name(currency: u32) -> String {
+    match Iso4217::from_ledger_id(currency) {
+        Some(c) => format!("{VAULT_PREFIX}{c:?}"),
+        None => format!("{VAULT_PREFIX}{currency}"),
+    }
+}
 
 fn init(state: &mut State, code: u16) -> Result<()> {
     if state.journal_id.is_some() {
@@ -216,25 +247,39 @@ fn init(state: &mut State, code: u16) -> Result<()> {
     state.registrar_secret = Some(registrar.secret);
     println!("initialized journal {} (code {})", hex::encode(journal.0), code);
 
-    // Standing vault: debit-normal asset account that backs deposits.
-    // Each deposit debits the vault (asset up — clerk now holds more
-    // reserves) and credits the target customer account (liability up
-    // — clerk now owes them more).
-    let vault_kp = Keypair::generate();
-    // The vault is debit-normal and never needs the non-negativity
-    // flag (asset balances should grow on debits; an empty vault
-    // can't fund deposits anyway). Leaving the flag off lets future
-    // bookkeeping like writeoffs go through without spurious
-    // rejections.
-    let vault = Account::open(
-        AccountKind::Asset,
-        journal,
-        vault_kp.public,
-        Iso4217::USD,
-        BankCode::Vault,
-    );
-    let registrar_secret = state.registrar_secret.as_ref().unwrap();
-    let create = CreateAccount::signed(vault.clone(), registrar_secret);
+    // Bootstrap a USD vault as the default standing account; further
+    // currencies get vaults auto-created on first `deposit`/`exchange`.
+    ensure_vault(state, Iso4217::USD.as_ledger_id())?;
+    Ok(())
+}
+
+/// Look up (or create) the standing vault asset account for a given
+/// currency. Idempotent — returns the existing one if present, else
+/// generates a keypair, builds an asset account with `BankCode::Vault`,
+/// kernel-creates it, and inserts into the name + secrets indexes.
+/// Vaults intentionally don't carry `BALANCE_MUST_NOT_BE_NEGATIVE` —
+/// they're the asset side and may legitimately shrink during exchanges.
+fn ensure_vault(state: &mut State, currency: u32) -> Result<Account> {
+    let name = vault_name(currency);
+    if let Some(id) = state.names.get(&name).copied() {
+        return state
+            .ledger
+            .accounts
+            .get(&id.0)
+            .cloned()
+            .ok_or_else(|| anyhow!("`{name}` in name index but missing in ledger"));
+    }
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let kp = Keypair::generate();
+    let vault =
+        Account::open(AccountKind::Asset, journal, kp.public, currency, BankCode::Vault);
+    let create = CreateAccount::signed(vault.clone(), registrar);
     let results = cipher_clerk::apply_account_creations(
         &mut state.ledger,
         &[create],
@@ -242,12 +287,12 @@ fn init(state: &mut State, code: u16) -> Result<()> {
         timestamp_seed(),
     );
     if results[0].status != EventStatus::Created {
-        bail!("kernel rejected vault creation: {:?}", results[0].status);
+        bail!("kernel rejected vault creation for `{name}`: {:?}", results[0].status);
     }
-    state.names.insert(VAULT_NAME.to_string(), vault.id);
-    state.secrets.insert(vault.id.0, vault_kp.secret);
-    println!("created standing vault account `{VAULT_NAME}` ({})", hex::encode(vault.id.0));
-    Ok(())
+    state.names.insert(name.clone(), vault.id);
+    state.secrets.insert(vault.id.0, kp.secret);
+    println!("created standing vault account `{name}` ({})", hex::encode(vault.id.0));
+    Ok(vault)
 }
 
 fn account_create(
@@ -261,8 +306,8 @@ fn account_create(
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
-    if name == VAULT_NAME {
-        bail!("`{VAULT_NAME}` is reserved for the standing vault account");
+    if name.starts_with(VAULT_PREFIX) {
+        bail!("`{VAULT_PREFIX}*` names are reserved for standing vault accounts");
     }
     if state.names.contains_key(name) {
         bail!("account named `{name}` already exists");
@@ -339,11 +384,11 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
-    if account == VAULT_NAME {
-        bail!("cannot deposit into the vault itself");
+    if account.starts_with(VAULT_PREFIX) {
+        bail!("cannot deposit into a vault account");
     }
-    let vault = state.account_by_name(VAULT_NAME)?.clone();
     let target = state.account_by_name(account)?.clone();
+    let vault = ensure_vault(state, target.ledger)?;
     let vault_secret = state
         .secrets
         .get(&vault.id.0)
@@ -368,6 +413,68 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
     }
     println!(
         "deposited {amount} → `{account}` (transfer {}, ts {})",
+        hex::encode(transfer_id.0),
+        r.timestamp,
+    );
+    Ok(())
+}
+
+fn exchange(
+    state: &mut State,
+    from: &str,
+    to: &str,
+    from_amount: u64,
+    to_amount: u64,
+) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let to_acc = state.account_by_name(to)?.clone();
+    if from_acc.ledger == to_acc.ledger {
+        bail!(
+            "exchange requires accounts in different currencies; use `transfer` for same-currency moves"
+        );
+    }
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+    let from_vault = ensure_vault(state, from_acc.ledger)?;
+    let to_vault = ensure_vault(state, to_acc.ledger)?;
+    let to_vault_secret = state
+        .secrets
+        .get(&to_vault.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for vault `{}`", vault_name(to_acc.ledger)))?
+        .clone();
+
+    let from_amt = state.oracle.commit(from_amount);
+    let to_amt = state.oracle.commit(to_amount);
+
+    // Four entries; per-currency zero-sum holds independently.
+    let t = Transfer::builder(journal)
+        .debit(&from_acc, Layer::Settled, from_amt)
+        .credit(&from_vault, Layer::Settled, from_amt)
+        .debit(&to_vault, Layer::Settled, to_amt)
+        .credit(&to_acc, Layer::Settled, to_amt)
+        .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
+    let transfer_id = t.id;
+
+    let results =
+        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!("kernel rejected exchange: {:?}", r.status);
+    }
+    let from_label = Iso4217::from_ledger_id(from_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| from_acc.ledger.to_string());
+    let to_label = Iso4217::from_ledger_id(to_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| to_acc.ledger.to_string());
+    println!(
+        "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (transfer {}, ts {})",
         hex::encode(transfer_id.0),
         r.timestamp,
     );
