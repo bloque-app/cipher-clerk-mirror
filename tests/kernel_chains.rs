@@ -12,12 +12,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -172,7 +172,7 @@ fn successful_chain_commits_all_events() {
     let t3 = build_transfer(journal, alice.id, bob.id, 30, &alice_sk, TransferFlags::NONE, &mut w);
     let t1_id = t1.id; let t2_id = t2.id; let t3_id = t3.id;
 
-    let results = mini_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].status, EventStatus::Created);
     assert_eq!(results[1].status, EventStatus::Created);
@@ -203,7 +203,7 @@ fn failing_chain_rolls_back_all_events() {
     let t3 = build_transfer(journal, alice.id, bob.id, 30, &attacker_sk, TransferFlags::NONE, &mut w);
     let t1_id = t1.id; let t2_id = t2.id; let t3_id = t3.id;
 
-    let results = mini_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::LinkedEventFailed);
     assert_eq!(results[1].status, EventStatus::LinkedEventFailed);
     assert_eq!(results[2].status, EventStatus::InvalidSignature);
@@ -234,7 +234,7 @@ fn open_chain_yields_chain_open_status() {
     let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
     let t1_id = t1.id; let t2_id = t2.id;
 
-    let results = mini_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].status, EventStatus::LinkedChainOpen);
     assert_eq!(results[1].status, EventStatus::LinkedChainOpen);
@@ -265,7 +265,7 @@ fn external_id_collision_within_chain_fails_chain() {
     let m2 = signing_message_for(&t2).unwrap();
     t2.signatures = alloc::vec![sign(&alice_sk, &m2, &mut OsRng)];
 
-    let results = mini_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
     // t1 staged the eid; t2 hits it via the staging overlay → fails;
     // chain is rewritten so t1 reads as LinkedEventFailed.
     assert_eq!(results[0].status, EventStatus::LinkedEventFailed);

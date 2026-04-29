@@ -137,6 +137,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipher-clerk"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "criterion",
+ "curve25519-dalek",
+ "proptest",
+ "rand_core 0.6.4",
+ "rkyv",
+ "zeroize",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -460,19 +473,6 @@ name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
-
-[[package]]
-name = "mini-clerk"
-version = "0.1.0"
-dependencies = [
- "blake2",
- "criterion",
- "curve25519-dalek",
- "proptest",
- "rand_core 0.6.4",
- "rkyv",
- "zeroize",
-]
 
 [[package]]
 name = "munge"

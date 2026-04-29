@@ -22,12 +22,12 @@ use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -532,7 +532,7 @@ proptest! {
             let spec_status = shadow_apply(&mut spec_shadow, &plain);
 
             let real = realize(&plain, &shadow, &state, &mut witness, spec_status);
-            let results = mini_clerk::apply_batch(&mut state, &[real], &mut witness, 1_000_000 * (i as u64 + 1));
+            let results = cipher_clerk::apply_batch(&mut state, &[real], &mut witness, 1_000_000 * (i as u64 + 1));
 
             prop_assert_eq!(
                 results[0].status, spec_status,
@@ -553,7 +553,7 @@ proptest! {
 fn determinism_same_batch_twice_produces_same_state() {
     // Two separate runs from the same starting state with the same batch
     // must yield byte-identical Account commitments.
-    use mini_clerk::types::Account as A;
+    use cipher_clerk::types::Account as A;
 
     fn run() -> BTreeMap<[u8; 16], A> {
         // Use a deterministic seed by NOT using OsRng — instead derive
@@ -616,8 +616,8 @@ fn determinism_same_batch_twice_produces_same_state() {
         let msg = signing_message_for(&t).unwrap();
         let k = DalekScalar::from(123u64);
         let big_r = (&k * RISTRETTO_BASEPOINT_TABLE).compress();
-        let e_wide = mini_clerk::crypto::blake2b_512(
-            mini_clerk::crypto::SCHNORR_DOMAIN,
+        let e_wide = cipher_clerk::crypto::blake2b_512(
+            cipher_clerk::crypto::SCHNORR_DOMAIN,
             &[big_r.as_bytes(), &alice_pk.0, &msg],
         );
         let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
@@ -625,7 +625,7 @@ fn determinism_same_batch_twice_produces_same_state() {
         let sig = Signature { r: big_r.to_bytes(), s: s.to_bytes() };
         t.signatures = alloc::vec![sig];
 
-        let _ = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+        let _ = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
         state.accounts
     }
 

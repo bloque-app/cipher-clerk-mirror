@@ -9,8 +9,8 @@
 
 #![cfg(feature = "helpers")]
 
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
 
 fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account, Keypair) {
     let mut ledger = MemLedger::new();
@@ -21,7 +21,7 @@ fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account,
     let bob_kp = Keypair::generate();
     let alice = Account::asset(journal, alice_kp.public, 840, 100);
     let bob = Account::liability(journal, bob_kp.public, 840, 200);
-    let r = mini_clerk::apply_account_creations(
+    let r = cipher_clerk::apply_account_creations(
         &mut ledger,
         &[CreateAccount::signed(alice.clone(), &registrar.secret),
           CreateAccount::signed(bob.clone(), &registrar.secret)],
@@ -48,7 +48,7 @@ fn tampering_user_data_breaks_signature() {
     // Attacker mutates user_data after signing.
     t.user_data = [0xBBu8; 32];
 
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::InvalidSignature,
                "user_data must be part of the signing payload");
 }
@@ -71,11 +71,11 @@ fn cross_journal_entries_are_rejected() {
     let bob_kp = Keypair::generate();
     let alice = Account::asset(journal_a, alice_kp.public, 840, 100);
     let bob   = Account::liability(journal_b, bob_kp.public, 840, 200);
-    mini_clerk::apply_account_creations(
+    cipher_clerk::apply_account_creations(
         &mut ledger,
         &[CreateAccount::signed(alice.clone(), &registrar_a.secret)],
         &mut oracle, 100_000);
-    mini_clerk::apply_account_creations(
+    cipher_clerk::apply_account_creations(
         &mut ledger,
         &[CreateAccount::signed(bob.clone(),   &registrar_b.secret)],
         &mut oracle, 200_000);
@@ -89,7 +89,7 @@ fn cross_journal_entries_are_rejected() {
         .debit(&alice, Layer::Settled, amount)
         .credit(&bob,  Layer::Settled, amount) // bob is in journal_b
         .signed_with(&[(&alice, &alice_kp.secret)]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::AccountsMustHaveSameJournal);
 }
 
@@ -115,7 +115,7 @@ fn pending_then_post_in_one_chain() {
         .flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
 
-    let r = mini_clerk::apply_batch(&mut ledger, &[pending, post], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[pending, post], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
     assert_eq!(r[1].status, EventStatus::Created);
 
@@ -146,7 +146,7 @@ fn pending_in_chain_rolls_back_with_post_failing() {
         .flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&attacker.secret]);
 
-    let r = mini_clerk::apply_batch(&mut ledger, &[pending, bad_post], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[pending, bad_post], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::LinkedEventFailed);
     assert_eq!(r[1].status, EventStatus::InvalidSignature);
 
@@ -183,7 +183,7 @@ fn secret_key_from_canonical_bytes_round_trips() {
     // generate produced a usable scalar.
     let msg = b"hello";
     let sig = kp.secret.sign(msg, &mut rand_core::OsRng);
-    assert!(mini_clerk::crypto::verify_signature(&kp.public, msg, &sig));
+    assert!(cipher_clerk::crypto::verify_signature(&kp.public, msg, &sig));
 }
 
 // ============================================================
@@ -200,7 +200,7 @@ fn signature_count_mismatch_rejected() {
         .credit(&bob,  Layer::Settled, amount)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     t.signatures.clear();
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::SignatureCountMismatch);
 }
 
@@ -217,7 +217,7 @@ fn duplicate_entry_id_rejected() {
     ];
     let t = Transfer::draft(tx_id, journal, entries)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::DuplicateEntryId);
 }
 
@@ -226,7 +226,7 @@ fn empty_entries_rejected() {
     let (mut ledger, mut oracle, journal, _alice, alice_kp, _bob, _bob_kp) = opened_pair();
     let t = Transfer::draft(TransferId::random(), journal, vec![])
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::EntriesMustNotBeEmpty);
 }
 
@@ -244,7 +244,7 @@ fn entry_with_wrong_transfer_id_rejected() {
     ];
     let t = Transfer::draft(tx_id, journal, entries)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::EntryLedgerMismatch);
 }
 
@@ -259,7 +259,7 @@ fn zero_id_rejected() {
     ];
     let t = Transfer::draft(zero_id, journal, entries)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::IdMustNotBeZero);
 }
 
@@ -274,6 +274,6 @@ fn pending_id_set_without_finalize_flag_rejected() {
         .credit(&bob,  Layer::Settled, amount)
         .finalizing(TransferId::random())
         .signed_with(&[(&alice, &alice_kp.secret)]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::PendingIdMustNotBeSet);
 }

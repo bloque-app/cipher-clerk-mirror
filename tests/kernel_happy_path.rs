@@ -12,12 +12,12 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -47,10 +47,10 @@ impl LedgerState for MemState {
     fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
         self.transfers.insert(t.id.0, t);
     }
-    fn external_id_seen(&self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Oracle) -> bool {
+    fn external_id_seen(&self, eid: &cipher_clerk::ids::ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
-    fn mark_external_id(&mut self, eid: &mini_clerk::ids::ExternalId, _w: &mut dyn Oracle) {
+    fn mark_external_id(&mut self, eid: &cipher_clerk::ids::ExternalId, _w: &mut dyn Oracle) {
         self.external_ids.insert(eid.0);
     }
     fn transfer_voided(&self, id: &TransferId, _w: &mut dyn Oracle) -> bool {
@@ -206,7 +206,7 @@ fn balanced_transfer_is_accepted() {
     let mut w = TestOracle::default();
     let t = build_signed_transfer(journal, alice.id, bob.id, 12_345, &alice_sk, &mut w);
 
-    let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::Created, "{:?}", results);
     assert_ne!(results[0].timestamp, 0);
 }
@@ -246,7 +246,7 @@ fn unbalanced_transfer_is_rejected() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
-    let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::UnbalancedTransfer);
 }
 
@@ -265,7 +265,7 @@ fn bad_signature_is_rejected() {
     let mut w = TestOracle::default();
     let t = build_signed_transfer(journal, alice.id, bob.id, 50, &attacker_sk, &mut w);
 
-    let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::InvalidSignature);
 }
 
@@ -306,7 +306,7 @@ fn lying_witness_opening_is_rejected() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
-    let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::BlindingMismatch);
 }
 
@@ -366,7 +366,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
-    let results = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(
         results[0].status,
         EventStatus::BalanceMustNotBeNegative,

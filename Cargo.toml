@@ -1,9 +1,9 @@
 [package]
-name = "mini-clerk"
+name = "cipher-clerk"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
-description = "Private double-entry ledger core for a no_std VM + zkVM execution model"
+description = "CipherClerk — confidential double-entry ledger core for no_std VMs and zkVMs"
 
 [features]
 default = []

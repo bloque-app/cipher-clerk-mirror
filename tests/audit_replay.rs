@@ -13,12 +13,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer};
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer};
 
 #[derive(Default)]
 struct MemState {
@@ -103,12 +103,12 @@ fn duplicate_transfer_id_is_rejected_on_replay() {
     t.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     // First submission: accepted.
-    let r1 = mini_clerk::apply_batch(&mut state, &[t.clone()], &mut oracle, 1_000_000);
+    let r1 = cipher_clerk::apply_batch(&mut state, &[t.clone()], &mut oracle, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
 
     // Replay: same signed transfer. Must be rejected (the kernel must
     // refuse to overwrite a stored transfer or apply its deltas twice).
-    let r2 = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 2_000_000);
+    let r2 = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 2_000_000);
     assert_ne!(r2[0].status, EventStatus::Created,
                "replay went through! kernel duplicated balance updates");
     assert_eq!(r2[0].status, EventStatus::TransferIdAlreadyExists,

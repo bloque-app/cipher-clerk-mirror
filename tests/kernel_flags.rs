@@ -11,12 +11,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -150,7 +150,7 @@ fn closing_debit_marks_account_closed_after_transfer() {
         journal, alice.id, bob.id, 100, &alice_sk,
         TransferFlags::CLOSING_DEBIT, 0, &mut w,
     );
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
     assert!(state.accounts[&alice.id.0].flags.contains(AccountFlags::CLOSED));
     assert!(!state.accounts[&bob.id.0].flags.contains(AccountFlags::CLOSED));
@@ -172,7 +172,7 @@ fn transfer_on_closed_account_is_rejected() {
         journal, alice.id, bob.id, 100, &alice_sk,
         TransferFlags::NONE, 0, &mut w,
     );
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(r[0].status, EventStatus::DebitAccountAlreadyClosed);
 }
 
@@ -195,7 +195,7 @@ fn imported_uses_caller_timestamp_and_must_postdate_account() {
         journal, alice.id, bob.id, 10, &alice_sk,
         TransferFlags::IMPORTED, 4_000, &mut w,
     );
-    let r = mini_clerk::apply_batch(&mut state, &[t_bad], &mut w, 9_999_999);
+    let r = cipher_clerk::apply_batch(&mut state, &[t_bad], &mut w, 9_999_999);
     assert_eq!(r[0].status, EventStatus::ImportedTimestampMustPostdateAccount);
 
     // Postdates alice -> succeeds, kernel uses caller's 7_000 instead of
@@ -204,7 +204,7 @@ fn imported_uses_caller_timestamp_and_must_postdate_account() {
         journal, alice.id, bob.id, 10, &alice_sk,
         TransferFlags::IMPORTED, 7_000, &mut w,
     );
-    let r2 = mini_clerk::apply_batch(&mut state, &[t_ok], &mut w, 9_999_999);
+    let r2 = cipher_clerk::apply_batch(&mut state, &[t_ok], &mut w, 9_999_999);
     assert_eq!(r2[0].status, EventStatus::Created);
     assert_eq!(r2[0].timestamp, 7_000);
 }
@@ -225,6 +225,6 @@ fn imported_with_zero_timestamp_is_rejected() {
         journal, alice.id, bob.id, 10, &alice_sk,
         TransferFlags::IMPORTED, 0, &mut w,
     );
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(r[0].status, EventStatus::TimestampMustBeZero);
 }

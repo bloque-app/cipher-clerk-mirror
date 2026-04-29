@@ -13,13 +13,13 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, AuthKey, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
-use mini_clerk::kernel::create_account::signing_message_for;
-use mini_clerk::kernel::CreateAccount;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{sign, AuthKey, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
+use cipher_clerk::kernel::create_account::signing_message_for;
+use cipher_clerk::kernel::CreateAccount;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Journal, Layer, Transfer,
 };
 
@@ -71,14 +71,14 @@ impl LedgerState for MemState {
 #[derive(Default)]
 struct NoopOracle;
 impl Oracle for NoopOracle {
-    fn reveal_amount(&mut self, _: &mini_clerk::crypto::Amount) -> Reveal {
+    fn reveal_amount(&mut self, _: &cipher_clerk::crypto::Amount) -> Reveal {
         unreachable!("create_account does not call reveal_amount")
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
         MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
     }
-    fn next_blinding(&mut self) -> mini_clerk::crypto::Blinding {
-        mini_clerk::crypto::Blinding::ZERO
+    fn next_blinding(&mut self) -> cipher_clerk::crypto::Blinding {
+        cipher_clerk::crypto::Blinding::ZERO
     }
 }
 
@@ -129,7 +129,7 @@ fn registrar_can_create_an_account() {
     let account_id = account.id;
     let create = signed_creation(account, &registrar_sk);
 
-    let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 5_000);
+    let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 5_000);
     assert_eq!(results[0].status, EventStatus::Created);
     assert_eq!(results[0].timestamp, 5_000);
 
@@ -151,7 +151,7 @@ fn unauthorized_creation_is_rejected() {
     let account = fresh_account(journal_id, Direction::Debit);
     let create = signed_creation(account, &attacker_sk);
 
-    let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
+    let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
     assert_eq!(results[0].status, EventStatus::InvalidSignature);
 }
 
@@ -166,10 +166,10 @@ fn nonzero_balance_creation_is_rejected() {
 
     // Try to create an account with a non-zero settled debit balance.
     let mut account = fresh_account(journal_id, Direction::Debit);
-    account.balances[Layer::Settled as usize].dr = mini_clerk::crypto::Amount([42u8; 32]);
+    account.balances[Layer::Settled as usize].dr = cipher_clerk::crypto::Amount([42u8; 32]);
     let create = signed_creation(account, &registrar_sk);
 
-    let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
+    let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
     assert_eq!(results[0].status, EventStatus::BalancesMustBeZeroOnCreate);
 }
 
@@ -184,12 +184,12 @@ fn duplicate_account_id_is_rejected() {
 
     let account = fresh_account(journal_id, Direction::Debit);
     let create1 = signed_creation(account.clone(), &registrar_sk);
-    let r1 = mini_clerk::apply_account_creations(&mut state, &[create1], &mut oracle, 1);
+    let r1 = cipher_clerk::apply_account_creations(&mut state, &[create1], &mut oracle, 1);
     assert_eq!(r1[0].status, EventStatus::Created);
 
     // Second creation with the same id should be rejected.
     let create2 = signed_creation(account, &registrar_sk);
-    let r2 = mini_clerk::apply_account_creations(&mut state, &[create2], &mut oracle, 2);
+    let r2 = cipher_clerk::apply_account_creations(&mut state, &[create2], &mut oracle, 2);
     assert_eq!(r2[0].status, EventStatus::AccountIdAlreadyExists);
 }
 
@@ -203,6 +203,6 @@ fn creation_in_unknown_journal_is_rejected() {
     let account = fresh_account(unknown_journal, Direction::Debit);
     let create = signed_creation(account, &registrar_sk);
 
-    let results = mini_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
+    let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
     assert_eq!(results[0].status, EventStatus::JournalNotFound);
 }

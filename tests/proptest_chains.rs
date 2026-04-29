@@ -23,12 +23,12 @@ use curve25519_dalek::scalar::Scalar as DalekScalar;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
 
 #[derive(Default, Clone)]
 struct MemState {
@@ -207,7 +207,7 @@ proptest! {
         }
 
         let expected = expected_statuses(&plan);
-        let results = mini_clerk::apply_batch(&mut state, &transfers, &mut oracle, 9_000_000);
+        let results = cipher_clerk::apply_batch(&mut state, &transfers, &mut oracle, 9_000_000);
         prop_assert_eq!(results.len(), n);
         for (i, (got, want)) in results.iter().zip(expected.iter()).enumerate() {
             prop_assert_eq!(

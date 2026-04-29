@@ -12,8 +12,8 @@
 //! Run with:
 //!   cargo run --features helpers --example quickstart
 
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
 
 fn main() {
     // ============================================================
@@ -77,7 +77,7 @@ fn main() {
     // registrar's signature. The kernel verifies the signature against
     // the journal's `registrar_auth_key`, checks balances are zero
     // (creation cannot mint), and persists the account.
-    let create_results = mini_clerk::apply_account_creations(
+    let create_results = cipher_clerk::apply_account_creations(
         &mut ledger,
         &[
             CreateAccount::signed(alice.clone(), &registrar.secret),
@@ -126,7 +126,7 @@ fn main() {
     // kernel derives a strictly-monotonic per-event timestamp from it
     // (no clock reads inside the kernel — that's what makes
     // re-execution deterministic).
-    let results = mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
+    let results = cipher_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
     println!("transfer status:           {:?}", results[0].status);
     println!("kernel-stamped timestamp:  {}", results[0].timestamp);
     assert_eq!(results[0].status, EventStatus::Created);

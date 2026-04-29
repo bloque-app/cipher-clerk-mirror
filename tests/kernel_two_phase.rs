@@ -7,9 +7,9 @@
 
 #![cfg(feature = "helpers")]
 
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
-use mini_clerk::state::PendingStatus;
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
+use cipher_clerk::state::PendingStatus;
 
 fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account, Keypair) {
     let mut ledger = MemLedger::new();
@@ -20,7 +20,7 @@ fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account,
     let bob_kp = Keypair::generate();
     let alice = Account::asset(journal, alice_kp.public, 840, 100);
     let bob = Account::liability(journal, bob_kp.public, 840, 200);
-    let r = mini_clerk::apply_account_creations(
+    let r = cipher_clerk::apply_account_creations(
         &mut ledger,
         &[CreateAccount::signed(alice.clone(), &registrar.secret),
           CreateAccount::signed(bob.clone(), &registrar.secret)],
@@ -41,7 +41,7 @@ fn pending_then_post_moves_balance_to_settled() {
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
 
-    let r = mini_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Balance is on Pending, not Settled.
@@ -53,7 +53,7 @@ fn pending_then_post_moves_balance_to_settled() {
         .finalizing(pending_id)
         .with_flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 2_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
 
     // Pending released, Settled now holds the value.
@@ -75,7 +75,7 @@ fn pending_then_void_releases_without_settling() {
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
-    let r = mini_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Void the pending.
@@ -83,7 +83,7 @@ fn pending_then_void_releases_without_settling() {
         .finalizing(pending_id)
         .with_flags(TransferFlags::VOID_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[void], &mut oracle, 2_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[void], &mut oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Both Pending and Settled are zero again.
@@ -102,14 +102,14 @@ fn cannot_double_finalize() {
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
-    mini_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
+    cipher_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
 
     // Post once → ok.
     let post1 = Transfer::draft(TransferId::random(), journal, vec![])
         .finalizing(pending_id)
         .with_flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[post1], &mut oracle, 2_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[post1], &mut oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Try to void the now-posted pending → rejected.
@@ -117,7 +117,7 @@ fn cannot_double_finalize() {
         .finalizing(pending_id)
         .with_flags(TransferFlags::VOID_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[void], &mut oracle, 3_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[void], &mut oracle, 3_000_000);
     assert_eq!(r[0].status, EventStatus::PendingTransferAlreadyPosted);
 
     // Try to post again → also rejected.
@@ -125,7 +125,7 @@ fn cannot_double_finalize() {
         .finalizing(pending_id)
         .with_flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[post2], &mut oracle, 4_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[post2], &mut oracle, 4_000_000);
     assert_eq!(r[0].status, EventStatus::PendingTransferAlreadyPosted);
 }
 
@@ -139,7 +139,7 @@ fn pending_with_settled_layer_entry_is_rejected() {
         .credit(&bob,  Layer::Settled, amount)
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[bad], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[bad], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::PendingFlagRequiresPendingLayer);
 }
 
@@ -150,6 +150,6 @@ fn finalize_unknown_pending_is_rejected() {
         .finalizing(TransferId::random())  // nonexistent
         .with_flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
-    let r = mini_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::TransferNotFound);
 }

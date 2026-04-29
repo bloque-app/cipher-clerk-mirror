@@ -14,9 +14,9 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 
-use mini_clerk::crypto::{verify_signature, Amount, Blinding, Keypair};
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
+use cipher_clerk::crypto::{verify_signature, Amount, Blinding, Keypair};
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
 
 // =================================================================
 // crypto primitives
@@ -70,7 +70,7 @@ fn bootstrapped() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account
     let bob_kp = Keypair::generate();
     let alice = Account::asset(journal, alice_kp.public, 840, 100);
     let bob = Account::liability(journal, bob_kp.public, 840, 200);
-    let _ = mini_clerk::apply_account_creations(
+    let _ = cipher_clerk::apply_account_creations(
         &mut ledger,
         &[
             CreateAccount::signed(alice.clone(), &registrar.secret),
@@ -99,7 +99,7 @@ fn bench_apply_one_transfer(c: &mut Criterion) {
                 (ledger, oracle, transfer)
             },
             |(mut ledger, mut oracle, t)| {
-                let r = mini_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+                let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
                 criterion::black_box(r);
             },
             criterion::BatchSize::SmallInput,
@@ -134,7 +134,7 @@ fn bench_apply_chain(c: &mut Criterion) {
                     (ledger, oracle, transfers)
                 },
                 |(mut ledger, mut oracle, ts)| {
-                    let r = mini_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
+                    let r = cipher_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
                     criterion::black_box(r);
                 },
                 criterion::BatchSize::SmallInput,
@@ -165,7 +165,7 @@ fn bench_apply_two_phase(c: &mut Criterion) {
                 (ledger, oracle, vec![pending, post])
             },
             |(mut ledger, mut oracle, ts)| {
-                let r = mini_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
+                let r = cipher_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
                 criterion::black_box(r);
             },
             criterion::BatchSize::SmallInput,

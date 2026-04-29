@@ -14,8 +14,8 @@
 
 use proptest::prelude::*;
 
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
 
 fn fresh_ledger() -> (MemLedger, MemOracle, JournalId, Account, Keypair) {
     let mut ledger = MemLedger::new();
@@ -24,7 +24,7 @@ fn fresh_ledger() -> (MemLedger, MemOracle, JournalId, Account, Keypair) {
     let journal = ledger.bootstrap_journal(registrar.public, 1);
     let alice_kp = Keypair::generate();
     let alice = Account::asset(journal, alice_kp.public, 840, 100);
-    mini_clerk::apply_account_creations(
+    cipher_clerk::apply_account_creations(
         &mut ledger,
         &[CreateAccount::signed(alice.clone(), &registrar.secret)],
         &mut oracle,
@@ -50,7 +50,7 @@ proptest! {
             // The kernel must never panic; whatever decision it makes
             // (Created / one of the 30+ EventStatus variants) is fine.
             let (mut ledger, mut oracle, _j, _a, _k) = fresh_ledger();
-            let _ = mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
+            let _ = cipher_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
         }
         // Else the bytes weren't a valid Transfer — also fine, no panic.
     }
@@ -59,11 +59,11 @@ proptest! {
     /// account-creation path. Same panic-resistance requirement.
     #[test]
     fn arbitrary_bytes_dont_panic_create_account(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
-        use mini_clerk::kernel::CreateAccount;
+        use cipher_clerk::kernel::CreateAccount;
         let parsed = rkyv::from_bytes::<CreateAccount, rkyv::rancor::Error>(&bytes);
         if let Ok(create) = parsed {
             let (mut ledger, mut oracle, _j, _a, _k) = fresh_ledger();
-            let _ = mini_clerk::apply_account_creations(&mut ledger, &[create], &mut oracle, 200_000);
+            let _ = cipher_clerk::apply_account_creations(&mut ledger, &[create], &mut oracle, 200_000);
         }
     }
 

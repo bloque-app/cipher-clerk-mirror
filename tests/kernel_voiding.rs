@@ -13,12 +13,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -154,7 +154,7 @@ fn void_reverses_balance_and_blocks_double_void() {
     };
     let m = signing_message_for(&original).unwrap();
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
-    let r1 = mini_clerk::apply_batch(&mut state, &[original.clone()], &mut w, 1_000_000);
+    let r1 = cipher_clerk::apply_batch(&mut state, &[original.clone()], &mut w, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
     assert_eq!(state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr, c);
 
@@ -179,7 +179,7 @@ fn void_reverses_balance_and_blocks_double_void() {
     };
     let m = signing_message_for(&voider).unwrap();
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
-    let r2 = mini_clerk::apply_batch(&mut state, &[voider.clone()], &mut w, 2_000_000);
+    let r2 = cipher_clerk::apply_batch(&mut state, &[voider.clone()], &mut w, 2_000_000);
     assert_eq!(r2[0].status, EventStatus::Created, "{:?}", r2);
 
     // Alice's debit balance was c; voiding adds c on credit; net is now zero
@@ -212,7 +212,7 @@ fn void_reverses_balance_and_blocks_double_void() {
     };
     let m = signing_message_for(&double_voider).unwrap();
     double_voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
-    let r3 = mini_clerk::apply_batch(&mut state, &[double_voider], &mut w, 3_000_000);
+    let r3 = cipher_clerk::apply_batch(&mut state, &[double_voider], &mut w, 3_000_000);
     assert_eq!(r3[0].status, EventStatus::TransferAlreadyVoided);
 }
 
@@ -250,7 +250,7 @@ fn void_with_mismatched_entries_is_rejected() {
     };
     let m = signing_message_for(&original).unwrap();
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
-    let r1 = mini_clerk::apply_batch(&mut state, &[original], &mut w, 1_000_000);
+    let r1 = cipher_clerk::apply_batch(&mut state, &[original], &mut w, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
 
     // Build a void with a DIFFERENT amount commitment — should be rejected
@@ -277,6 +277,6 @@ fn void_with_mismatched_entries_is_rejected() {
     };
     let m = signing_message_for(&voider).unwrap();
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
-    let r2res = mini_clerk::apply_batch(&mut state, &[voider], &mut w, 2_000_000);
+    let r2res = cipher_clerk::apply_batch(&mut state, &[voider], &mut w, 2_000_000);
     assert_eq!(r2res[0].status, EventStatus::VoidEntriesMustMirror);
 }

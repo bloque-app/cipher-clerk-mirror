@@ -15,12 +15,12 @@ use curve25519_dalek::scalar::Scalar as DalekScalar;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
 
 #[derive(Default, Clone)]
 struct MemState {
@@ -130,8 +130,8 @@ proptest! {
         let mut oracle_a = oracle_template.clone();
         let mut oracle_b = oracle_template;
 
-        let r_a = mini_clerk::apply_batch(&mut state_a, &transfers, &mut oracle_a, 1_000_000);
-        let r_b = mini_clerk::apply_batch(&mut state_b, &transfers, &mut oracle_b, 1_000_000);
+        let r_a = cipher_clerk::apply_batch(&mut state_a, &transfers, &mut oracle_a, 1_000_000);
+        let r_b = cipher_clerk::apply_batch(&mut state_b, &transfers, &mut oracle_b, 1_000_000);
 
         prop_assert_eq!(r_a.len(), r_b.len());
         for (i, (a, b)) in r_a.iter().zip(r_b.iter()).enumerate() {

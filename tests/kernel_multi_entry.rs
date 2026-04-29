@@ -14,12 +14,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer};
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer};
 
 #[derive(Default)]
 struct MemState {
@@ -157,7 +157,7 @@ fn three_debits_three_credits_same_layer() {
         sign(&sk3, &msg, &mut OsRng),
     ];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
 
     // Sanity: each debit account's settled.dr now holds the right
@@ -207,7 +207,7 @@ fn multi_currency_in_one_transfer() {
         sign(&sk_alice_eur, &msg, &mut OsRng),
     ];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
 
     // Each currency lands on its own pair.
@@ -250,7 +250,7 @@ fn multi_layer_in_one_transfer() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     let alice_after = &state.accounts[&alice.id.0];
@@ -302,12 +302,12 @@ fn unbalanced_when_one_currency_off() {
         sign(&sk_alice_eur, &msg, &mut OsRng),
     ];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::UnbalancedTransfer);
 
     // No balance updates anywhere.
     assert_eq!(state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr,
-               mini_clerk::crypto::Amount::ZERO);
+               cipher_clerk::crypto::Amount::ZERO);
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn self_transfer_nets_to_zero() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     let alice_after = &state.accounts[&alice.id.0];

@@ -16,12 +16,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
 
 #[derive(Default)]
 struct MemState {
@@ -134,7 +134,7 @@ fn zero_amount_entries_are_accepted() {
     let msg = signing_message_for(&t).unwrap();
     t.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created,
                "zero-amount transfer should be accepted (no money moved)");
 }
@@ -194,20 +194,20 @@ fn void_of_void_re_applies_original_deltas() {
     // Original: alice debits 100, bob credits 100.
     let original = build(journal, alice.id, bob.id, &alice_sk, amount, Direction::Debit, None);
     let original_id = original.id;
-    let r = mini_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Void: bob debits 100, alice credits 100. Bob (now debited) signs.
     let v1 = build(journal, alice.id, bob.id, &bob_sk, amount, Direction::Credit, Some(original_id));
     let v1_id = v1.id;
-    let r = mini_clerk::apply_batch(&mut state, &[v1], &mut oracle, 2_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[v1], &mut oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
     assert!(state.voided.contains(&original_id.0));
 
     // Void of void: mirrors the void → matches the original. Alice
     // debits, bob credits. Alice signs.
     let v2 = build(journal, alice.id, bob.id, &alice_sk, amount, Direction::Debit, Some(v1_id));
-    let r = mini_clerk::apply_batch(&mut state, &[v2], &mut oracle, 3_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[v2], &mut oracle, 3_000_000);
     assert_eq!(r[0].status, EventStatus::Created,
                "void of void should be accepted: mirrors v1's mirror = original entry shape");
     assert!(state.voided.contains(&v1_id.0));
@@ -267,13 +267,13 @@ fn closing_debit_closes_all_debited_accounts() {
         sign(&a2_sk, &msg, &mut OsRng),
     ];
 
-    let r = mini_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
-    assert!(state.accounts[&alice1.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+    assert!(state.accounts[&alice1.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
             "alice1 must be closed");
-    assert!(state.accounts[&alice2.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+    assert!(state.accounts[&alice2.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
             "alice2 must be closed (CLOSING_DEBIT applies to ALL debited accounts)");
-    assert!(!state.accounts[&carol.id.0].flags.contains(mini_clerk::types::AccountFlags::CLOSED),
+    assert!(!state.accounts[&carol.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
             "carol must stay open (only credited)");
 }
 
@@ -326,7 +326,7 @@ fn chain_rollback_preserves_account_state_bytewise() {
     let t2 = build(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::LINKED);
     let t3 = build(journal, alice.id, bob.id, &attacker_sk, &mut oracle, TransferFlags::NONE);
 
-    let r = mini_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::LinkedEventFailed);
     assert_eq!(r[1].status, EventStatus::LinkedEventFailed);
     assert_eq!(r[2].status, EventStatus::InvalidSignature);
@@ -369,7 +369,7 @@ fn imported_void_uses_caller_timestamp() {
     );
     let msg = signing_message_for(&original).unwrap();
     original.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
-    let r = mini_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Imported void: caller-supplied timestamp 5_000_000.
@@ -386,7 +386,7 @@ fn imported_void_uses_caller_timestamp() {
     let msg = signing_message_for(&void).unwrap();
     void.signatures = vec![sign(&bob_sk, &msg, &mut OsRng)];
 
-    let r = mini_clerk::apply_batch(&mut state, &[void], &mut oracle, 9_999_999);
+    let r = cipher_clerk::apply_batch(&mut state, &[void], &mut oracle, 9_999_999);
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
     assert_eq!(r[0].timestamp, 5_000_000, "imported void should use caller's timestamp");
 }

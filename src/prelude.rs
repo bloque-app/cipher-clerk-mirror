@@ -1,12 +1,12 @@
 //! Common imports for users of mini-clerk.
 //!
 //! ```rust,ignore
-//! use mini_clerk::prelude::*;
+//! use cipher_clerk::prelude::*;
 //! ```
 //!
 //! Brings in the value types, IDs, the `LedgerState` and `Oracle`
 //! traits, the `EventStatus` taxonomy, and (with `signing` feature)
-//! `Keypair` / `SecretKey`. Use `mini_clerk::helpers::{MemLedger,
+//! `Keypair` / `SecretKey`. Use `cipher_clerk::helpers::{MemLedger,
 //! MemOracle}` separately if you want the in-memory backends.
 
 pub use crate::error::{EventResult, EventStatus};

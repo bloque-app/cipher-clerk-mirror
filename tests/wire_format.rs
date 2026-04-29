@@ -1,8 +1,8 @@
 //! Smoke tests that the value types archive and round-trip via rkyv.
 
-use mini_clerk::crypto::{Amount, AuthKey, Signature};
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{Amount, AuthKey, Signature};
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
 

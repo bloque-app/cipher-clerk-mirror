@@ -16,12 +16,12 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use mini_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
-use mini_clerk::error::EventStatus;
-use mini_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use mini_clerk::kernel::apply::signing_message_for;
-use mini_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use mini_clerk::types::{
+use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::error::EventStatus;
+use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::apply::signing_message_for;
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::types::{
     Account, AccountFlags, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
 
@@ -131,7 +131,7 @@ fn closing_inside_chain_commits_atomically_on_success() {
     let t2 = build_xfer(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::CLOSING_DEBIT, None, Direction::Debit);
     let _ = bob_sk; // unused
 
-    let r = mini_clerk::apply_batch(&mut state, &[t1, t2], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
     assert_eq!(r[1].status, EventStatus::Created);
     assert!(state.accounts[&alice.id.0].flags.contains(AccountFlags::CLOSED));
@@ -160,7 +160,7 @@ fn closing_inside_chain_rolls_back_on_chain_failure() {
     let t2 = build_xfer(journal, alice.id, bob.id, &alice_sk, &mut oracle,
                         TransferFlags::NONE, None, Direction::Debit);
 
-    let r = mini_clerk::apply_batch(&mut state, &[t1, t2], &mut oracle, 1_000_000);
+    let r = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut oracle, 1_000_000);
     // t1 staged successfully (so reads as LinkedEventFailed after
     // chain rewrite); t2 hit the staged-CLOSED state and got the
     // closure error — that's the "real" failure that triggered the
@@ -192,7 +192,7 @@ fn cannot_void_a_closing_transfer() {
                             TransferFlags::CLOSING_DEBIT, None, Direction::Debit);
     let closer_id = closer.id;
     let closer_amount = closer.entries[0].amount;
-    let r1 = mini_clerk::apply_batch(&mut state, &[closer], &mut oracle, 1_000_000);
+    let r1 = cipher_clerk::apply_batch(&mut state, &[closer], &mut oracle, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
     assert!(state.accounts[&alice.id.0].flags.contains(AccountFlags::CLOSED));
 
@@ -210,7 +210,7 @@ fn cannot_void_a_closing_transfer() {
     let msg = signing_message_for(&voider).unwrap();
     voider.signatures = vec![sign(&bob_sk, &msg, &mut OsRng)];
 
-    let r2 = mini_clerk::apply_batch(&mut state, &[voider], &mut oracle, 2_000_000);
+    let r2 = cipher_clerk::apply_batch(&mut state, &[voider], &mut oracle, 2_000_000);
     assert_eq!(r2[0].status, EventStatus::CreditAccountAlreadyClosed,
                "got {:?}", r2[0].status);
 }
