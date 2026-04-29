@@ -403,7 +403,7 @@ fn realize(
             debited_ids.push(e.account_id);
         }
     }
-    let msg = signing_message_for(&transfer).unwrap();
+    let msg = signing_message_for(&transfer);
     let mut sigs = Vec::with_capacity(debited_ids.len());
     for id in &debited_ids {
         let sk = &shadow.accounts[&id.0].spend_sk;
@@ -611,7 +611,7 @@ fn determinism_same_batch_twice_produces_same_state() {
             user_data: [0u8; 32],
         };
         // Build deterministic Schnorr signature for alice over signing msg.
-        let msg = signing_message_for(&t).unwrap();
+        let msg = signing_message_for(&t);
         let k = DalekScalar::from(123u64);
         let big_r = (&k * RISTRETTO_BASEPOINT_TABLE).compress();
         let e_wide = cipher_clerk::crypto::blake2b_512(

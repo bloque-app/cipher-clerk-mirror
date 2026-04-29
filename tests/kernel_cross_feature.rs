@@ -107,7 +107,7 @@ fn build_xfer(
     if let Some(orig) = void_of {
         t = t.voiding(orig);
     }
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![sign(debit_sk, &msg, &mut OsRng)];
     t
 }
@@ -206,7 +206,7 @@ fn cannot_void_a_closing_transfer() {
         void_id, journal, TxTemplateId(rand_id_16()),
         void_entries, vec![Signature::ZERO],
     ).voiding(closer_id);
-    let msg = signing_message_for(&voider).unwrap();
+    let msg = signing_message_for(&voider);
     voider.signatures = vec![sign(&bob_sk, &msg, &mut OsRng)];
 
     let r2 = cipher_clerk::apply_batch(&mut state, &[voider], &mut oracle, 2_000_000);

@@ -152,7 +152,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         entries: orig_entries.clone(), signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&original).unwrap();
+    let m = signing_message_for(&original);
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
     let r1 = cipher_clerk::apply_batch(&mut state, &[original.clone()], &mut w, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
@@ -177,7 +177,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         entries: void_entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&voider).unwrap();
+    let m = signing_message_for(&voider);
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
     let r2 = cipher_clerk::apply_batch(&mut state, &[voider.clone()], &mut w, 2_000_000);
     assert_eq!(r2[0].status, EventStatus::Created, "{:?}", r2);
@@ -210,7 +210,7 @@ fn void_reverses_balance_and_blocks_double_void() {
         entries: void2_entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&double_voider).unwrap();
+    let m = signing_message_for(&double_voider);
     double_voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
     let r3 = cipher_clerk::apply_batch(&mut state, &[double_voider], &mut w, 3_000_000);
     assert_eq!(r3[0].status, EventStatus::TransferAlreadyVoided);
@@ -248,7 +248,7 @@ fn void_with_mismatched_entries_is_rejected() {
         entries: orig_entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&original).unwrap();
+    let m = signing_message_for(&original);
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
     let r1 = cipher_clerk::apply_batch(&mut state, &[original], &mut w, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
@@ -275,7 +275,7 @@ fn void_with_mismatched_entries_is_rejected() {
         entries: void_entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&voider).unwrap();
+    let m = signing_message_for(&voider);
     voider.signatures = alloc::vec![sign(&bob_sk, &m, &mut OsRng)];
     let r2res = cipher_clerk::apply_batch(&mut state, &[voider], &mut w, 2_000_000);
     assert_eq!(r2res[0].status, EventStatus::VoidEntriesMustMirror);

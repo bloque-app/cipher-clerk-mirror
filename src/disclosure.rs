@@ -393,6 +393,26 @@ mod tests {
     use crate::crypto::{Blinding, Keypair};
 
     #[test]
+    fn domain_tags_are_pairwise_non_prefixes() {
+        // The `kind()` dispatch checks `bytes.starts_with(DOMAIN_*)`,
+        // ordered to handle DOMAIN_TX_AMT before DOMAIN_TX. This test
+        // asserts the set is *fully* prefix-free in both directions —
+        // adding a new tag that's a prefix-superset of an existing one
+        // requires updating `kind()` and re-running this test.
+        let tags: &[&[u8]] = &[DOMAIN_BAL, DOMAIN_TX, DOMAIN_AGG, DOMAIN_TX_AMT];
+        for (i, &a) in tags.iter().enumerate() {
+            for (j, &b) in tags.iter().enumerate() {
+                if i == j { continue; }
+                assert!(
+                    !b.starts_with(a) || a.len() == b.len(),
+                    "domain tag {a:?} is a strict prefix of {b:?} — \
+                     update DisclosureProof::kind() to dispatch correctly"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn balance_proof_round_trips() {
         let clerk = Keypair::generate();
         let acct = AccountId::random();

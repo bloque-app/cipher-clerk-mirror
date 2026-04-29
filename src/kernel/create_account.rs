@@ -43,7 +43,7 @@ impl CreateAccount {
         registrar_sk: &crate::crypto::SecretKey,
         rng: &mut R,
     ) -> Self {
-        let msg = account.signing_payload().expect("encode signing payload");
+        let msg = account.signing_payload();
         let signature = registrar_sk.sign(&msg, rng);
         Self { account, signature }
     }
@@ -109,10 +109,7 @@ fn apply_one<S: LedgerState, O: Oracle>(
         Some(j) => j,
         None => return EventStatus::JournalNotFound,
     };
-    let msg = match acct.signing_payload() {
-        Some(m) => m,
-        None => return EventStatus::InvalidAmount,
-    };
+    let msg = acct.signing_payload();
     if !verify_signature(&journal.registrar_auth_key, &msg, &ev.signature) {
         return EventStatus::InvalidSignature;
     }
@@ -129,6 +126,6 @@ fn apply_one<S: LedgerState, O: Oracle>(
 /// authorize the creation of `account`. Re-exported for backward
 /// compatibility; prefer `Account::signing_payload` and
 /// `CreateAccount::signed` on new code.
-pub fn signing_message_for(account: &Account) -> Option<alloc::vec::Vec<u8>> {
+pub fn signing_message_for(account: &Account) -> alloc::vec::Vec<u8> {
     account.signing_payload()
 }

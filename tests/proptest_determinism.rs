@@ -115,7 +115,7 @@ proptest! {
                 tid, journal, TxTemplateId(rand_id_16()),
                 entries, alloc::vec![Signature::ZERO],
             ).with_flags(flags);
-            let msg = signing_message_for(&t).unwrap();
+            let msg = signing_message_for(&t);
             t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
             transfers.push(t);
         }

@@ -94,11 +94,11 @@ fn signing_message_is_byte_deterministic() {
         entries, vec![Signature::ZERO],
     ).with_external_id(ExternalId([9u8; 32]));
 
-    let m1 = signing_message_for(&t).unwrap();
-    let m2 = signing_message_for(&t).unwrap();
+    let m1 = signing_message_for(&t);
+    let m2 = signing_message_for(&t);
     assert_eq!(m1, m2, "signing message must be byte-deterministic");
     // And a clone should also produce the same bytes.
-    let m3 = signing_message_for(&t.clone()).unwrap();
+    let m3 = signing_message_for(&t.clone());
     assert_eq!(m1, m3);
 }
 
@@ -130,7 +130,7 @@ fn zero_amount_entries_are_accepted() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO],
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
@@ -179,7 +179,7 @@ fn void_of_void_re_applies_original_deltas() {
             entries, vec![Signature::ZERO],
         );
         if let Some(o) = void_of { t = t.voiding(o); }
-        let msg = signing_message_for(&t).unwrap();
+        let msg = signing_message_for(&t);
         t.signatures = vec![sign(signer_sk, &msg, &mut OsRng)];
         t
     }
@@ -260,7 +260,7 @@ fn closing_debit_closes_all_debited_accounts() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO; 2],
     ).with_flags(TransferFlags::CLOSING_DEBIT);
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![
         sign(&a1_sk, &msg, &mut OsRng),
         sign(&a2_sk, &msg, &mut OsRng),
@@ -315,7 +315,7 @@ fn chain_rollback_preserves_account_state_bytewise() {
             tid, journal, TxTemplateId(rand_id_16()),
             entries, vec![Signature::ZERO],
         ).with_flags(flags);
-        let msg = signing_message_for(&t).unwrap();
+        let msg = signing_message_for(&t);
         t.signatures = vec![sign(signer_sk, &msg, &mut OsRng)];
         t
     }
@@ -366,7 +366,7 @@ fn imported_void_uses_caller_timestamp() {
         orig_id, journal, TxTemplateId(rand_id_16()),
         orig_entries, vec![Signature::ZERO],
     );
-    let msg = signing_message_for(&original).unwrap();
+    let msg = signing_message_for(&original);
     original.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
     let r = cipher_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
@@ -382,7 +382,7 @@ fn imported_void_uses_caller_timestamp() {
         void_entries, vec![Signature::ZERO],
     ).voiding(orig_id).with_flags(TransferFlags::IMPORTED);
     void.timestamp = 5_000_000;
-    let msg = signing_message_for(&void).unwrap();
+    let msg = signing_message_for(&void);
     void.signatures = vec![sign(&bob_sk, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[void], &mut oracle, 9_999_999);

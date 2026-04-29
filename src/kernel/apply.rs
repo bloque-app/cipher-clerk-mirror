@@ -298,10 +298,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
     }
-    let msg = match event.signing_payload() {
-        Some(m) => m,
-        None => return EventStatus::InvalidAmount,
-    };
+    let msg = event.signing_payload();
     for (acct, sig) in debited.iter().zip(event.signatures.iter()) {
         if let Err(s) = check_signature(&acct.auth_key, &msg, sig) {
             return s;
@@ -505,10 +502,7 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
     }
-    let msg = match event.signing_payload() {
-        Some(m) => m,
-        None => return EventStatus::InvalidAmount,
-    };
+    let msg = event.signing_payload();
     for (acct_id, sig) in debited.iter().zip(event.signatures.iter()) {
         let acct = loaded.iter().find(|a| a.id == *acct_id).expect("loaded above");
         if let Err(s) = check_signature(&acct.auth_key, &msg, sig) {
@@ -640,7 +634,7 @@ fn check_void_mirrors(
 /// given transfer. Re-exported here for backward compatibility;
 /// prefer `Transfer::signing_payload` and `Transfer::signed_by` on
 /// new code.
-pub fn signing_message_for(t: &Transfer) -> Option<alloc::vec::Vec<u8>> {
+pub fn signing_message_for(t: &Transfer) -> alloc::vec::Vec<u8> {
     t.signing_payload()
 }
 

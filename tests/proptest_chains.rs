@@ -117,7 +117,7 @@ fn build_transfer(
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO],
     ).with_flags(flags);
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     let signer = if fail { wrong_sk } else { debit_sk };
     t.signatures = vec![sign(signer, &msg, &mut OsRng)];
     t

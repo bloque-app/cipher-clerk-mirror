@@ -108,7 +108,7 @@ fn fresh_account(journal: JournalId, normal: Direction) -> Account {
 }
 
 fn signed_creation(account: Account, registrar_sk: &SecretKey) -> CreateAccount {
-    let msg = signing_message_for(&account).expect("encode signing payload");
+    let msg = signing_message_for(&account);
     let sig = sign(registrar_sk, &msg, &mut OsRng);
     CreateAccount { account, signature: sig }
 }

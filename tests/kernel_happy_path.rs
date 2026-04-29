@@ -184,7 +184,7 @@ fn build_signed_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = alloc::vec![sign(debit_sk, &msg, &mut OsRng)];
     t
 }
@@ -243,7 +243,7 @@ fn unbalanced_transfer_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
@@ -303,7 +303,7 @@ fn lying_witness_opening_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
@@ -363,7 +363,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = alloc::vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let results = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);

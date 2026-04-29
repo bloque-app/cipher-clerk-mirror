@@ -149,7 +149,7 @@ fn three_debits_three_credits_same_layer() {
         tid, journal, TxTemplateId(rand_id_16()), entries,
         vec![Signature::ZERO; 3],  // three debited accounts
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![
         sign(&sk1, &msg, &mut OsRng),
         sign(&sk2, &msg, &mut OsRng),
@@ -200,7 +200,7 @@ fn multi_currency_in_one_transfer() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO; 2],
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![
         sign(&sk_alice_usd, &msg, &mut OsRng),
         sign(&sk_alice_eur, &msg, &mut OsRng),
@@ -246,7 +246,7 @@ fn multi_layer_in_one_transfer() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO; 1],
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
@@ -295,7 +295,7 @@ fn unbalanced_when_one_currency_off() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO; 2],
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![
         sign(&sk_alice, &msg, &mut OsRng),
         sign(&sk_alice_eur, &msg, &mut OsRng),
@@ -334,7 +334,7 @@ fn self_transfer_nets_to_zero() {
         tid, journal, TxTemplateId(rand_id_16()),
         entries, vec![Signature::ZERO; 1],
     );
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);

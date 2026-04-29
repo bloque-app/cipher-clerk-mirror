@@ -150,7 +150,7 @@ fn build_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let msg = signing_message_for(&t).unwrap();
+    let msg = signing_message_for(&t);
     t.signatures = alloc::vec![sign(debit_sk, &msg, &mut OsRng)];
     t
 }
@@ -260,9 +260,9 @@ fn external_id_collision_within_chain_fails_chain() {
     t1.external_id = Some(shared_eid);
     t2.external_id = Some(shared_eid);
     // Re-sign after mutating external_id (it's covered by the signing payload).
-    let m1 = signing_message_for(&t1).unwrap();
+    let m1 = signing_message_for(&t1);
     t1.signatures = alloc::vec![sign(&alice_sk, &m1, &mut OsRng)];
-    let m2 = signing_message_for(&t2).unwrap();
+    let m2 = signing_message_for(&t2);
     t2.signatures = alloc::vec![sign(&alice_sk, &m2, &mut OsRng)];
 
     let results = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);

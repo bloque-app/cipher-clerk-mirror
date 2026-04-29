@@ -129,7 +129,7 @@ fn build_transfer(
         entries, signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
-    let m = signing_message_for(&t).unwrap();
+    let m = signing_message_for(&t);
     t.signatures = alloc::vec![sign(debit_sk, &m, &mut OsRng)];
     t
 }

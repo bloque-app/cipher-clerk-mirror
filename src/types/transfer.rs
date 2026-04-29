@@ -151,7 +151,13 @@ impl Transfer {
     /// transfer's structural fields, with `signatures` and the
     /// kernel-stamped timestamps deliberately excluded. This is what
     /// signers must sign over.
-    pub fn signing_payload(&self) -> Option<alloc::vec::Vec<u8>> {
+    ///
+    /// Infallible in practice — rkyv archive of a `Transfer` is a pure
+    /// memory copy of fixed-size POD fields plus the entries `Vec`.
+    /// The only failure mode is allocator OOM, on which we panic
+    /// (consistent with `Voucher::signing_payload`,
+    /// `SettlementClaim::signing_payload`, etc).
+    pub fn signing_payload(&self) -> alloc::vec::Vec<u8> {
         let stripped = TransferSigningView {
             id: self.id,
             journal_id: self.journal_id,
@@ -164,7 +170,9 @@ impl Transfer {
             entries: self.entries.clone(),
             user_data: self.user_data,
         };
-        rkyv::to_bytes::<rancor::Error>(&stripped).ok().map(|b| b.to_vec())
+        rkyv::to_bytes::<rancor::Error>(&stripped)
+            .expect("Transfer rkyv archive must succeed (allocator OOM otherwise)")
+            .to_vec()
     }
 
     /// Compute the signing payload, sign it once per provided
@@ -183,7 +191,7 @@ impl Transfer {
         keys: &[&crate::crypto::SecretKey],
         rng: &mut R,
     ) -> Self {
-        let msg = self.signing_payload().expect("encode signing payload");
+        let msg = self.signing_payload();
         self.signatures = keys.iter().map(|sk| sk.sign(&msg, rng)).collect();
         self
     }
@@ -309,7 +317,27 @@ impl TransferBuilder {
     /// Convenience: pass `(account, secret_key)` pairs. The builder
     /// looks up the right key for each debited account by id, so
     /// callers don't have to remember the first-appearance ordering.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any debited account in the entries has no matching
+    /// `(account, secret)` pair in `signers`. For untrusted /
+    /// fallible signing flows, prefer [`Self::try_signed_with`] which
+    /// returns a `Result`.
     pub fn signed_with(self, signers: &[(&crate::types::Account, &crate::crypto::SecretKey)]) -> Transfer {
+        self.try_signed_with(signers)
+            .expect("no SecretKey provided for a debited account")
+    }
+
+    /// Like [`Self::signed_with`] but returns
+    /// `Err(missing_account_id)` instead of panicking when a debited
+    /// account has no matching key on hand. Useful at FFI / CLI
+    /// boundaries where the caller may not have audited the signer
+    /// set.
+    pub fn try_signed_with(
+        self,
+        signers: &[(&crate::types::Account, &crate::crypto::SecretKey)],
+    ) -> Result<Transfer, crate::ids::AccountId> {
         let t = self.build_unsigned();
         // Find distinct debited account ids in first-appearance order,
         // then look up each in `signers`.
@@ -320,16 +348,16 @@ impl TransferBuilder {
                 debited_ids.push(e.account_id);
             }
         }
-        let keys: alloc::vec::Vec<&crate::crypto::SecretKey> = debited_ids
-            .iter()
-            .map(|id| {
-                signers
-                    .iter()
-                    .find(|(a, _)| a.id == *id)
-                    .map(|(_, sk)| *sk)
-                    .expect("no SecretKey provided for a debited account")
-            })
-            .collect();
-        t.signed_by(&keys)
+        let mut keys: alloc::vec::Vec<&crate::crypto::SecretKey> =
+            alloc::vec::Vec::with_capacity(debited_ids.len());
+        for id in &debited_ids {
+            let sk = signers
+                .iter()
+                .find(|(a, _)| a.id == *id)
+                .map(|(_, sk)| *sk)
+                .ok_or(*id)?;
+            keys.push(sk);
+        }
+        Ok(t.signed_by(&keys))
     }
 }

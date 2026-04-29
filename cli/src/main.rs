@@ -1952,9 +1952,7 @@ fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Re
     t.pending_id = Some(pending.id);
     t.flags = flags;
 
-    let msg = t
-        .signing_payload()
-        .ok_or_else(|| anyhow!("invalid transfer payload"))?;
+    let msg = t.signing_payload();
     use rand_core::OsRng;
     t.signatures = secrets.iter().map(|sk| sk.sign(&msg, &mut OsRng)).collect();
 
