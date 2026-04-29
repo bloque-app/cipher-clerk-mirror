@@ -1,7 +1,5 @@
 //! Cross-clerk vouchers — the wire format between independent clerks.
 //!
-//! **Roadmap module — types and signatures are visible; bodies land in v0.2.**
-//!
 //! When a payer at clerk `C1` wants to pay a payee at clerk `C2`, the
 //! two clerks don't share a ledger — they each have their own. A
 //! **voucher** is the message C1 sends C2 saying "I locally debited my
@@ -18,8 +16,23 @@
 //! - A **zk proof** that running cipher-clerk's `apply_batch` over C1's
 //!   pre-state with appropriate witness data yields the post-state,
 //!   and that the net commitment to the "outgoing-to-C2" pseudo-account
-//!   increased by exactly the amount commitment.
+//!   increased by exactly the amount commitment. **Stubbed pending zkVM
+//!   integration in v0.2** — produced by `zkpvm::prove(...)` once the
+//!   prover is wired up.
 //! - A **signature** by C1's clerk key over the voucher body.
+//!
+//! ## What works today
+//!
+//! - `Voucher::sign(...)` packages a voucher body and Schnorr-signs it
+//!   with the issuing clerk's secret key.
+//! - `Voucher::verify_signature(...)` checks the signature against the
+//!   issuer's public key.
+//! - `Voucher::signing_payload()` produces the canonical bytes the
+//!   signature covers.
+//!
+//! What's still stubbed: the `proof` field is opaque bytes — no zkVM
+//! prover/verifier integration yet. Until v0.2, treat the voucher
+//! protocol as "two clerks who trust each other's signatures."
 //!
 //! ## Why this format is invariant across privacy levels
 //!
@@ -32,17 +45,22 @@
 //!
 //! See `docs/privacy-flows.md` for the full cross-clerk sequence.
 
-use crate::crypto::{Amount, AuthKey, Signature};
+use alloc::vec::Vec;
+
+use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
 use crate::viewing_keys::EncryptedEnvelope;
 
 /// Opaque handle to a zkpvm proof. The verifier dispatches on a
 /// circuit identifier inside the bytes; the kernel itself only checks
-/// shape and public-input consistency.
+/// shape and public-input consistency. **Stub** until the zkVM
+/// integration lands in v0.2.
+#[derive(Clone, Debug, Default)]
 pub struct ZkProof {
-    pub bytes: alloc::vec::Vec<u8>,
+    pub bytes: Vec<u8>,
 }
 
 /// A fully-formed cross-clerk voucher.
+#[derive(Clone)]
 pub struct Voucher {
     /// Pedersen commitment to the value being transferred.
     pub amount_commit: Amount,
@@ -58,26 +76,140 @@ pub struct Voucher {
     pub signature: Signature,
 }
 
+/// Domain-separation tag for voucher signatures. Distinct from any
+/// kernel-level signing context so a transfer signature can never be
+/// replayed as a voucher signature.
+pub const VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/voucher/v1";
+
 impl Voucher {
-    /// Verify the voucher *as far as the kernel can*: signature shape
-    /// and proof / public-input consistency. Caller is responsible for
-    /// invoking the zkVM verifier on `self.proof` separately.
-    pub fn verify_shape(&self, _issuer_clerk_key: &AuthKey) -> Result<(), VoucherError> {
-        todo!("v0.2: verify signature + cross-check public inputs")
+    /// Build and sign a voucher with the issuing clerk's secret key.
+    /// `proof` may be a stub today; the signature still covers the
+    /// proof bytes so a real proof can be plugged in later without
+    /// invalidating already-signed vouchers (the signature would be
+    /// regenerated alongside the proof).
+    #[cfg(feature = "signing")]
+    pub fn sign(
+        amount_commit: Amount,
+        envelope: EncryptedEnvelope,
+        state_root_before: [u8; 32],
+        state_root_after: [u8; 32],
+        proof: ZkProof,
+        issuer_secret: &crate::crypto::SecretKey,
+    ) -> Self {
+        let mut v = Self {
+            amount_commit,
+            envelope,
+            state_root_before,
+            state_root_after,
+            proof,
+            signature: Signature::ZERO,
+        };
+        let payload = v.signing_payload();
+        v.signature = issuer_secret.sign(&payload, &mut rand_core::OsRng);
+        v
     }
 
-    /// Bytes the issuing clerk signs over to authorize this voucher.
-    /// Equivalent to the rkyv archive of the voucher with an empty
-    /// signature.
-    pub fn signing_payload(&self) -> alloc::vec::Vec<u8> {
-        todo!("v0.2: rkyv-archive voucher body sans signature")
+    /// Verify the voucher's signature against the issuing clerk's
+    /// public key. Returns `Ok(())` on success. Does *not* verify
+    /// `self.proof` — that's the zkVM verifier's job.
+    pub fn verify_signature(&self, issuer_clerk_key: &AuthKey) -> Result<(), VoucherError> {
+        let payload = self.signing_payload();
+        if verify_signature(issuer_clerk_key, &payload, &self.signature) {
+            Ok(())
+        } else {
+            Err(VoucherError::BadSignature)
+        }
+    }
+
+    /// Canonical bytes the issuing clerk signs over. Domain-separated
+    /// by [`VOUCHER_DOMAIN`] so transfer signatures cannot be replayed
+    /// as voucher signatures. Length-prefixes variable-length fields
+    /// (envelope ciphertext, proof bytes) so the encoding is unique.
+    pub fn signing_payload(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            VOUCHER_DOMAIN.len()
+                + 32 + 32 + 32 + 32
+                + 8 + self.envelope.ciphertext.len()
+                + 8 + self.proof.bytes.len(),
+        );
+        out.extend_from_slice(VOUCHER_DOMAIN);
+        out.extend_from_slice(&self.amount_commit.0);
+        out.extend_from_slice(&self.envelope.ephemeral_pub.0);
+        out.extend_from_slice(&(self.envelope.ciphertext.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.envelope.ciphertext);
+        out.extend_from_slice(&self.state_root_before);
+        out.extend_from_slice(&self.state_root_after);
+        out.extend_from_slice(&(self.proof.bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.proof.bytes);
+        out
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum VoucherError {
     BadSignature,
     PublicInputMismatch,
     MalformedProof,
     StateRootMismatch,
+}
+
+#[cfg(all(test, feature = "signing"))]
+mod tests {
+    use super::*;
+    use crate::crypto::{Blinding, Keypair};
+
+    fn dummy_envelope() -> EncryptedEnvelope {
+        EncryptedEnvelope {
+            ephemeral_pub: AuthKey([7u8; 32]),
+            ciphertext: alloc::vec![1, 2, 3, 4],
+        }
+    }
+
+    #[test]
+    fn signed_voucher_round_trips() {
+        let issuer = Keypair::generate();
+        let amount_commit = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let v = Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [1u8; 32],
+            [2u8; 32],
+            ZkProof { bytes: alloc::vec![9; 16] },
+            &issuer.secret,
+        );
+        assert_eq!(v.verify_signature(&issuer.public), Ok(()));
+    }
+
+    #[test]
+    fn signature_rejects_other_issuer() {
+        let issuer = Keypair::generate();
+        let other = Keypair::generate();
+        let amount_commit = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let v = Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [1u8; 32],
+            [2u8; 32],
+            ZkProof::default(),
+            &issuer.secret,
+        );
+        assert_eq!(v.verify_signature(&other.public), Err(VoucherError::BadSignature));
+    }
+
+    #[test]
+    fn tampering_with_amount_invalidates_signature() {
+        let issuer = Keypair::generate();
+        let amount = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let mut v = Voucher::sign(
+            amount,
+            dummy_envelope(),
+            [1u8; 32],
+            [2u8; 32],
+            ZkProof::default(),
+            &issuer.secret,
+        );
+        // Mutate the amount commit; signature must no longer verify.
+        v.amount_commit = Amount::commit(101, &Blinding::random(&mut rand_core::OsRng));
+        assert_eq!(v.verify_signature(&issuer.public), Err(VoucherError::BadSignature));
+    }
 }

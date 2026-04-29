@@ -106,6 +106,7 @@ pub struct FullViewingKey {
 /// key derived via ECDH between a fresh ephemeral keypair and the
 /// recipient's viewing pubkey. The clerk decrypts on receipt and never
 /// persists the plaintext.
+#[derive(Clone)]
 pub struct EncryptedEnvelope {
     pub ephemeral_pub: AuthKey,
     pub ciphertext: alloc::vec::Vec<u8>,
