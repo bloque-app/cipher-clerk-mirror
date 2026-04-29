@@ -54,6 +54,10 @@ pub struct Transfer {
     pub user_data: [u8; 32],
 }
 
+/// Zeroed default — useful as a builder seed
+/// (`Transfer { id: ..., ..Transfer::default() }`) but the kernel
+/// will reject this directly with `IdMustNotBeZero`. Use
+/// [`Transfer::builder`] for valid construction.
 impl Default for Transfer {
     fn default() -> Self {
         Self {

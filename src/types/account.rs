@@ -44,6 +44,10 @@ pub struct Account {
     pub user_data: [u8; 32],
 }
 
+/// Zeroed default — useful as a builder seed (`Account::default().with_flags(...)`)
+/// but the kernel will reject this directly with `IdMustNotBeZero` /
+/// `JournalIdMustNotBeZero`. Use [`Account::open`] /
+/// [`Account::asset`] / [`Account::liability`] for valid construction.
 impl Default for Account {
     fn default() -> Self {
         Self {

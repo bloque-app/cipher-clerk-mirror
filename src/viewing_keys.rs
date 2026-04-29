@@ -210,7 +210,14 @@ impl EncryptedEnvelope {
 
         let (ct, tag) = self.ciphertext.split_at(PAYLOAD_LEN);
         let mac = Self::mac(&shared, &self.ephemeral_pub.0, ct);
-        // Constant-time compare. blake2b is not, but the comparison is
+        // Tag comparison: OR-fold across both arrays is constant-time
+        // for fixed-len inputs. The early-return on length mismatch
+        // above leaks length only — payload size is fixed at
+        // PAYLOAD_LEN + MAC_LEN, so an attacker observing length-
+        // dependent timing learns nothing. blake2b itself is *not*
+        // constant-time across platforms, which is acceptable for
+        // demo-grade AEAD but a real deployment should swap in a
+        // vetted AEAD (XChaCha20-Poly1305).
         // — and the inputs aren't secret-by-themselves at this point.
         let mut ok: u8 = 0;
         for (a, b) in mac.iter().zip(tag.iter()) {

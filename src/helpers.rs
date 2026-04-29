@@ -513,7 +513,13 @@ impl Oracle for MemOracle {
         Reveal { value: 0, blinding: Blinding::ZERO }
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        // No kernel codepath needs Merkle paths today; if a future
+        // codepath does, this panic will surface the omission loudly
+        // rather than silently verifying against an empty-root sentinel.
+        // For real Merkle proofs use `crate::merkle::SparseMerkleTree`
+        // alongside `MemLedger` and feed proofs through `Oracle` impls
+        // that actually source them.
+        panic!("MemOracle does not provide Merkle paths — use SparseMerkleTree directly");
     }
     fn next_blinding(&mut self) -> Blinding {
         Blinding::random(&mut rand_core::OsRng)

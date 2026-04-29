@@ -1,4 +1,4 @@
-//! Common imports for users of mini-clerk.
+//! Common imports for users of cipher-clerk.
 //!
 //! ```rust,ignore
 //! use cipher_clerk::prelude::*;
@@ -8,6 +8,13 @@
 //! traits, the `EventStatus` taxonomy, and (with `signing` feature)
 //! `Keypair` / `SecretKey`. Use `cipher_clerk::helpers::{MemLedger,
 //! MemOracle}` separately if you want the in-memory backends.
+//!
+//! When roadmap features are enabled, this prelude also re-exports
+//! the most-used types from each module (gated behind their feature):
+//! - `viewing-keys`: `SpendKey`, `IncomingViewingKey`, `EncryptedEnvelope`.
+//! - `voucher`: `Voucher`, `ZkProof`, `VoucherError`.
+//! - `notes`: `Note`, `Nullifier`, `NotePool`.
+//! - `settlement`: `SettlementClaim`.
 
 pub use crate::batch::TransferBatch;
 pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Iso4217};
@@ -25,3 +32,17 @@ pub use crate::crypto::{Keypair, SecretKey};
 
 #[cfg(feature = "signing")]
 pub use crate::types::transfer::TransferBuilder;
+
+// ----- roadmap-module re-exports -----
+
+#[cfg(feature = "viewing-keys")]
+pub use crate::viewing_keys::{EncryptedEnvelope, IncomingViewingKey, SpendKey};
+
+#[cfg(feature = "voucher")]
+pub use crate::voucher::{Voucher, VoucherError, ZkProof};
+
+#[cfg(feature = "notes")]
+pub use crate::notes::{Note, NotePool, Nullifier};
+
+#[cfg(feature = "settlement")]
+pub use crate::settlement::SettlementClaim;

@@ -52,7 +52,7 @@ pub fn prove_balance_at_least(
     let mut header = Vec::with_capacity(DOMAIN_BAL.len() + 16 + 1 + 8 + 32);
     header.extend_from_slice(DOMAIN_BAL);
     header.extend_from_slice(&account.0);
-    header.push(layer.as_index() as u8);
+    header.push(layer.as_byte());
     header.extend_from_slice(&threshold.to_le_bytes());
     header.extend_from_slice(&state_root);
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
@@ -79,7 +79,7 @@ pub fn verify_balance_at_least(
     let mut header = Vec::with_capacity(header_len);
     header.extend_from_slice(DOMAIN_BAL);
     header.extend_from_slice(&account.0);
-    header.push(layer.as_index() as u8);
+    header.push(layer.as_byte());
     header.extend_from_slice(&threshold.to_le_bytes());
     header.extend_from_slice(&state_root);
     if proof.bytes[..header_len] != header[..] {
