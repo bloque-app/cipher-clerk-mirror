@@ -64,6 +64,17 @@ enum Cmd {
         /// Plaintext amount. The CLI commits and hides it on write.
         amount: u64,
     },
+    /// Introduce new value into the ledger by funding an account from
+    /// the vault. Models real-world flows like fiat → stablecoin: the
+    /// clerk's asset reserve grows (vault dr+) and the customer's
+    /// liability balance grows (clerk now owes them that much).
+    /// Created automatically by `init` as account "vault".
+    Deposit {
+        /// Account to credit (must exist).
+        account: String,
+        /// Amount to deposit.
+        amount: u64,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -121,12 +132,20 @@ fn main() -> Result<()> {
             transfer(&mut state, &from, &to, amount)?;
             state.save(&args.path).context("save state")?;
         }
+        Cmd::Deposit { account, amount } => {
+            deposit(&mut state, &account, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
     }
     Ok(())
 }
+
+/// Reserved account name for the standing vault asset account.
+/// Created by `init` and used as the source side of `deposit`.
+const VAULT_NAME: &str = "vault";
 
 fn init(state: &mut State, code: u16) -> Result<()> {
     if state.journal_id.is_some() {
@@ -137,6 +156,27 @@ fn init(state: &mut State, code: u16) -> Result<()> {
     state.journal_id = Some(journal);
     state.registrar_secret = Some(registrar.secret);
     println!("initialized journal {} (code {})", hex::encode(journal.0), code);
+
+    // Standing vault: debit-normal asset account that backs deposits.
+    // Each deposit debits the vault (asset up — clerk now holds more
+    // reserves) and credits the target customer account (liability up
+    // — clerk now owes them more).
+    let vault_kp = Keypair::generate();
+    let vault = Account::asset(journal, vault_kp.public, /* USD */ 840, /* code */ 1);
+    let registrar_secret = state.registrar_secret.as_ref().unwrap();
+    let create = CreateAccount::signed(vault.clone(), registrar_secret);
+    let results = cipher_clerk::apply_account_creations(
+        &mut state.ledger,
+        &[create],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected vault creation: {:?}", results[0].status);
+    }
+    state.names.insert(VAULT_NAME.to_string(), vault.id);
+    state.secrets.insert(vault.id.0, vault_kp.secret);
+    println!("created standing vault account `{VAULT_NAME}` ({})", hex::encode(vault.id.0));
     Ok(())
 }
 
@@ -150,6 +190,9 @@ fn account_create(
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
+    if name == VAULT_NAME {
+        bail!("`{VAULT_NAME}` is reserved for the standing vault account");
+    }
     if state.names.contains_key(name) {
         bail!("account named `{name}` already exists");
     }
@@ -213,6 +256,42 @@ fn transfer(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> 
     }
     println!(
         "transferred {amount} from `{from}` to `{to}` (transfer {}, ts {})",
+        hex::encode(transfer_id.0),
+        r.timestamp,
+    );
+    Ok(())
+}
+
+fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
+    if account == VAULT_NAME {
+        bail!("cannot deposit into the vault itself");
+    }
+    let vault = state.account_by_name(VAULT_NAME)?.clone();
+    let target = state.account_by_name(account)?.clone();
+    let vault_secret = state
+        .secrets
+        .get(&vault.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for the vault account"))?
+        .clone();
+
+    let amt = state.oracle.commit(amount);
+    let t = Transfer::builder(journal)
+        .debit(&vault, Layer::Settled, amt)
+        .credit(&target, Layer::Settled, amt)
+        .signed_with(&[(&vault, &vault_secret)]);
+    let transfer_id = t.id;
+
+    let batch = TransferBatch::new().push(t);
+    let results = batch.apply(&mut state.ledger, &mut state.oracle, timestamp_seed());
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!("kernel rejected deposit: {:?}", r.status);
+    }
+    println!(
+        "deposited {amount} → `{account}` (transfer {}, ts {})",
         hex::encode(transfer_id.0),
         r.timestamp,
     );
