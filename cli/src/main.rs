@@ -1,0 +1,299 @@
+//! CipherClerk CLI showcase.
+//!
+//! Walks through bootstrapping a journal, creating accounts, posting
+//! transfers with hidden amounts, and reading balances + paginated
+//! history — all backed by CSV files on disk.
+//!
+//! ```text
+//!   cipherclerk init
+//!   cipherclerk account create alice --kind asset --code 100
+//!   cipherclerk account create bob   --kind liability --code 200
+//!   cipherclerk transfer alice bob 100
+//!   cipherclerk balance alice
+//!   cipherclerk history alice --limit 20
+//!   cipherclerk list
+//! ```
+
+mod state;
+
+use std::path::PathBuf;
+
+use anyhow::{anyhow, bail, Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+
+use cipher_clerk::prelude::*;
+use state::State;
+
+#[derive(Parser)]
+#[command(
+    name = "cipherclerk",
+    version,
+    about = "Confidential double-entry ledger CLI showcase"
+)]
+struct Cli {
+    /// Path to the ledger directory (created on first use).
+    #[arg(short, long, default_value = "./ledger")]
+    path: PathBuf,
+
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Bootstrap a fresh journal in the ledger directory.
+    Init {
+        /// Application-defined journal code (e.g. tenant id).
+        #[arg(long, default_value_t = 1)]
+        code: u16,
+    },
+    /// Account-management subcommands.
+    #[command(subcommand)]
+    Account(AccountCmd),
+    /// Apply a transfer from one account to another.
+    ///
+    /// Semantics: debits `from`, credits `to`. For two customer-style
+    /// liability accounts (the default), this means `from`'s balance
+    /// decreases and `to`'s increases — the natural consumer-banking
+    /// flow. The kernel requires the debited account holder to sign.
+    Transfer {
+        /// Account name being debited (must exist).
+        from: String,
+        /// Account name being credited (must exist).
+        to: String,
+        /// Plaintext amount. The CLI commits and hides it on write.
+        amount: u64,
+    },
+    /// Show the current balance for an account.
+    Balance {
+        name: String,
+    },
+    /// Page through transfer history for an account, newest first.
+    History {
+        name: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// List every account in the journal.
+    List,
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    /// Create a new account in the journal.
+    ///
+    /// Defaults to `liability` — the standard bank-customer pattern,
+    /// where the account holds money the clerk owes its user. Pick
+    /// `asset` for vault-style accounts (clerk's reserves, escrows).
+    Create {
+        name: String,
+        #[arg(long, value_enum, default_value_t = AccountKind::Liability)]
+        kind: AccountKind,
+        /// Application-defined account-type code.
+        #[arg(long, default_value_t = 100)]
+        code: u16,
+        /// Currency / sub-ledger tag (e.g. ISO 4217: 840 = USD).
+        #[arg(long, default_value_t = 840)]
+        currency: u32,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AccountKind {
+    Asset,
+    Liability,
+}
+
+fn main() -> Result<()> {
+    let args = Cli::parse();
+    let mut state = State::load(&args.path).context("load state")?;
+
+    match args.cmd {
+        Cmd::Init { code } => {
+            init(&mut state, code)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Account(AccountCmd::Create { name, kind, code, currency }) => {
+            account_create(&mut state, &name, kind, code, currency)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Transfer { from, to, amount } => {
+            transfer(&mut state, &from, &to, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::Balance { name } => show_balance(&state, &name)?,
+        Cmd::History { name, limit } => show_history(&state, &name, limit)?,
+        Cmd::List => list_accounts(&state)?,
+    }
+    Ok(())
+}
+
+fn init(state: &mut State, code: u16) -> Result<()> {
+    if state.journal_id.is_some() {
+        bail!("ledger already initialized; delete the directory to start over");
+    }
+    let registrar = Keypair::generate();
+    let journal = state.ledger.bootstrap_journal(registrar.public, code);
+    state.journal_id = Some(journal);
+    state.registrar_secret = Some(registrar.secret);
+    println!("initialized journal {} (code {})", hex::encode(journal.0), code);
+    Ok(())
+}
+
+fn account_create(
+    state: &mut State,
+    name: &str,
+    kind: AccountKind,
+    code: u16,
+    currency: u32,
+) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
+    if state.names.contains_key(name) {
+        bail!("account named `{name}` already exists");
+    }
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing — re-init"))?;
+    let kp = Keypair::generate();
+    let account = match kind {
+        AccountKind::Asset => Account::asset(journal, kp.public, currency, code),
+        AccountKind::Liability => Account::liability(journal, kp.public, currency, code),
+    };
+    let create = CreateAccount::signed(account.clone(), registrar);
+    let results = cipher_clerk::apply_account_creations(
+        &mut state.ledger,
+        &[create],
+        &mut state.oracle,
+        timestamp_seed(),
+    );
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected account creation: {:?}", results[0].status);
+    }
+    state.names.insert(name.to_string(), account.id);
+    state.secrets.insert(account.id.0, kp.secret);
+    println!(
+        "created {} `{}` ({} {} code={} currency={})",
+        match kind { AccountKind::Asset => "asset", AccountKind::Liability => "liability" },
+        name,
+        hex::encode(account.id.0),
+        match kind { AccountKind::Asset => "Dr-normal", AccountKind::Liability => "Cr-normal" },
+        code,
+        currency,
+    );
+    Ok(())
+}
+
+fn transfer(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let to_acc = state.account_by_name(to)?.clone();
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+
+    let amt = state.oracle.commit(amount);
+    let t = Transfer::builder(journal)
+        .debit(&from_acc, Layer::Settled, amt)
+        .credit(&to_acc, Layer::Settled, amt)
+        .signed_with(&[(&from_acc, &from_secret)]);
+    let transfer_id = t.id;
+
+    let batch = TransferBatch::new().push(t);
+    let results = batch.apply(&mut state.ledger, &mut state.oracle, timestamp_seed());
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!("kernel rejected transfer: {:?}", r.status);
+    }
+    println!(
+        "transferred {amount} from `{from}` to `{to}` (transfer {}, ts {})",
+        hex::encode(transfer_id.0),
+        r.timestamp,
+    );
+    Ok(())
+}
+
+fn show_balance(state: &State, name: &str) -> Result<()> {
+    let account = state.account_by_name(name)?;
+    let value = state.balance_value(account)?;
+    let kind = match account.normal_balance {
+        Direction::Debit => "asset",
+        Direction::Credit => "liability",
+    };
+    println!("{name}: {value}  ({kind}, currency {})", account.ledger);
+    Ok(())
+}
+
+fn show_history(state: &State, name: &str, limit: usize) -> Result<()> {
+    let account = state.account_by_name(name)?;
+    let page = state.ledger.account_history(&account.id, None, limit);
+    if page.transfers.is_empty() {
+        println!("{name}: no transfers yet");
+        return Ok(());
+    }
+    println!("{:<12} {:<14} {:<10} {:<10} {:>10}", "TRANSFER", "TIMESTAMP", "FROM", "TO", "VALUE");
+    for transfer in &page.transfers {
+        let mut from = "?".to_string();
+        let mut to = "?".to_string();
+        let mut value: u64 = 0;
+        for entry in &transfer.entries {
+            let n = state.name_by_id(&entry.account_id).unwrap_or("?").to_string();
+            match entry.direction {
+                Direction::Debit => from = n,
+                Direction::Credit => to = n,
+            }
+            if let Some((v, _)) = state.oracle.openings.get(&entry.amount.0) {
+                value = *v;
+            }
+        }
+        let id_short = &hex::encode(transfer.id.0)[..12];
+        println!("{:<12} {:<14} {:<10} {:<10} {:>10}", id_short, transfer.timestamp, from, to, value);
+    }
+    if page.next_cursor.is_some() {
+        println!("\n... more results — increase --limit to see them");
+    }
+    Ok(())
+}
+
+fn list_accounts(state: &State) -> Result<()> {
+    if state.names.is_empty() {
+        println!("no accounts");
+        return Ok(());
+    }
+    println!("{:<16} {:<14} {:<8} {:<10} {:>10}", "NAME", "ID", "KIND", "CURRENCY", "BALANCE");
+    for (name, id) in &state.names {
+        let account = state.ledger.accounts.get(&id.0).expect("name index → ledger");
+        let value = state.balance_value(account).unwrap_or(0);
+        let kind = match account.normal_balance {
+            Direction::Debit => "asset",
+            Direction::Credit => "liability",
+        };
+        println!(
+            "{:<16} {:<14} {:<8} {:<10} {:>10}",
+            name,
+            &hex::encode(id.0)[..12],
+            kind,
+            account.ledger,
+            value,
+        );
+    }
+    Ok(())
+}
+
+/// Real systems read a wall-clock ms timestamp; for the demo we step
+/// from a fixed epoch using a counter file in the ledger dir would be
+/// fine, but a single-shot CLI invocation can't share state between
+/// commands. So we just use the current time in ms; the kernel still
+/// stamps strictly-monotonic per-event timestamps internally.
+fn timestamp_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1)
+}

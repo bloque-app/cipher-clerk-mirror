@@ -5,6 +5,9 @@ edition = "2024"
 license = "Apache-2.0 OR MIT"
 description = "CipherClerk — confidential double-entry ledger core for no_std VMs and zkVMs"
 
+[workspace]
+members = ["cli"]
+
 [features]
 default = []
 # Off-VM helpers: signing, commitment generation, hash-to-curve. Pulls in rand.

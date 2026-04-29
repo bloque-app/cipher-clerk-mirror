@@ -117,6 +117,14 @@ impl SecretKey {
         DalekScalar::from_canonical_bytes(b).into_option().map(Self)
     }
 
+    /// Canonical 32-byte serialization. Used by wallets / keystores to
+    /// persist or transport the secret. Drop on the returned array
+    /// won't zeroize, so the caller is responsible for handling it
+    /// carefully (encrypt at rest, zeroize after use).
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.0.to_bytes()
+    }
+
     /// The matching public key.
     pub fn public_key(&self) -> AuthKey {
         let p = (&self.0 * RISTRETTO_BASEPOINT_TABLE).compress();
