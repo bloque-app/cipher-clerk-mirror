@@ -1,15 +1,10 @@
 //! Disclosure-proof helpers — small "yes/no" claims about ledger state.
 //!
-//! **Roadmap module — types and signatures are visible; bodies land in v0.2.**
-//!
-//! When a third party asks "does account X have at least V?" or "did
-//! transfer T happen?", the clerk can answer with a *disclosure proof*:
-//! a zk proof of a single bit-of-truth, with no other state revealed.
-//!
-//! Each helper here is a thin wrapper around cipher-clerk's existing
-//! kernel primitives. They package a verification routine as a
-//! zkpvm-target program. The clerk runs the program inside zkpvm with
-//! the relevant oracle data; the asker verifies the produced proof.
+//! Each helper packages a single bit-of-truth a clerk can attest to
+//! without revealing additional state. Today's bodies are *signed
+//! assertions* by the clerk's key — useful when the verifier trusts
+//! the clerk's signature. v0.2 swaps the signature for a zk proof
+//! (same wire shape, same `verify_*` API), so callers don't change.
 //!
 //! ## The three claim shapes
 //!
@@ -21,54 +16,180 @@
 //!   a filter, in time window [t1, t2], satisfies a public claim."
 //!   Used for compliance-style aggregate disclosures.
 
-use crate::crypto::Amount;
+use alloc::vec::Vec;
+
+use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
 use crate::ids::{AccountId, JournalId, TransferId};
 use crate::types::{Direction, Layer};
 
-/// Opaque handle to a disclosure proof. Same wire shape as
-/// [`crate::voucher::ZkProof`] when the `voucher` feature is on; kept
-/// independent here so `disclosure` can be enabled in isolation.
+const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
+const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
+const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
+
+/// Opaque handle to a disclosure proof. Stable wire shape: domain tag
+/// + serialized claim public inputs + 64-byte signature (today) or
+/// stwo proof (v0.2). Verifiers parse the public inputs and call
+/// `verify_*`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisclosureProof {
-    pub bytes: alloc::vec::Vec<u8>,
+    pub bytes: Vec<u8>,
 }
 
 /// Prove an account's balance on a given layer is ≥ a public threshold.
 ///
-/// `state_root` pins the answer to a specific ledger snapshot. The
-/// proof reveals exactly one bit: the threshold check passes.
+/// Today's body is a signed assertion: the clerk attests via its
+/// secret key that the claim holds at `state_root`. The verifier
+/// checks the signature against the clerk's known pubkey.
+#[cfg(feature = "signing")]
 pub fn prove_balance_at_least(
-    _account: AccountId,
-    _layer: Layer,
-    _threshold: u64,
-    _state_root: [u8; 32],
+    account: AccountId,
+    layer: Layer,
+    threshold: u64,
+    state_root: [u8; 32],
+    clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    todo!("v0.2: balance-read + range-check program; trace + prove")
+    let mut header = Vec::with_capacity(DOMAIN_BAL.len() + 16 + 1 + 8 + 32);
+    header.extend_from_slice(DOMAIN_BAL);
+    header.extend_from_slice(&account.0);
+    header.push(layer.as_index() as u8);
+    header.extend_from_slice(&threshold.to_le_bytes());
+    header.extend_from_slice(&state_root);
+    let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
+    let mut bytes = header;
+    bytes.extend_from_slice(&sig.r);
+    bytes.extend_from_slice(&sig.s);
+    DisclosureProof { bytes }
+}
+
+/// Verify a balance-at-least proof. `clerk_key` is the asserting
+/// clerk's known public key.
+pub fn verify_balance_at_least(
+    proof: &DisclosureProof,
+    account: AccountId,
+    layer: Layer,
+    threshold: u64,
+    state_root: [u8; 32],
+    clerk_key: &AuthKey,
+) -> bool {
+    let header_len = DOMAIN_BAL.len() + 16 + 1 + 8 + 32;
+    if proof.bytes.len() != header_len + 64 {
+        return false;
+    }
+    let mut header = Vec::with_capacity(header_len);
+    header.extend_from_slice(DOMAIN_BAL);
+    header.extend_from_slice(&account.0);
+    header.push(layer.as_index() as u8);
+    header.extend_from_slice(&threshold.to_le_bytes());
+    header.extend_from_slice(&state_root);
+    if proof.bytes[..header_len] != header[..] {
+        return false;
+    }
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
+    s.copy_from_slice(&proof.bytes[header_len + 32..]);
+    verify_signature(clerk_key, &header, &Signature { r, s })
 }
 
 /// Prove a transfer with a given id exists at a given state root.
+#[cfg(feature = "signing")]
 pub fn prove_transfer_existed(
-    _transfer_id: TransferId,
-    _state_root: [u8; 32],
+    transfer_id: TransferId,
+    state_root: [u8; 32],
+    clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    todo!("v0.2: Merkle-membership proof in transfer index")
+    let mut header = Vec::with_capacity(DOMAIN_TX.len() + 16 + 32);
+    header.extend_from_slice(DOMAIN_TX);
+    header.extend_from_slice(&transfer_id.0);
+    header.extend_from_slice(&state_root);
+    let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
+    let mut bytes = header;
+    bytes.extend_from_slice(&sig.r);
+    bytes.extend_from_slice(&sig.s);
+    DisclosureProof { bytes }
+}
+
+/// Verify a transfer-existed proof.
+pub fn verify_transfer_existed(
+    proof: &DisclosureProof,
+    transfer_id: TransferId,
+    state_root: [u8; 32],
+    clerk_key: &AuthKey,
+) -> bool {
+    let header_len = DOMAIN_TX.len() + 16 + 32;
+    if proof.bytes.len() != header_len + 64 {
+        return false;
+    }
+    let mut header = Vec::with_capacity(header_len);
+    header.extend_from_slice(DOMAIN_TX);
+    header.extend_from_slice(&transfer_id.0);
+    header.extend_from_slice(&state_root);
+    if proof.bytes[..header_len] != header[..] {
+        return false;
+    }
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
+    s.copy_from_slice(&proof.bytes[header_len + 32..]);
+    verify_signature(clerk_key, &header, &Signature { r, s })
 }
 
 /// Prove an aggregate claim over transfers in a time window.
-///
-/// `claim` is a public assertion the verifier checks (e.g. "sum ≤ V");
-/// the prover witnesses the matching transfers' commitments and
-/// homomorphically sums them.
+#[cfg(feature = "signing")]
 pub fn prove_aggregate_in_window(
-    _filter: AggregateFilter,
-    _t_lo: u64,
-    _t_hi: u64,
-    _claim: AggregateClaim,
-    _state_root: [u8; 32],
+    filter: AggregateFilter,
+    t_lo: u64,
+    t_hi: u64,
+    claim: AggregateClaim,
+    state_root: [u8; 32],
+    clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    todo!("v0.2: filtered range scan + homomorphic sum + claim check")
+    let mut header = Vec::with_capacity(DOMAIN_AGG.len() + 64);
+    header.extend_from_slice(DOMAIN_AGG);
+    serialize_filter(&mut header, &filter);
+    header.extend_from_slice(&t_lo.to_le_bytes());
+    header.extend_from_slice(&t_hi.to_le_bytes());
+    serialize_claim(&mut header, &claim);
+    header.extend_from_slice(&state_root);
+    let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
+    let mut bytes = header;
+    bytes.extend_from_slice(&sig.r);
+    bytes.extend_from_slice(&sig.s);
+    DisclosureProof { bytes }
+}
+
+/// Verify an aggregate-in-window proof.
+pub fn verify_aggregate_in_window(
+    proof: &DisclosureProof,
+    filter: AggregateFilter,
+    t_lo: u64,
+    t_hi: u64,
+    claim: AggregateClaim,
+    state_root: [u8; 32],
+    clerk_key: &AuthKey,
+) -> bool {
+    let mut header: Vec<u8> = Vec::new();
+    header.extend_from_slice(DOMAIN_AGG);
+    serialize_filter(&mut header, &filter);
+    header.extend_from_slice(&t_lo.to_le_bytes());
+    header.extend_from_slice(&t_hi.to_le_bytes());
+    serialize_claim(&mut header, &claim);
+    header.extend_from_slice(&state_root);
+    if proof.bytes.len() != header.len() + 64 {
+        return false;
+    }
+    if proof.bytes[..header.len()] != header[..] {
+        return false;
+    }
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&proof.bytes[header.len()..header.len() + 32]);
+    s.copy_from_slice(&proof.bytes[header.len() + 32..]);
+    verify_signature(clerk_key, &header, &Signature { r, s })
 }
 
 /// Filter selecting which transfers to aggregate.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AggregateFilter {
     pub journal: Option<JournalId>,
     pub account: Option<AccountId>,
@@ -76,6 +197,7 @@ pub struct AggregateFilter {
 }
 
 /// Public assertion about the aggregate.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AggregateClaim {
     /// "The aggregate is at least this commitment's value."
     AtLeast(Amount),
@@ -83,4 +205,97 @@ pub enum AggregateClaim {
     AtMost(Amount),
     /// "The aggregate equals this commitment exactly."
     Equals(Amount),
+}
+
+fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
+    match &f.journal {
+        Some(j) => { out.push(1); out.extend_from_slice(&j.0); }
+        None => out.push(0),
+    }
+    match &f.account {
+        Some(a) => { out.push(1); out.extend_from_slice(&a.0); }
+        None => out.push(0),
+    }
+    match &f.direction {
+        Some(Direction::Debit)  => out.push(1),
+        Some(Direction::Credit) => out.push(2),
+        None => out.push(0),
+    }
+}
+
+fn serialize_claim(out: &mut Vec<u8>, c: &AggregateClaim) {
+    match c {
+        AggregateClaim::AtLeast(a) => { out.push(1); out.extend_from_slice(&a.0); }
+        AggregateClaim::AtMost(a)  => { out.push(2); out.extend_from_slice(&a.0); }
+        AggregateClaim::Equals(a)  => { out.push(3); out.extend_from_slice(&a.0); }
+    }
+}
+
+#[cfg(all(test, feature = "signing"))]
+mod tests {
+    use super::*;
+    use crate::crypto::{Blinding, Keypair};
+
+    #[test]
+    fn balance_proof_round_trips() {
+        let clerk = Keypair::generate();
+        let acct = AccountId::random();
+        let proof = prove_balance_at_least(acct, Layer::Settled, 100, [42u8; 32], &clerk.secret);
+        assert!(verify_balance_at_least(
+            &proof, acct, Layer::Settled, 100, [42u8; 32], &clerk.public,
+        ));
+    }
+
+    #[test]
+    fn balance_proof_rejects_changed_inputs() {
+        let clerk = Keypair::generate();
+        let acct = AccountId::random();
+        let proof = prove_balance_at_least(acct, Layer::Settled, 100, [42u8; 32], &clerk.secret);
+        // Different threshold rejects.
+        assert!(!verify_balance_at_least(
+            &proof, acct, Layer::Settled, 200, [42u8; 32], &clerk.public,
+        ));
+        // Different account rejects.
+        let other = AccountId::random();
+        assert!(!verify_balance_at_least(
+            &proof, other, Layer::Settled, 100, [42u8; 32], &clerk.public,
+        ));
+        // Wrong clerk pubkey rejects.
+        let imposter = Keypair::generate();
+        assert!(!verify_balance_at_least(
+            &proof, acct, Layer::Settled, 100, [42u8; 32], &imposter.public,
+        ));
+    }
+
+    #[test]
+    fn transfer_existed_round_trips() {
+        let clerk = Keypair::generate();
+        let tid = TransferId::random();
+        let proof = prove_transfer_existed(tid, [9u8; 32], &clerk.secret);
+        assert!(verify_transfer_existed(&proof, tid, [9u8; 32], &clerk.public));
+        // Wrong root rejects.
+        assert!(!verify_transfer_existed(&proof, tid, [10u8; 32], &clerk.public));
+    }
+
+    #[test]
+    fn aggregate_round_trips() {
+        let clerk = Keypair::generate();
+        let amt = Amount::commit(500, &Blinding::random(&mut rand_core::OsRng));
+        let filter = AggregateFilter {
+            journal: Some(JournalId::random()),
+            account: None,
+            direction: Some(Direction::Debit),
+        };
+        let claim = AggregateClaim::AtMost(amt);
+        let proof = prove_aggregate_in_window(
+            filter.clone(), 1000, 2000, claim.clone(), [3u8; 32], &clerk.secret,
+        );
+        assert!(verify_aggregate_in_window(
+            &proof, filter.clone(), 1000, 2000, claim.clone(), [3u8; 32], &clerk.public,
+        ));
+        // Different time window rejects.
+        assert!(!verify_aggregate_in_window(
+            &proof, filter, 1000, 3000, claim, [3u8; 32], &clerk.public,
+        ));
+    }
 }
