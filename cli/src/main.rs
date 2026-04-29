@@ -282,6 +282,10 @@ enum Cmd {
     VoucherInspect {
         path: PathBuf,
     },
+    /// Print the current ledger Merkle root (a deterministic
+    /// blake2b commitment over all accounts + transfers + journals).
+    /// Useful for sanity-checking voucher state-anchor fields.
+    StateRoot,
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -423,6 +427,7 @@ fn main() -> Result<()> {
         }
         Cmd::NotesList => notes_list(&state)?,
         Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
+        Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
