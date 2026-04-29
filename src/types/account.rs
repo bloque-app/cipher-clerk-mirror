@@ -1,5 +1,8 @@
 use rkyv::{Archive, Deserialize, Serialize};
 
+use crate::conventions::{AccountCode, Currency};
+#[cfg(feature = "signing")]
+use crate::conventions::AccountKind;
 use crate::crypto::{Amount, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
@@ -62,20 +65,24 @@ impl Account {
     /// Construct a fresh account with zero balances, no flags, and no
     /// timestamp (the kernel stamps it on accept). Call `.with_flags(...)`
     /// to add account-level flags before submitting.
+    ///
+    /// `ledger` and `code` accept anything implementing the `Currency`
+    /// / `AccountCode` traits — `u32` / `u16` literals work, as do
+    /// typed enums like `Iso4217::USD` or your own `MyAssets::Usdc`.
     pub fn new(
         id: AccountId,
         journal_id: JournalId,
         auth_key: AuthKey,
-        ledger: u32,
-        code: u16,
+        ledger: impl Currency,
+        code: impl AccountCode,
         normal_balance: Direction,
     ) -> Self {
         Self {
             id,
             journal_id,
             auth_key,
-            ledger,
-            code,
+            ledger: ledger.as_ledger_id(),
+            code: code.as_code(),
             flags: AccountFlags::NONE,
             normal_balance,
             balances: [BalancePair::ZERO; Layer::COUNT],
@@ -94,17 +101,50 @@ impl Account {
         self
     }
 
+    /// Open a fresh account from an [`AccountKind`]. The kind picks
+    /// the kernel-level `normal_balance` direction; typed `Currency`
+    /// and `AccountCode` arguments give you human-readable currencies
+    /// and account codes. Available with the `signing` feature so
+    /// `AccountId::random()` can draw from OsRng.
+    #[cfg(feature = "signing")]
+    pub fn open(
+        kind: AccountKind,
+        journal_id: JournalId,
+        auth_key: AuthKey,
+        ledger: impl Currency,
+        code: impl AccountCode,
+    ) -> Self {
+        Self::new(
+            crate::ids::AccountId::random(),
+            journal_id,
+            auth_key,
+            ledger,
+            code,
+            kind.normal_balance(),
+        )
+    }
+
     /// Convenience: an asset account (debit-normal). Equivalent to
-    /// `Account::new(..., Direction::Debit)`. Available with the
+    /// `Account::open(AccountKind::Asset, ...)`. Available with the
     /// `signing` feature so the auto-generated `id` can use OsRng.
     #[cfg(feature = "signing")]
-    pub fn asset(journal_id: JournalId, auth_key: AuthKey, ledger: u32, code: u16) -> Self {
+    pub fn asset(
+        journal_id: JournalId,
+        auth_key: AuthKey,
+        ledger: impl Currency,
+        code: impl AccountCode,
+    ) -> Self {
         Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Debit)
     }
 
     /// Convenience: a liability or equity account (credit-normal).
     #[cfg(feature = "signing")]
-    pub fn liability(journal_id: JournalId, auth_key: AuthKey, ledger: u32, code: u16) -> Self {
+    pub fn liability(
+        journal_id: JournalId,
+        auth_key: AuthKey,
+        ledger: impl Currency,
+        code: impl AccountCode,
+    ) -> Self {
         Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Credit)
     }
 

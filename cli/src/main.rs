@@ -24,6 +24,29 @@ use clap::{Parser, Subcommand, ValueEnum};
 use cipher_clerk::prelude::*;
 use state::State;
 
+/// Local CLI mirror of `AccountKind` for clap's ValueEnum derive.
+/// Shipped at the CLI layer so we don't put a clap dep on the lib.
+#[derive(Clone, Copy, ValueEnum)]
+enum CliKind {
+    Asset,
+    Liability,
+    Equity,
+    Revenue,
+    Expense,
+}
+
+impl From<CliKind> for AccountKind {
+    fn from(c: CliKind) -> Self {
+        match c {
+            CliKind::Asset     => AccountKind::Asset,
+            CliKind::Liability => AccountKind::Liability,
+            CliKind::Equity    => AccountKind::Equity,
+            CliKind::Revenue   => AccountKind::Revenue,
+            CliKind::Expense   => AccountKind::Expense,
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "cipherclerk",
@@ -98,21 +121,19 @@ enum AccountCmd {
     /// `asset` for vault-style accounts (clerk's reserves, escrows).
     Create {
         name: String,
-        #[arg(long, value_enum, default_value_t = AccountKind::Liability)]
-        kind: AccountKind,
-        /// Application-defined account-type code.
+        #[arg(long, value_enum, default_value_t = CliKind::Liability)]
+        kind: CliKind,
+        /// Application-defined account-type code (kernel does not
+        /// interpret it). Defaults to BankCode::Checking (100).
         #[arg(long, default_value_t = 100)]
         code: u16,
-        /// Currency / sub-ledger tag (e.g. ISO 4217: 840 = USD).
+        /// Currency / sub-ledger tag — ISO 4217 for fiat (e.g.
+        /// 840 = USD, 978 = EUR), pick a higher namespace for crypto
+        /// or your own assets. Two accounts with different currency
+        /// values cannot transact directly.
         #[arg(long, default_value_t = 840)]
         currency: u32,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum AccountKind {
-    Asset,
-    Liability,
 }
 
 fn main() -> Result<()> {
@@ -162,7 +183,13 @@ fn init(state: &mut State, code: u16) -> Result<()> {
     // reserves) and credits the target customer account (liability up
     // — clerk now owes them more).
     let vault_kp = Keypair::generate();
-    let vault = Account::asset(journal, vault_kp.public, /* USD */ 840, /* code */ 1);
+    let vault = Account::open(
+        AccountKind::Asset,
+        journal,
+        vault_kp.public,
+        Iso4217::USD,
+        BankCode::Vault,
+    );
     let registrar_secret = state.registrar_secret.as_ref().unwrap();
     let create = CreateAccount::signed(vault.clone(), registrar_secret);
     let results = cipher_clerk::apply_account_creations(
@@ -183,7 +210,7 @@ fn init(state: &mut State, code: u16) -> Result<()> {
 fn account_create(
     state: &mut State,
     name: &str,
-    kind: AccountKind,
+    kind: CliKind,
     code: u16,
     currency: u32,
 ) -> Result<()> {
@@ -201,10 +228,8 @@ fn account_create(
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing — re-init"))?;
     let kp = Keypair::generate();
-    let account = match kind {
-        AccountKind::Asset => Account::asset(journal, kp.public, currency, code),
-        AccountKind::Liability => Account::liability(journal, kp.public, currency, code),
-    };
+    let kind: AccountKind = kind.into();
+    let account = Account::open(kind, journal, kp.public, currency, code);
     let create = CreateAccount::signed(account.clone(), registrar);
     let results = cipher_clerk::apply_account_creations(
         &mut state.ledger,
@@ -217,14 +242,12 @@ fn account_create(
     }
     state.names.insert(name.to_string(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
+    let currency_label = Iso4217::from_ledger_id(currency)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| format!("ledger={currency}"));
     println!(
-        "created {} `{}` ({} {} code={} currency={})",
-        match kind { AccountKind::Asset => "asset", AccountKind::Liability => "liability" },
-        name,
+        "created {kind:?} `{name}` ({}, {currency_label}, code={code})",
         hex::encode(account.id.0),
-        match kind { AccountKind::Asset => "Dr-normal", AccountKind::Liability => "Cr-normal" },
-        code,
-        currency,
     );
     Ok(())
 }
@@ -345,7 +368,7 @@ fn list_accounts(state: &State) -> Result<()> {
         println!("no accounts");
         return Ok(());
     }
-    println!("{:<16} {:<14} {:<8} {:<10} {:>10}", "NAME", "ID", "KIND", "CURRENCY", "BALANCE");
+    println!("{:<16} {:<14} {:<10} {:<10} {:>10}", "NAME", "ID", "KIND", "CURRENCY", "BALANCE");
     for (name, id) in &state.names {
         let account = state.ledger.accounts.get(&id.0).expect("name index → ledger");
         let value = state.balance_value(account).unwrap_or(0);
@@ -353,12 +376,15 @@ fn list_accounts(state: &State) -> Result<()> {
             Direction::Debit => "asset",
             Direction::Credit => "liability",
         };
+        let currency = Iso4217::from_ledger_id(account.ledger)
+            .map(|c| format!("{c:?}"))
+            .unwrap_or_else(|| account.ledger.to_string());
         println!(
-            "{:<16} {:<14} {:<8} {:<10} {:>10}",
+            "{:<16} {:<14} {:<10} {:<10} {:>10}",
             name,
             &hex::encode(id.0)[..12],
             kind,
-            account.ledger,
+            currency,
             value,
         );
     }
