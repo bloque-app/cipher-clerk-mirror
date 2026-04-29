@@ -118,6 +118,20 @@ point exactly, because both clerks reference the same voucher amount
 commitments (so blindings line up automatically). When the v0.2 zkVM
 lands, this becomes the on-chain settlement check.
 
+### One-shot demo
+
+`examples/demo.sh` walks two clerks through every CLI feature in one
+script — init / accounts / deposit / transfer / solvency rejection /
+pending-post / multi-currency exchange / cross-clerk send-receive /
+settlement reconcile / disclosure prove-verify / note seal-open.
+
+```sh
+bash examples/demo.sh
+```
+
+Scratch state lives under `/tmp/cipherclerk-demo/`; cleaned and
+recreated on each run.
+
 ### Other CLI surface
 
 - `pending` / `post` / `void` — two-phase transfers (kernel's

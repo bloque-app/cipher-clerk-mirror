@@ -24,7 +24,7 @@ use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::error::EventResult;
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
-use crate::types::flags::{AccountFlags, Direction};
+use crate::types::flags::{AccountFlags, Direction, Layer, TransferFlags};
 use crate::types::{Account, Entry, Journal, Transfer};
 
 /// One row in an account's transfer history. Sorted ascending by
@@ -110,8 +110,8 @@ impl MemLedger {
             }
 
             // Walk history to derive current per-side openings.
-            let mut dr_v: u128 = 0;
-            let mut cr_v: u128 = 0;
+            let mut dr_v: i128 = 0;
+            let mut cr_v: i128 = 0;
             let mut dr_b: Scalar = Scalar::ZERO;
             let mut cr_b: Scalar = Scalar::ZERO;
             let mut bail = false;
@@ -130,12 +130,54 @@ impl MemLedger {
                             None => { bail = true; break; }
                         };
                         match e.direction {
-                            Direction::Debit  => { dr_v += v as u128; dr_b += s; }
-                            Direction::Credit => { cr_v += v as u128; cr_b += s; }
+                            Direction::Debit  => { dr_v += v as i128; dr_b += s; }
+                            Direction::Credit => { cr_v += v as i128; cr_b += s; }
                         }
                     } else {
                         bail = true;
                         break;
+                    }
+                }
+                if bail { break; }
+            }
+            if bail { continue; }
+
+            // Account for kernel-internal auto-derived effects of any
+            // POST_PENDING_TRANSFER / VOID_PENDING_TRANSFER touching
+            // this account. Both kinds RELEASE the pending entries
+            // (subtract from Pending layer); POST also adds them to
+            // Settled.
+            let settled_idx = Layer::Settled.as_index();
+            let pending_idx = Layer::Pending.as_index();
+            for t in self.transfers.values() {
+                let is_post = t.flags.contains(TransferFlags::POST_PENDING_TRANSFER);
+                let is_void = t.flags.contains(TransferFlags::VOID_PENDING_TRANSFER);
+                if !is_post && !is_void { continue; }
+                let pending_id = match t.pending_id { Some(p) => p, None => continue };
+                let pending = match self.transfers.get(&pending_id.0) { Some(p) => p, None => continue };
+                for e in &pending.entries {
+                    if e.account_id.0 != acct_bytes { continue; }
+                    let (v, b) = match oracle.openings.get(&e.amount.0).copied() {
+                        Some(o) => o,
+                        None => { bail = true; break; }
+                    };
+                    let s = match Scalar::from_canonical_bytes(b.0).into_option() {
+                        Some(s) => s,
+                        None => { bail = true; break; }
+                    };
+                    // Release from Pending layer (post + void both do this).
+                    if layer_idx == pending_idx && e.layer.as_index() == pending_idx {
+                        match e.direction {
+                            Direction::Debit  => { dr_v -= v as i128; dr_b -= s; }
+                            Direction::Credit => { cr_v -= v as i128; cr_b -= s; }
+                        }
+                    }
+                    // Add to Settled (post only).
+                    if is_post && layer_idx == settled_idx {
+                        match e.direction {
+                            Direction::Debit  => { dr_v += v as i128; dr_b += s; }
+                            Direction::Credit => { cr_v += v as i128; cr_b += s; }
+                        }
                     }
                 }
                 if bail { break; }
@@ -150,8 +192,8 @@ impl MemLedger {
                         None => { bail = true; break; }
                     };
                     match e.direction {
-                        Direction::Debit  => { dr_v += v as u128; dr_b += s; }
-                        Direction::Credit => { cr_v += v as u128; cr_b += s; }
+                        Direction::Debit  => { dr_v += v as i128; dr_b += s; }
+                        Direction::Credit => { cr_v += v as i128; cr_b += s; }
                     }
                 } else {
                     bail = true;
@@ -160,16 +202,17 @@ impl MemLedger {
             }
             if bail { continue; }
 
-            // Compute net (signed in u128 space; reject if it would go
-            // negative — the kernel will catch it anyway).
-            let (net_v, net_b) = match account.normal_balance {
-                Direction::Debit  => (dr_v.checked_sub(cr_v), dr_b - cr_b),
-                Direction::Credit => (cr_v.checked_sub(dr_v), cr_b - dr_b),
+            // Compute net (signed; reject if it would go negative —
+            // the kernel will catch it anyway via the synthetic
+            // mismatch reveal).
+            let (net_v_signed, net_b) = match account.normal_balance {
+                Direction::Debit  => (dr_v - cr_v, dr_b - cr_b),
+                Direction::Credit => (cr_v - dr_v, cr_b - dr_b),
             };
-            let net_v = match net_v {
-                Some(v) if v <= u64::MAX as u128 => v as u64,
-                _ => continue,
-            };
+            if net_v_signed < 0 || net_v_signed > u64::MAX as i128 {
+                continue;
+            }
+            let net_v = net_v_signed as u64;
 
             // Compute the net commitment as the kernel will: walk the
             // account's stored balance points + this transfer's entry
