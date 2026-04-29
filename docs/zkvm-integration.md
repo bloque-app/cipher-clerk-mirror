@@ -1,66 +1,217 @@
 # zkVM integration plan
 
-The target zkVM is the in-development **zkpvm** crate (Stwo STARK
-prover + custom RISC-V/PVM dialect from the JAM/Polkadot family).
-mini-clerk runs as a **VOS actor**: a Rust program compiled to a PVM
-blob, executed via `TracingPvm`, and proven by `zkpvm::prove`.
+The target zkVM is **zkpvm** (Stwo STARK prover) running PVM blobs
+produced by **VOS** (the Rust→PVM actor framework, JAM/JAR-aligned).
+mini-clerk integrates as a **VOS actor**: a Rust crate using `#[actor]`
++ `#[messages]`, compiled to a PVM blob, executed via `TracingPvm`,
+proven via `zkpvm::prove`.
 
-This doc describes the integration shape, the expected cost picture
-based on mini-clerk's native benchmarks, and the precompile request
-to the zkpvm team.
+The mini-clerk kernel itself needs **zero changes** for this — its v1
+shape (no_std + alloc + pure function + no clock) is already what VOS
+actors require. Integration work happens in a *separate actor crate*
+in the kunekt workspace.
 
-## Integration shape
+## Concept-mapping
 
-The mini-clerk kernel is already shaped for this:
+| mini-clerk | VOS / zkpvm |
+|---|---|
+| `LedgerState` trait | actor's storage hostcalls (`STORAGE_R` / `STORAGE_W`) |
+| `Oracle` trait | actor's input bytes (private input via `FETCH`) |
+| `apply_batch` call | a `#[msg]` handler on the actor |
+| Signed `Transfer` bytes | the message payload (rkyv-archived) |
+| `EventResult` vec | the handler's return value (auto-replied via VOS) |
+| Off-chain signing (`Keypair`, `Transfer::signed_by`) | runs in the agent/wallet that *sends* messages, not in the PVM |
+| Determinism | guaranteed structurally (PVM has no clock, no syscalls beyond hostcalls) |
 
-- `no_std` + `alloc`-only — works inside the PVM as-is.
-- Pure function of `(state, events, oracle, batch_seed_timestamp)`
-  with no clock reads, no async, no allocator-clever patterns.
-- All signing (`Keypair::generate`, `Transfer::signed_by`,
-  `CreateAccount::signed`) is off-VM, behind the `signing` cargo
-  feature. The PVM actor builds with `default-features = false` (just
-  the kernel) — no `getrandom`, no `OsRng`.
+VOS phases:
+- **Refine** (pure compute): the actor reads state via `STORAGE_R`,
+  runs `apply_batch`, buffers writes into a `RefinePayload`. No
+  side effects committed yet.
+- **Accumulate** (commit): the host replays the refine payload's
+  effects via the real `STORAGE_W` / `TRANSFER` hostcalls.
 
-The actor pattern:
+This split is naturally compatible with mini-clerk: the kernel reads
+and writes through the `LedgerState` trait; in refine, writes go to
+the actor's effect buffer; in accumulate, they go to real storage.
 
-```rust
-// In a VOS actor (compiled to PVM blob):
-//
-//   actor::handler!(fn apply_batch_handler(input: &[u8]) -> &[u8] { ... })
-//
-// Inside the handler:
-//   1. rkyv-deserialize input into the kernel's batch shape:
-//        - state Merkle root
-//        - signed Transfer events
-//        - private inputs (amount openings, blindings, Merkle paths)
-//   2. Construct a LedgerState impl backed by VOS storage capability.
-//   3. Construct an Oracle impl reading from the private-input bytes.
-//   4. Call mini_clerk::apply_batch(&mut state, &events, &mut oracle, seed_ts).
-//   5. rkyv-serialize the EventResult vector and return it as the
-//      handler's public output.
+## Sketch: a `mini-clerk-actor` crate
+
+**`mini-clerk-actor/Cargo.toml`:**
+
+```toml
+[package]
+name = "mini-clerk-actor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+vos = { path = "../../../crates/vos", default-features = false, features = ["macros", "service"] }
+mini-clerk = { path = "../../../../mini-clerk", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
 ```
 
-What lives where:
+mini-clerk built with `default-features = false` — no `signing`, no
+`helpers`, no `getrandom`. Just the kernel + types + crypto + state
+traits.
 
-- **mini-clerk core (this crate)**: the kernel, types, crypto, and the
-  `LedgerState` / `Oracle` traits. *Unchanged* by zkVM integration.
-- **VOS actor crate (separate, in the kunekt workspace)**: the actor
-  scaffolding, the `LedgerState` impl over VOS storage, the `Oracle`
-  impl reading private-input bytes, and the handler entry points.
-- **zkpvm**: traces the PVM execution and produces a Stwo STARK proof
-  that "the actor's handler returned `output` given `input` plus
-  `private_input`."
+**`mini-clerk-actor/src/main.rs`:**
 
-The VOS actor's *private input* is the witness oracle data the kernel
-needs at runtime: per-amount openings (value + blinding), Merkle paths
-into state, and any fresh blindings the kernel asks for. These never
-appear in the public output, so the verifier learns only what the
-event results say — not the underlying values or balances.
+```rust
+//! Ledger actor: applies a batch of signed transfers and records the
+//! resulting state in the actor's per-service storage.
+
+#![no_std]
+
+use vos::{actor, messages, value::Msg};
+use mini_clerk::prelude::*;
+use mini_clerk::state::{MerklePath, PendingStatus, Reveal};
+use mini_clerk::types::{Account, Journal, Transfer};
+
+#[actor]
+struct Ledger;
+
+#[messages]
+impl Ledger {
+    fn new() -> Self { Ledger }
+
+    /// Apply a serialized batch.
+    /// Input: rkyv-archived BatchRequest (events + oracle data + seed timestamp).
+    /// Output: rkyv-archived Vec<EventResult>.
+    #[msg]
+    async fn apply(&self, ctx: &mut Context<Self>, request: BatchRequest) -> BatchResponse {
+        let mut state = StorageLedger::new(ctx);
+        let mut oracle = InMemoryOracle::new(request.oracle_data);
+        let results = mini_clerk::apply_batch(
+            &mut state,
+            &request.events,
+            &mut oracle,
+            request.batch_seed_timestamp,
+        );
+        BatchResponse { results }
+    }
+
+    /// Apply a batch of CreateAccount events. Mirror of `apply` for the
+    /// genesis path. Off-VM signing is by whoever holds the journal's
+    /// registrar secret.
+    #[msg]
+    async fn create_accounts(
+        &self,
+        ctx: &mut Context<Self>,
+        request: CreateAccountsRequest,
+    ) -> BatchResponse {
+        let mut state = StorageLedger::new(ctx);
+        let mut oracle = NullOracle;
+        let results = mini_clerk::apply_account_creations(
+            &mut state,
+            &request.events,
+            &mut oracle,
+            request.batch_seed_timestamp,
+        );
+        BatchResponse { results }
+    }
+}
+
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct BatchRequest {
+    events: alloc::vec::Vec<Transfer>,
+    /// Pre-supplied oracle openings, keyed by Amount bytes. The
+    /// off-chain caller produces these from the values it committed.
+    oracle_data: alloc::vec::Vec<(Amount, Reveal)>,
+    batch_seed_timestamp: u64,
+}
+
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct CreateAccountsRequest {
+    events: alloc::vec::Vec<mini_clerk::kernel::CreateAccount>,
+    batch_seed_timestamp: u64,
+}
+
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct BatchResponse {
+    results: alloc::vec::Vec<EventResult>,
+}
+
+// =================================================================
+// Storage-backed LedgerState. Buffers writes via the VOS Context
+// (which queues them as effects in refine, replayed in accumulate).
+// =================================================================
+
+struct StorageLedger<'a> { ctx: &'a mut Context<Ledger> }
+
+impl<'a> StorageLedger<'a> {
+    fn new(ctx: &'a mut Context<Ledger>) -> Self { Self { ctx } }
+}
+
+impl<'a> LedgerState for StorageLedger<'a> {
+    fn root(&self) -> [u8; 32] { [0u8; 32] /* host can compute Merkle root if needed */ }
+
+    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
+        self.ctx.load::<Account>(&account_key(id))
+    }
+    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
+        let key = account_key(&a.id);
+        // ctx.save / ctx.write_typed buffers a WRITE effect in refine
+        let bytes = mini_clerk::rkyv_to_bytes(&a);
+        self.ctx.write_raw(&key, &bytes);
+    }
+    // ... transfer / journal / external_id / voided / pending_status ...
+}
+
+fn account_key(id: &AccountId) -> alloc::vec::Vec<u8> {
+    let mut k = alloc::vec::Vec::with_capacity(2 + 16);
+    k.extend_from_slice(b"a:");
+    k.extend_from_slice(&id.0);
+    k
+}
+
+// =================================================================
+// In-memory oracle backed by the request's pre-supplied openings.
+// =================================================================
+
+struct InMemoryOracle {
+    openings: alloc::vec::Vec<(Amount, Reveal)>,
+}
+
+impl InMemoryOracle {
+    fn new(data: alloc::vec::Vec<(Amount, Reveal)>) -> Self {
+        Self { openings: data }
+    }
+}
+
+impl Oracle for InMemoryOracle {
+    fn reveal_amount(&mut self, a: &Amount) -> Reveal {
+        self.openings.iter()
+            .find(|(c, _)| c.0 == a.0)
+            .map(|(_, r)| Reveal { value: r.value, blinding: r.blinding.clone() })
+            .expect("missing oracle opening for amount")
+    }
+    fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
+        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+    }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+}
+
+struct NullOracle;
+impl Oracle for NullOracle {
+    fn reveal_amount(&mut self, _: &Amount) -> Reveal { unreachable!("CreateAccount path doesn't reveal amounts") }
+    fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath { MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] } }
+    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+}
+```
+
+The actor is ~80 lines of integration glue. Most of the work is the
+`StorageLedger` impl mapping mini-clerk's trait methods to VOS's
+`ctx.load` / `ctx.write_raw`. The `Oracle` impl is even smaller — just
+a side-table lookup.
 
 ## Cost picture
 
-Native benchmark numbers (from `cargo bench --features helpers`, dev
-profile — release would be ~5× faster):
+Native bench numbers (`cargo bench --features helpers`, dev profile —
+release would be ~5× faster):
 
 | Operation | Native time |
 |---|---|
@@ -68,113 +219,130 @@ profile — release would be ~5× faster):
 | `Amount::commit` (Pedersen, 2× scalar mul) | ~54 µs |
 | Single 2-entry transfer apply_batch | ~480 µs |
 | Linked chain of 10 events | ~12.7 ms |
+| Pending + post in chain | ~980 µs |
 
-Inside the PVM, RISC-V re-execution multiplies this by however many
-cycles each native operation compiles to, and the Stwo prover
-multiplies again by the per-cycle proving cost. **The dominant cost is
-Ristretto scalar multiplication**: every Pedersen commit is 2 muls,
-every Schnorr verify is 2 muls plus a hash, every rolling-balance
-update is 1 add (cheap). A typical transfer is dominated by ~5 scalar
-muls.
+A typical transfer is dominated by ~5 Ristretto scalar muls (Pedersen
+×2, Schnorr verify ×2, balance update ×1). Inside the PVM, each scalar
+mul without a precompile is ~1-2M cycles in re-execution; the Stwo
+prover then multiplies again by per-cycle proving cost.
 
-### Precompile ask
+**Estimate without precompile**: ~10-20M PVM cycles per transfer.
+**Estimate with Ristretto scalar-mul precompile**: ~50-200K cycles per
+transfer (mostly the surrounding kernel logic, not the curve ops).
 
-zkpvm already ships **a blake2b precompile** (`ECALL_BLAKE2B_COMPRESS =
-100`), gated through the CPU's `Ecalli` opcode and consumed by the
-`Blake2bChip` in the prover. That covers our hash needs (challenge
-derivation, hash-to-curve) without paying RISC-V cycle cost for the
-hash itself.
+For comparison, zkpvm's existing `blake2b` precompile is consumed via
+ECALL slot 100 and observed to keep proof time tractable for hash-
+heavy actors (`prove_blake2b_via_ecall` test in `zkpvm/tests/`).
 
-The biggest win for mini-clerk would be a **Ristretto255 scalar
-multiplication precompile**:
+## Precompile request to the zkpvm team
 
-- API surface: a single ECALL that takes a scalar and a compressed
-  point, returns a compressed point. Variable-base. Plus a fixed-base
-  variant (multiply-by-G) for the common case.
-- Inputs: `(scalar: [u8; 32], point: [u8; 32])` — both 32-byte
-  little-endian/canonical.
-- Output: `[u8; 32]` compressed Ristretto.
+Adding a **Ristretto255 scalar multiplication** precompile alongside
+the existing blake2b one is the single biggest unlock for proving
+mini-clerk batches efficiently.
 
-That single precompile covers:
-- Pedersen `Amount::commit` (basepoint mul + variable mul).
-- Schnorr verify (fixed-base mul + variable-base mul).
-- Schnorr signing (fixed-base mul × 2).
-- Rolling balance updates (1 variable mul per delta).
+**Proposed API** (mirroring the blake2b precompile shape at
+`ECALL_BLAKE2B_COMPRESS = 100`):
 
-Without it, a single transfer is ~10-20M cycles inside the PVM
-(estimate; needs measurement). With it, drops by ~3 orders of
-magnitude — same cost profile as native plus the prover's per-cycle
-overhead.
+- `ECALL_RISTRETTO_MUL` (TBD slot, e.g. 101): variable-base mul.
+  - `phi[10]` = pointer to scalar (32 bytes, canonical mod ℓ)
+  - `phi[11]` = pointer to compressed point (32 bytes)
+  - `phi[12]` = pointer to output (32 bytes, compressed)
+- `ECALL_RISTRETTO_BASEPOINT_MUL` (TBD slot, e.g. 102): fixed-base
+  mul (multiply by the standard Ristretto basepoint G).
+  - `phi[10]` = pointer to scalar
+  - `phi[11]` = pointer to output
 
-### What's NOT a precompile concern
+That single primitive covers:
+- `Amount::commit` (basepoint mul + variable mul)
+- `verify_signature` (basepoint mul + variable mul)
+- `sign` (basepoint mul × 2)
+- `apply_deltas_to_account` (variable adds — uses point arithmetic
+  but no muls; cheap)
 
-- **Hash domain separation**: blake2b precompile already covers it.
-- **Signature scheme**: Schnorr-on-Ristretto reuses the scalar-mul
-  precompile; no separate "verify_schnorr" precompile needed.
-- **Range proofs**: not in our model — we use bit-decomposition via
-  the oracle (private witness), so range checks are arithmetic
-  comparisons in the kernel, not curve operations.
-- **Pedersen H point**: we derive `H` via blake2b + hash-to-curve at
-  start of execution. With the blake2b precompile + scalar mul
-  precompile, the cost is bounded.
+Domain separation, hash-to-curve for the fixed `H` generator, and
+Schnorr challenge derivation reuse the existing blake2b precompile —
+no new hash work needed.
 
-## Open questions
+**What's NOT needed:**
+- A `verify_schnorr` aggregate precompile — it's just two scalar muls.
+- A range-proof precompile — we use bit-decomposition via the oracle
+  (private witness), so range checks are kernel-side comparisons.
+- A pairing precompile — Ristretto255 doesn't pair; not in our model.
 
-These are unanswered until we have a working PVM actor + measurements:
+## Integration roadmap
 
-1. **Actual cycle count per transfer** without and with the Ristretto
-   precompile. The bench numbers are native; PVM cycles are different
-   units. Need a profile run inside zkpvm's `prove_profiled`.
-2. **Trace length per transfer**. Stwo's per-row cost dominates proof
-   time. A transfer that hits 50,000 PVM steps is ~50× more expensive
-   to prove than one at 1,000.
-3. **Memory footprint** for a typical batch. PVM has explicit page
-   counts; mini-clerk's `Vec`-heavy paths (entries, signatures,
-   distinct_accounts collection) need to fit.
-4. **Batch size that's worth proving.** Per-transfer fixed cost +
-   per-cycle scaling means large batches amortize better. There's
-   probably an optimum batch size; needs measurement.
+Work happens in the kunekt workspace, not in mini-clerk. Suggested
+order:
 
-## Roadmap
+1. **Build a minimal `mini-clerk-actor`** following the sketch above.
+   Hand-coded one-event fixture batch (no oracle data), confirm trace
+   captures the kernel's apply_batch path, prove + verify roundtrip.
 
-This crate (mini-clerk) doesn't need to change for the integration.
-Work happens in the kunekt workspace:
+2. **Profile** with `prove_profiled`: cycle count, proof time, proof
+   size for the minimal case. This is the first real number we'll
+   have for "what does it cost to prove a single mini-clerk transfer
+   in the current zkpvm?"
 
-1. **Build a minimal mini-clerk actor**: handler that runs a
-   1-event hard-coded batch. Compile to PVM, prove, verify. Establishes
-   the integration plumbing works.
-2. **Profile** with `prove_profiled`: get cycle count + proof time +
-   proof size for the minimal case.
-3. **Request the Ristretto precompile** from the zkpvm team based on
-   measured cycle cost. Cite this doc.
-4. **Re-profile** with the precompile to confirm the speedup matches
-   the back-of-envelope estimate.
-5. **Scale up**: 10-event chain, multi-account transfer, two-phase
-   pending. Confirm linear scaling, no surprises.
+3. **Request the Ristretto precompile** with the measured number as
+   the justification.
 
-## Constraints mini-clerk imposes on the actor
+4. **Re-profile** post-precompile to confirm the speedup matches the
+   estimate (~3 orders of magnitude).
 
-- The actor crate must use mini-clerk with `default-features = false`.
-  No `signing`, no `helpers`, just the kernel + types + crypto +
-  state traits.
-- The actor's `LedgerState` impl must be deterministic across
-  re-execution (same reads → same returned bytes). Storage backed by
-  PVM persistent memory satisfies this naturally.
-- The actor's `Oracle` impl must answer queries deterministically from
-  the private input. Same private-input bytes → same revealed values.
-- Signed Transfer bytes (rkyv-archived) must arrive intact in the
-  public input. If anything strips bytes between off-chain signing and
-  on-chain verification, the signature check in the kernel fails.
+5. **Scale**: 10-event chain → multi-account transfer → two-phase
+   pending. Confirm linear scaling, no surprises in trace size or
+   proof time per event.
 
-## What this crate *can* offer to make integration easier
+6. **Wire mini-clerk-actor into the wider VOS application** (whatever
+   that looks like in kunekt — agents, wallets, API gateways).
 
-- **rkyv-archived value types** (Account, Transfer, Entry, etc.) are
-  already `Archive + Serialize + Deserialize`. The actor reads/writes
-  bytes directly.
-- **`signing_payload()` on Transfer / Account** computes the bytes
-  signers must cover. The actor never needs to re-derive this; it just
-  passes signed bytes through.
-- **`MemLedger` / `MemOracle` from `mini_clerk::helpers`** are *not*
-  for in-PVM use (they require std + getrandom for some helpers); they
-  exist for tests and host-side tooling. The actor must implement its
-  own LedgerState / Oracle backed by PVM storage and private inputs.
+## Constraints the actor must respect
+
+- **`mini-clerk` with `default-features = false`** in the actor
+  Cargo.toml. The `signing` feature pulls in `getrandom` (std-only);
+  the `helpers` feature pulls in `MemLedger`/`MemOracle` (irrelevant
+  inside the PVM).
+- **Determinism**: the actor's `LedgerState` impl must be
+  deterministic across re-execution (same reads → same returned
+  bytes). Storage backed by VOS persistent KV satisfies this.
+- **Determinism (oracle)**: the actor's `Oracle` impl must answer
+  queries deterministically from the request's input bytes. Same
+  request → same revealed values.
+- **Signed Transfer bytes** (rkyv-archived) must arrive intact in the
+  message payload. Anything that strips or reorders bytes between
+  off-chain signing and on-chain verification will break the
+  signature check.
+- **No `OsRng` inside the actor**. Blindings either come from the
+  pre-supplied oracle data or aren't needed in the kernel path
+  (`Oracle::next_blinding` is currently called by the kernel only in
+  paths the actor doesn't exercise).
+
+## Open questions until measurement
+
+1. **Actual cycle count** per transfer in the current zkpvm without a
+   curve precompile. The estimate is ~10-20M; we'll know after step 2.
+2. **Trace shape**: is mini-clerk's apply_batch dominated by ALU,
+   memory, or branches? Affects which chips bottleneck.
+3. **Memory footprint** vs PVM page allocation. The kernel uses
+   `Vec` heavily (entries, signatures, distinct_accounts collection);
+   needs to fit the actor's heap budget.
+4. **Optimal batch size** — fixed PVM startup cost amortizes across
+   events; there's likely a sweet spot.
+5. **Oracle data on-the-wire size**: each `Reveal` is 40 bytes (8
+   value + 32 blinding). For an N-entry batch, oracle data is roughly
+   40 × (N + post-update-net-balance-checks). Not heavy but worth
+   noting.
+
+## What this crate *can* offer
+
+mini-clerk's existing surface is integration-ready. Specifically:
+
+- **rkyv-archived value types** ready for over-the-wire input/output.
+- **`Transfer::signing_payload()` / `Account::signing_payload()`** so
+  off-chain signers (agents, wallets) compute exactly the bytes the
+  kernel will verify against. No re-deriving needed in the actor.
+- **`v0.1.0` tag** so the actor crate can pin to a stable version.
+
+mini-clerk does *not* need to ship VOS-specific code. The actor is
+its own crate in the kunekt workspace, and the integration glue is
+~80 lines as sketched above.
