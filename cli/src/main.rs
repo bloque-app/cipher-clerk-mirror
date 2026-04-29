@@ -286,6 +286,40 @@ enum Cmd {
     /// blake2b commitment over all accounts + transfers + journals).
     /// Useful for sanity-checking voucher state-anchor fields.
     StateRoot,
+    /// Cross-clerk *shielded* send: locally debit `from` and credit a
+    /// peer-bound pseudo-account, mint a fresh note for the
+    /// recipient pubkey, encrypt the full note (asset_tag, value,
+    /// owner, blinding, rho) under the recipient's IVK, sign and
+    /// emit a ShieldedVoucher file. Receiver inserts the note's
+    /// commit into its local pool.
+    ShieldedSend {
+        /// Local source account (debited).
+        from: String,
+        /// Amount in `from`'s currency.
+        amount: u64,
+        /// Recipient clerk's pubkey (hex).
+        #[arg(long)]
+        to_clerk: String,
+        /// Recipient account's IVK pubkey (hex). The note is sealed
+        /// under this; only its holder can decrypt.
+        #[arg(long)]
+        to_ivk_pk: String,
+        /// Output path for the shielded-voucher file.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Cross-clerk *shielded* receive: verifies the sender's clerk
+    /// signature, tries each local account's IVK to decrypt the
+    /// envelope (the one that succeeds is the note's owner), inserts
+    /// the note's commit into the local pool, posts an incoming-from-
+    /// peer kernel transfer to keep books balanced.
+    ShieldedReceive {
+        /// Path to the shielded-voucher file.
+        voucher: PathBuf,
+        /// Issuing clerk's pubkey (hex). Signature is checked against this.
+        #[arg(long)]
+        from_clerk: String,
+    },
     /// Show the current balance for an account.
     Balance {
         name: String,
@@ -428,6 +462,14 @@ fn main() -> Result<()> {
         Cmd::NotesList => notes_list(&state)?,
         Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
         Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
+        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, out } => {
+            shielded_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
+            state.save(&args.path).context("save state")?;
+        }
+        Cmd::ShieldedReceive { voucher, from_clerk } => {
+            shielded_receive(&mut state, &voucher, &from_clerk)?;
+            state.save(&args.path).context("save state")?;
+        }
         Cmd::Balance { name } => show_balance(&state, &name)?,
         Cmd::History { name, limit } => show_history(&state, &name, limit)?,
         Cmd::List => list_accounts(&state)?,
@@ -1071,10 +1113,23 @@ fn seal_note(
     let mut rho = [0u8; 32];
     rand_core::OsRng.fill_bytes(&mut rho);
     let blinding = Blinding::random(&mut rand_core::OsRng);
+    // The note's owner is the recipient account's IVK pubkey (the
+    // derivation root they'll use to scan + later open). For local
+    // seals we have the recipient account's secret on hand, so we
+    // derive their IVK pubkey directly. For cross-clerk shielded
+    // sends, the sender obtains it via `account ivk-pk` on the peer.
+    let to_secret = state
+        .secrets
+        .get(&to_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{to}` (note owner)"))?
+        .clone();
+    let to_spend_for_ivk = cipher_clerk::viewing_keys::SpendKey::from_bytes(to_secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{to}`"))?;
+    let to_ivk_pk = to_spend_for_ivk.incoming_viewing_key().public();
     let note = cipher_clerk::notes::Note {
         asset_tag: from_acc.ledger,
         value: amount,
-        owner: to_acc.auth_key,
+        owner: to_ivk_pk,
         blinding,
         rho,
     };
@@ -1133,19 +1188,20 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
         );
     }
 
-    // Find the owner account by matching auth_key. The owner's secret
-    // is its SpendKey for nullifier derivation.
-    let owner_id = state
-        .ledger
-        .accounts
-        .iter()
-        .find_map(|(id, a)| (a.auth_key.0 == note.owner.0).then_some(*id))
-        .ok_or_else(|| anyhow!("no local account matches the note's owner pubkey"))?;
-    let owner_secret = state
-        .secrets
-        .get(&owner_id)
-        .ok_or_else(|| anyhow!("no secret on file for note owner"))?
-        .clone();
+    // Find the owner account by matching its derived IVK pubkey
+    // against the note's owner field. The owner's secret is its
+    // SpendKey for nullifier derivation.
+    let mut owner_secret_opt: Option<SecretKey> = None;
+    for (_id, secret) in &state.secrets {
+        if let Some(spend_candidate) = SpendKey::from_bytes(secret.to_bytes()) {
+            if spend_candidate.incoming_viewing_key().public().0 == note.owner.0 {
+                owner_secret_opt = Some(secret.clone());
+                break;
+            }
+        }
+    }
+    let owner_secret = owner_secret_opt
+        .ok_or_else(|| anyhow!("no local account's IVK pubkey matches the note's owner"))?;
     let spend = SpendKey::from_bytes(owner_secret.to_bytes())
         .ok_or_else(|| anyhow!("non-canonical owner secret"))?;
 
@@ -1218,6 +1274,202 @@ fn notes_list(state: &State) -> Result<()> {
             println!("  {}", hex::encode(nf));
         }
     }
+    Ok(())
+}
+
+fn shielded_send(
+    state: &mut State,
+    from: &str,
+    amount: u64,
+    to_clerk_hex: &str,
+    to_ivk_pk_hex: &str,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    use cipher_clerk::notes::Note;
+    use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
+    use cipher_clerk::voucher::{ShieldedVoucher, ZkProof};
+    use rand_core::RngCore;
+
+    let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
+    let to_ivk_pk = parse_pubkey("to-ivk-pk", to_ivk_pk_hex)?;
+    let from_acc = state.account_by_name(from)?.clone();
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
+        .clone();
+    let outgoing = ensure_peer_account(
+        state,
+        outgoing_account_name(&to_clerk, from_acc.ledger),
+        AccountKind::Liability,
+        from_acc.ledger,
+    )?;
+
+    let root_before = state.ledger.root();
+
+    // Local debit: from_acc → outgoing-to-peer. We commit the value
+    // with a fresh blinding so we can re-encrypt that blinding for
+    // the recipient (they need it to open the kernel transfer's
+    // amount_commit on their side).
+    let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
+    let amt = cipher_clerk::crypto::Amount::commit(amount, &transfer_blinding);
+    state.oracle.openings.insert(amt.0, (amount, transfer_blinding));
+    let t = Transfer::builder(journal)
+        .debit(&from_acc, Layer::Settled, amt)
+        .credit(&outgoing, Layer::Settled, amt)
+        .signed_with(&[(&from_acc, &from_secret)]);
+    let local_id = t.id;
+    let results = state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected local debit: {:?}", results[0].status);
+    }
+    let root_after = state.ledger.root();
+
+    // Mint the note locally; envelope encrypts to bob's IVK.
+    let mut rho = [0u8; 32];
+    rand_core::OsRng.fill_bytes(&mut rho);
+    let note_blinding = Blinding::random(&mut rand_core::OsRng);
+    let note = Note {
+        asset_tag: from_acc.ledger,
+        value: amount,
+        owner: to_ivk_pk,
+        blinding: note_blinding,
+        rho,
+    };
+    let note_commit = note.commitment();
+
+    let envelope = EncryptedNoteEnvelope::seal_note(
+        note.asset_tag,
+        note.value,
+        &note.owner,
+        &note.blinding,
+        &note.rho,
+        &transfer_blinding,
+        &to_ivk_pk,
+    )
+    .ok_or_else(|| anyhow!("envelope seal failed"))?;
+
+    let issuer_secret = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing"))?;
+    let voucher = ShieldedVoucher::sign(
+        amt,
+        note_commit,
+        envelope,
+        root_before,
+        root_after,
+        ZkProof::default(),
+        issuer_secret,
+    );
+    std::fs::write(out_path, voucher.to_bytes())
+        .context(format!("write {}", out_path.display()))?;
+    let cur_label = Iso4217::from_ledger_id(from_acc.ledger)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| from_acc.ledger.to_string());
+    println!(
+        "shielded-send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
+        out_path.display(),
+        hex::encode(local_id.0),
+        hex::encode(note_commit.0),
+    );
+    Ok(())
+}
+
+fn shielded_receive(
+    state: &mut State,
+    voucher_path: &std::path::Path,
+    from_clerk_hex: &str,
+) -> Result<()> {
+    use cipher_clerk::notes::Note;
+    use cipher_clerk::viewing_keys::SpendKey;
+    use cipher_clerk::voucher::ShieldedVoucher;
+
+    let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
+    let bytes = std::fs::read(voucher_path)
+        .context(format!("read {}", voucher_path.display()))?;
+    let voucher = ShieldedVoucher::from_bytes(&bytes)
+        .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
+    voucher
+        .verify_signature(&from_clerk)
+        .map_err(|e| anyhow!("voucher signature failed: {e:?}"))?;
+
+    // Try each local account's IVK to decrypt.
+    let mut decrypted: Option<(Note, Blinding)> = None;
+    for (acct_id_bytes, secret) in &state.secrets {
+        let spend = match SpendKey::from_bytes(secret.to_bytes()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let ivk = spend.incoming_viewing_key();
+        if let Some((asset_tag, value, owner, note_blinding, rho, transfer_blinding)) =
+            voucher.envelope.open_note(&ivk)
+        {
+            let candidate = Note { asset_tag, value, owner, blinding: note_blinding, rho };
+            if candidate.commitment().0 != voucher.note_commit.0 {
+                continue;
+            }
+            decrypted = Some((candidate, transfer_blinding));
+            let _ = acct_id_bytes;
+            break;
+        }
+    }
+    let (note, transfer_blinding) = decrypted
+        .ok_or_else(|| anyhow!("no local IVK could decrypt the envelope (envelope MAC failed for every candidate)"))?;
+
+    // Per-currency-pool credit + incoming-from-peer debit.
+    let pool = ensure_pool(state, note.asset_tag)?;
+    let incoming = ensure_peer_account(
+        state,
+        incoming_account_name(&from_clerk, note.asset_tag),
+        AccountKind::Asset,
+        note.asset_tag,
+    )?;
+    let incoming_secret = state
+        .secrets
+        .get(&incoming.id.0)
+        .ok_or_else(|| anyhow!("no secret for incoming pseudo-account"))?
+        .clone();
+
+    // Record the cross-clerk transfer's opening so kernel range
+    // checks succeed. The transfer_blinding came in the encrypted
+    // envelope; combined with the note's plaintext value it opens the
+    // voucher's amount_commit.
+    state
+        .oracle
+        .openings
+        .insert(voucher.amount_commit.0, (note.value, transfer_blinding));
+
+    // Apply the kernel transfer. We use the voucher's amount_commit
+    // for both entries so per-currency zero-sum holds (their sum is
+    // 0 because both reference the same Pedersen point with opposite
+    // direction tags).
+    let t = Transfer::builder(journal)
+        .debit(&incoming, Layer::Settled, voucher.amount_commit)
+        .credit(&pool, Layer::Settled, voucher.amount_commit)
+        .signed_with(&[(&incoming, &incoming_secret)]);
+    let local_id = t.id;
+    let results = state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    if results[0].status != EventStatus::Created {
+        bail!("kernel rejected local credit: {:?}", results[0].status);
+    }
+
+    // Insert the note in the local pool + side index.
+    state.note_pool.insert_commitment(voucher.note_commit);
+    state.notes.insert(voucher.note_commit.0, note.clone());
+
+    let cur_label = Iso4217::from_ledger_id(note.asset_tag)
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|| note.asset_tag.to_string());
+    println!(
+        "shielded-receive: note for {} {cur_label} added to local pool\n  note commit:    {}\n  local transfer: {}",
+        note.value,
+        hex::encode(voucher.note_commit.0),
+        hex::encode(local_id.0),
+    );
+    println!("  (the note's owner can later `open` it to credit a transparent account)");
     Ok(())
 }
 

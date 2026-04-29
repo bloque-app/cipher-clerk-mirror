@@ -228,26 +228,132 @@ impl EncryptedEnvelope {
         Blinding::from_bytes(blinding_bytes).map(|b| (value, b))
     }
 
-    /// Derive the symmetric key from a shared ECDH secret and the
-    /// ephemeral pubkey (the latter acts as a per-envelope nonce).
-    fn key_from(shared: &[u8; 32], e_pk: &[u8; 32]) -> [u8; 64] {
-        blake2b_512(ENVELOPE_DOMAIN, &[shared, e_pk])
-    }
-
     fn keystream_xor(shared: &[u8; 32], e_pk: &[u8; 32], data: &[u8]) -> Vec<u8> {
-        let key = Self::key_from(shared, e_pk);
-        // PAYLOAD_LEN ≤ 64, so blake2b_512 is enough for one block.
-        // For arbitrary lengths we'd chain blake2b(key || counter).
-        debug_assert!(data.len() <= 64);
-        let mut out = Vec::with_capacity(data.len());
-        for (i, b) in data.iter().enumerate() {
-            out.push(b ^ key[i]);
-        }
-        out
+        keystream_xor_unbounded(shared, e_pk, data)
     }
 
     fn mac(shared: &[u8; 32], e_pk: &[u8; 32], ciphertext: &[u8]) -> [u8; 32] {
         blake2b_256(MAC_DOMAIN, &[shared, e_pk, ciphertext])
+    }
+}
+
+/// Counter-mode keystream over arbitrary length: each 64-byte block is
+/// `blake2b_512(domain, shared, e_pk, counter_le)`. XOR'd against the
+/// plaintext.
+fn keystream_xor_unbounded(shared: &[u8; 32], e_pk: &[u8; 32], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut counter: u64 = 0;
+    while out.len() < data.len() {
+        let counter_bytes = counter.to_le_bytes();
+        let block = blake2b_512(ENVELOPE_DOMAIN, &[shared, e_pk, &counter_bytes]);
+        for (i, b) in block.iter().enumerate() {
+            let idx = out.len();
+            if idx >= data.len() { break; }
+            out.push(data[idx] ^ b);
+            let _ = i;
+        }
+        counter += 1;
+    }
+    out
+}
+
+/// An encrypted shielded note — the wider sibling of [`EncryptedEnvelope`].
+/// Encrypts the full `Note` body (asset_tag + value + owner + blinding +
+/// rho = 108 bytes) using the same ECDH + blake2b counter-mode + MAC
+/// construction. Shipped inside a `ShieldedVoucher` for cross-clerk
+/// L2 transfers.
+#[derive(Clone)]
+pub struct EncryptedNoteEnvelope {
+    pub ephemeral_pub: AuthKey,
+    pub ciphertext: Vec<u8>,
+}
+
+const NOTE_PAYLOAD_LEN: usize = 4 + 8 + 32 + 32 + 32 + 32; // + transfer_blinding
+const NOTE_MAC_LEN: usize = 32;
+
+impl EncryptedNoteEnvelope {
+    /// Seal a Note's contents PLUS the cross-clerk transfer's blinding
+    /// (which the receiver needs to open the kernel-transfer
+    /// `amount_commit`) under a recipient ivk pubkey.
+    #[cfg(feature = "signing")]
+    pub fn seal_note(
+        asset_tag: u32,
+        value: u64,
+        owner: &AuthKey,
+        note_blinding: &Blinding,
+        rho: &[u8; 32],
+        transfer_blinding: &Blinding,
+        recipient_ivk_pk: &AuthKey,
+    ) -> Option<Self> {
+        use rand_core::RngCore;
+        let recipient_point = CompressedRistretto::from_slice(&recipient_ivk_pk.0)
+            .ok()?
+            .decompress()?;
+        let mut buf = [0u8; 64];
+        rand_core::OsRng.fill_bytes(&mut buf);
+        let e_sk = Scalar::from_bytes_mod_order_wide(&buf);
+        let e_pk = (&e_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes();
+        let shared = (e_sk * recipient_point).compress().to_bytes();
+
+        let mut payload = [0u8; NOTE_PAYLOAD_LEN];
+        let mut p = 0;
+        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes()); p += 4;
+        payload[p..p + 8].copy_from_slice(&value.to_le_bytes()); p += 8;
+        payload[p..p + 32].copy_from_slice(&owner.0); p += 32;
+        payload[p..p + 32].copy_from_slice(&note_blinding.0); p += 32;
+        payload[p..p + 32].copy_from_slice(rho); p += 32;
+        payload[p..p + 32].copy_from_slice(&transfer_blinding.0); let _ = p;
+
+        let mut ciphertext = keystream_xor_unbounded(&shared, &e_pk, &payload);
+        let mac = blake2b_256(MAC_DOMAIN, &[&shared, &e_pk, &ciphertext]);
+        ciphertext.extend_from_slice(&mac);
+
+        Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
+    }
+
+    /// Open with the matching viewing secret. Returns the unpacked
+    /// note fields plus the transfer blinding, or `None` on
+    /// tag-verification / decoding failure.
+    pub fn open_note(
+        &self,
+        ivk: &IncomingViewingKey,
+    ) -> Option<(u32, u64, AuthKey, Blinding, [u8; 32], Blinding)> {
+        if self.ciphertext.len() != NOTE_PAYLOAD_LEN + NOTE_MAC_LEN {
+            return None;
+        }
+        let e_pk_point = CompressedRistretto::from_slice(&self.ephemeral_pub.0)
+            .ok()?
+            .decompress()?;
+        let shared = (ivk.scalar * e_pk_point).compress().to_bytes();
+        let (ct, tag) = self.ciphertext.split_at(NOTE_PAYLOAD_LEN);
+        let mac = blake2b_256(MAC_DOMAIN, &[&shared, &self.ephemeral_pub.0, ct]);
+        let mut ok: u8 = 0;
+        for (a, b) in mac.iter().zip(tag.iter()) {
+            ok |= a ^ b;
+        }
+        if ok != 0 {
+            return None;
+        }
+        let plaintext = keystream_xor_unbounded(&shared, &self.ephemeral_pub.0, ct);
+
+        let mut p = 0;
+        let mut at = [0u8; 4];
+        at.copy_from_slice(&plaintext[p..p + 4]); p += 4;
+        let asset_tag = u32::from_le_bytes(at);
+        let mut vb = [0u8; 8];
+        vb.copy_from_slice(&plaintext[p..p + 8]); p += 8;
+        let value = u64::from_le_bytes(vb);
+        let mut owner = [0u8; 32];
+        owner.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        let mut nb = [0u8; 32];
+        nb.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        let mut rho = [0u8; 32];
+        rho.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        let mut tb = [0u8; 32];
+        tb.copy_from_slice(&plaintext[p..p + 32]);
+        let note_blinding = Blinding::from_bytes(nb)?;
+        let transfer_blinding = Blinding::from_bytes(tb)?;
+        Some((asset_tag, value, AuthKey(owner), note_blinding, rho, transfer_blinding))
     }
 }
 

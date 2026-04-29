@@ -48,7 +48,7 @@
 use alloc::vec::Vec;
 
 use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
-use crate::viewing_keys::EncryptedEnvelope;
+use crate::viewing_keys::{EncryptedEnvelope, EncryptedNoteEnvelope};
 
 /// Opaque handle to a zkpvm proof. The verifier dispatches on a
 /// circuit identifier inside the bytes; the kernel itself only checks
@@ -217,6 +217,152 @@ pub enum VoucherError {
     PublicInputMismatch,
     MalformedProof,
     StateRootMismatch,
+}
+
+/// Domain-separation tag for shielded-voucher signatures.
+pub const SHIELDED_VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/shielded-voucher/v1";
+
+/// A cross-clerk voucher that delivers an L2 *note* instead of a
+/// transparent credit. The kernel's cross-clerk debit/credit
+/// accounting still happens (just like a regular `Voucher`), but the
+/// recipient also inserts the note's commitment into its local note
+/// pool. The encrypted envelope carries the FULL note body
+/// (asset_tag + value + owner + blinding + rho) so the receiver can
+/// later let its owner spend the note.
+#[derive(Clone)]
+pub struct ShieldedVoucher {
+    /// Pedersen commitment to the kernel-transfer value (the
+    /// outgoing amount on the sender side and the incoming amount on
+    /// the receiver side). Distinct from the note's own commitment.
+    pub amount_commit: Amount,
+    /// The note's commitment as added to the receiver's pool tree.
+    /// Receiver re-derives this from the decrypted note and verifies
+    /// it matches.
+    pub note_commit: Amount,
+    /// Encrypted Note record.
+    pub envelope: EncryptedNoteEnvelope,
+    pub state_root_before: [u8; 32],
+    pub state_root_after: [u8; 32],
+    pub proof: ZkProof,
+    pub signature: Signature,
+}
+
+impl ShieldedVoucher {
+    pub fn signing_payload(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            SHIELDED_VOUCHER_DOMAIN.len()
+                + 32 + 32 + 32 + 32 + 32
+                + 8 + self.envelope.ciphertext.len()
+                + 8 + self.proof.bytes.len(),
+        );
+        out.extend_from_slice(SHIELDED_VOUCHER_DOMAIN);
+        out.extend_from_slice(&self.amount_commit.0);
+        out.extend_from_slice(&self.note_commit.0);
+        out.extend_from_slice(&self.envelope.ephemeral_pub.0);
+        out.extend_from_slice(&(self.envelope.ciphertext.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.envelope.ciphertext);
+        out.extend_from_slice(&self.state_root_before);
+        out.extend_from_slice(&self.state_root_after);
+        out.extend_from_slice(&(self.proof.bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.proof.bytes);
+        out
+    }
+
+    #[cfg(feature = "signing")]
+    pub fn sign(
+        amount_commit: Amount,
+        note_commit: Amount,
+        envelope: EncryptedNoteEnvelope,
+        state_root_before: [u8; 32],
+        state_root_after: [u8; 32],
+        proof: ZkProof,
+        issuer_secret: &crate::crypto::SecretKey,
+    ) -> Self {
+        let mut v = Self {
+            amount_commit,
+            note_commit,
+            envelope,
+            state_root_before,
+            state_root_after,
+            proof,
+            signature: Signature::ZERO,
+        };
+        let payload = v.signing_payload();
+        v.signature = issuer_secret.sign(&payload, &mut rand_core::OsRng);
+        v
+    }
+
+    pub fn verify_signature(&self, issuer_clerk_key: &AuthKey) -> Result<(), VoucherError> {
+        let payload = self.signing_payload();
+        if verify_signature(issuer_clerk_key, &payload, &self.signature) {
+            Ok(())
+        } else {
+            Err(VoucherError::BadSignature)
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.signing_payload();
+        out.extend_from_slice(&self.signature.r);
+        out.extend_from_slice(&self.signature.s);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut p = 0;
+        if bytes.len() < SHIELDED_VOUCHER_DOMAIN.len() { return None; }
+        if &bytes[p..p + SHIELDED_VOUCHER_DOMAIN.len()] != SHIELDED_VOUCHER_DOMAIN { return None; }
+        p += SHIELDED_VOUCHER_DOMAIN.len();
+        if bytes.len() < p + 32 { return None; }
+        let mut amount = [0u8; 32];
+        amount.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 32 { return None; }
+        let mut note_commit = [0u8; 32];
+        note_commit.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 32 { return None; }
+        let mut ephemeral = [0u8; 32];
+        ephemeral.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 8 { return None; }
+        let mut len_bytes = [0u8; 8];
+        len_bytes.copy_from_slice(&bytes[p..p + 8]);
+        let ct_len = u64::from_le_bytes(len_bytes) as usize;
+        p += 8;
+        if bytes.len() < p + ct_len { return None; }
+        let ct = bytes[p..p + ct_len].to_vec();
+        p += ct_len;
+        if bytes.len() < p + 32 { return None; }
+        let mut root_before = [0u8; 32];
+        root_before.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 32 { return None; }
+        let mut root_after = [0u8; 32];
+        root_after.copy_from_slice(&bytes[p..p + 32]);
+        p += 32;
+        if bytes.len() < p + 8 { return None; }
+        len_bytes.copy_from_slice(&bytes[p..p + 8]);
+        let proof_len = u64::from_le_bytes(len_bytes) as usize;
+        p += 8;
+        if bytes.len() < p + proof_len { return None; }
+        let proof_bytes = bytes[p..p + proof_len].to_vec();
+        p += proof_len;
+        if bytes.len() != p + 64 { return None; }
+        let mut r = [0u8; 32];
+        let mut s = [0u8; 32];
+        r.copy_from_slice(&bytes[p..p + 32]);
+        s.copy_from_slice(&bytes[p + 32..p + 64]);
+        Some(Self {
+            amount_commit: Amount(amount),
+            note_commit: Amount(note_commit),
+            envelope: EncryptedNoteEnvelope { ephemeral_pub: AuthKey(ephemeral), ciphertext: ct },
+            state_root_before: root_before,
+            state_root_after: root_after,
+            proof: ZkProof { bytes: proof_bytes },
+            signature: Signature { r, s },
+        })
+    }
 }
 
 #[cfg(all(test, feature = "signing"))]
