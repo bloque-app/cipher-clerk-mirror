@@ -1,6 +1,7 @@
-# mini-clerk
+# CipherClerk
 
-A `no_std` Rust core library for a **private double-entry financial ledger**.
+A `no_std` Rust core library for a **confidential double-entry
+financial ledger**.
 
 You give it signed transfers; it gives you balanced state transitions
 where amounts are hidden, accounts authenticate their own debits, and
@@ -10,8 +11,8 @@ environment (a riscv-ish VM), or as a guest program inside a zkVM that
 re-executes it to produce a proof.
 
 ```rust
-use mini_clerk::helpers::{MemLedger, MemOracle};
-use mini_clerk::prelude::*;
+use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::prelude::*;
 
 let mut ledger = MemLedger::new();
 let mut oracle = MemOracle::new();
@@ -21,9 +22,9 @@ let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
 
 let alice_kp = Keypair::generate();
 let bob_kp = Keypair::generate();
-let alice = Account::asset(journal, alice_kp.public, /* USD */ 840, 100);
-let bob   = Account::liability(journal, bob_kp.public, 840, 200);
-mini_clerk::apply_account_creations(
+let alice = Account::open(AccountKind::Asset,     journal, alice_kp.public, Iso4217::USD, BankCode::Checking);
+let bob   = Account::open(AccountKind::Liability, journal, bob_kp.public,   Iso4217::USD, BankCode::Checking);
+cipher_clerk::apply_account_creations(
     &mut ledger,
     &[CreateAccount::signed(alice.clone(), &registrar.secret),
       CreateAccount::signed(bob.clone(),   &registrar.secret)],
@@ -35,12 +36,38 @@ let transfer = Transfer::builder(journal)
     .credit(&bob,  Layer::Settled, amount)
     .signed_with(&[(&alice, &alice_kp.secret)]);
 
-mini_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
+cipher_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
 ```
 
 A runnable version with comments lives in
 [`examples/quickstart.rs`](examples/quickstart.rs); run it with
 `cargo run --features helpers --example quickstart`.
+
+## CLI showcase
+
+The `cli/` workspace member ships a `cipherclerk` binary that persists
+a single ledger as CSV files on disk:
+
+```sh
+cargo run -p cipherclerk-cli -- init
+cargo run -p cipherclerk-cli -- account create alice
+cargo run -p cipherclerk-cli -- account create bob
+cargo run -p cipherclerk-cli -- deposit alice 1000        # debit vault, credit alice
+cargo run -p cipherclerk-cli -- transfer alice bob 200
+cargo run -p cipherclerk-cli -- list
+cargo run -p cipherclerk-cli -- history alice --limit 10
+```
+
+`init` auto-creates a standing `vault` asset account that backs all
+deposits. Customer accounts default to `liability` (the clerk owes its
+customer); pick `--kind asset` for vault-style accounts and
+`--currency 200840` (or any `u32`) for crypto / non-fiat ledger ids.
+
+State persists as four CSVs under `--path` (default `./ledger`):
+`meta.csv` (journal + registrar key), `accounts.csv`, `transfers.csv`,
+`openings.csv` (demo-mode oracle: commit → value + blinding). Summary
+columns are human-readable; `archive_hex` columns round-trip every
+kernel-side field for lossless reload.
 
 ---
 
@@ -196,10 +223,17 @@ this crate.
   accounts at the end of their last transfer.
 - **`IMPORTED`** for backfill / replay-from-history with
   caller-supplied timestamps.
-- **`Keypair`**, **`Transfer::builder(...)`**, **`Account::asset` /
-  `Account::liability`**, **`MemLedger::bootstrap_journal`**, and
-  the `helpers` feature's `MemLedger` / `MemOracle` for
-  prototype-grade plumbing.
+- **`Keypair`**, **`Transfer::builder(...)`**, **`Account::open` /
+  `Account::asset` / `Account::liability`**,
+  **`MemLedger::bootstrap_journal`**, **`TransferBatch`** for
+  ergonomic batched submission, **`MemLedger::account_history`** for
+  cursor-paginated transfer history, and the `helpers` feature's
+  `MemLedger` / `MemOracle` for prototype-grade plumbing.
+- **Typed conventions** — `AccountKind { Asset, Liability, Equity,
+  Revenue, Expense }`, `Currency` trait + `Iso4217`, `AccountCode`
+  trait + `BankCode`. Bring your own currency enum for crypto /
+  multi-asset ledgers (blanket `impl Currency for u32` keeps numeric
+  literals working).
 - **Closed error taxonomy** with a `transient()` classifier so
   callers can distinguish retry-safe failures from permanent ones.
 
@@ -213,27 +247,96 @@ this crate.
 - High-level "templates" for composite operations — those compose at
   the layer above, e.g. as separate actors that emit primitive
   transfers.
-- Viewing keys / disclosure proofs (yet) — on the roadmap; the
-  account-with-rolling-commitment shape leaves a clean place to add
-  them.
+- Viewing keys / disclosure proofs / cross-clerk vouchers / notes-and-
+  nullifiers — module skeletons are stubbed today; bodies land in
+  v0.2+. See the **Privacy levels** and **Roadmap** sections below.
 
 ## Cargo features
+
+Production:
 
 - *(default)* — `no_std`, `alloc`-only kernel + types. No off-VM
   helpers, no signing, no in-memory backends.
 - `signing` — adds `Keypair`, `SecretKey`, `Transfer::signed_by`,
   `CreateAccount::signed`, etc. Requires `std` (pulls in
   `getrandom`).
-- `helpers` (implies `signing`) — adds `mini_clerk::helpers::MemLedger`
-  and `MemOracle`, plus convenience constructors like
-  `Account::asset` / `Account::liability` and
+- `helpers` (implies `signing`) — adds `cipher_clerk::helpers::MemLedger`
+  and `MemOracle`, plus convenience constructors and
   `MemLedger::bootstrap_journal`. Use for tests and prototypes; not
   for production storage.
+
+Roadmap (skeletons stubbed today, bodies in v0.2+):
+
+- `viewing-keys` — per-account ivk/ovk/fvk hierarchy.
+- `voucher` (implies `viewing-keys`) — cross-clerk wire format.
+- `disclosure` — disclosure proof helpers.
+- `notes` (implies `viewing-keys`) — L2 notes + nullifiers.
+- `roadmap` — umbrella turning on every roadmap module.
+
+`cargo doc --all-features` shows the full API surface including
+roadmap stubs.
+
+## Privacy levels
+
+CipherClerk is a flexible toolkit, not a fixed product. The same
+kernel runs at different privacy postures:
+
+| Level | Amount hidden from clerk? | Graph hidden from clerk? | Payee hidden from clerk? |
+|---|---|---|---|
+| **L0** — current v0.1 | No | No | No |
+| **L1** — user-oracle | Yes | No | No |
+| **L2** — notes/nullifiers | Yes | Yes | No |
+| **L3** — FMD/stealth | Yes | Yes | Yes |
+
+L0 fits regulated banks; L1 adds a wallet-supplied oracle and
+encrypted envelopes (no kernel changes); L2 adds a parallel
+notes-and-nullifiers pool for graph privacy; L3 layers payee
+anonymity on top.
+
+The cross-clerk voucher format is **invariant across all levels** —
+each clerk picks its own internal posture independently of its peers.
+
+See [`docs/privacy-levels.md`](docs/privacy-levels.md) for the full
+ladder, [`docs/privacy-flows.md`](docs/privacy-flows.md) for the
+multi-clerk architecture, and
+[`docs/zkvm-integration.md`](docs/zkvm-integration.md) for the zkVM
+plan.
+
+## Bring-your-own currency
+
+```rust
+use cipher_clerk::prelude::*;
+
+#[derive(Clone, Copy)]
+pub enum MyAssets { Usd, Usdc, EthMainnet, CustomToken(u16) }
+
+impl Currency for MyAssets {
+    fn as_ledger_id(self) -> u32 {
+        match self {
+            MyAssets::Usd        => 840,
+            MyAssets::Usdc       => 200_840,
+            MyAssets::EthMainnet => 200_001,
+            MyAssets::CustomToken(n) => 1_000_000 + n as u32,
+        }
+    }
+}
+
+let acct = Account::open(
+    AccountKind::Liability, journal, key, MyAssets::Usdc, BankCode::Checking,
+);
+```
+
+The kernel stores the resulting `u32` in `Account.ledger`; two
+accounts can only transact when their ids match. Pick a stable
+namespace (ISO 4217 fiat below 1000, crypto in higher ranges) per
+deployment.
 
 ## Status
 
 Pre-1.0. Core kernel, all v1 transfer-flag semantics, kernel-proven
-genesis (CreateAccount), DevX-clean public API, and 43 tests
-(including shadow-mode and chain-rollback property tests) are in
-place. Viewing keys, multi-asset commitment scheme (ZSA-style), and
-a packaged zkVM guest are deferred to v2.
+genesis (CreateAccount), DevX-clean public API, typed conventions,
+batching + paginated history helpers, a CSV-backed CLI showcase, and
+70 tests (including shadow-mode and chain-rollback property tests)
+are in place. Module skeletons for viewing keys, vouchers,
+disclosure proofs, and notes/nullifiers are visible in `cargo doc
+--all-features`; bodies land in v0.2+.
