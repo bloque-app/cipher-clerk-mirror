@@ -196,6 +196,11 @@ enum Cmd {
         /// checked against this.
         #[arg(long)]
         from_clerk: String,
+        /// Optional: assert the voucher's state_root_before matches
+        /// this hex root (e.g. the previous voucher's state_root_after).
+        /// Skipped if absent.
+        #[arg(long)]
+        expected_root_before: Option<String>,
     },
     /// Produce a signed settlement claim for net flow vs a peer clerk
     /// in one currency. Reads the local outgoing-to-{peer} liability
@@ -435,8 +440,14 @@ fn main() -> Result<()> {
             cross_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
             state.save(&args.path).context("save state")?;
         }
-        Cmd::CrossReceive { to, voucher, from_clerk } => {
-            cross_receive(&mut state, &to, &voucher, &from_clerk)?;
+        Cmd::CrossReceive { to, voucher, from_clerk, expected_root_before } => {
+            cross_receive(
+                &mut state,
+                &to,
+                &voucher,
+                &from_clerk,
+                expected_root_before.as_deref(),
+            )?;
             state.save(&args.path).context("save state")?;
         }
         Cmd::Settle { peer, currency, window_start, window_end, out } => {
@@ -858,6 +869,7 @@ fn cross_receive(
     to: &str,
     voucher_path: &std::path::Path,
     from_clerk_hex: &str,
+    expected_root_before_hex: Option<&str>,
 ) -> Result<()> {
     use cipher_clerk::voucher::Voucher;
     use cipher_clerk::viewing_keys::SpendKey;
@@ -869,9 +881,21 @@ fn cross_receive(
         .context(format!("read {}", voucher_path.display()))?;
     let voucher = Voucher::from_bytes(&bytes)
         .ok_or_else(|| anyhow!("malformed voucher file"))?;
+    let expected_root_before = match expected_root_before_hex {
+        Some(s) => {
+            let bytes = hex::decode(s.trim()).context("hex decode expected-root-before")?;
+            if bytes.len() != 32 {
+                bail!("expected-root-before must be 32 bytes hex, got {} bytes", bytes.len());
+            }
+            let mut buf = [0u8; 32];
+            buf.copy_from_slice(&bytes);
+            Some(buf)
+        }
+        None => None,
+    };
     voucher
-        .verify_signature(&from_clerk)
-        .map_err(|e| anyhow!("voucher signature failed: {e:?}"))?;
+        .verify_against(&from_clerk, expected_root_before)
+        .map_err(|e| anyhow!("voucher verification failed: {e:?}"))?;
 
     let to_acc = state.account_by_name(to)?.clone();
     let to_secret = state

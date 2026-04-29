@@ -121,6 +121,26 @@ impl Voucher {
         }
     }
 
+    /// Stronger verify: signature check PLUS state-root anchoring.
+    /// `expected_root_before` is the root the receiver knows the
+    /// sender was supposed to be at when issuing (e.g. observed via
+    /// a previous voucher's `state_root_after`, or via an
+    /// out-of-band attestation). If `Some`, mismatch fails the
+    /// verification; passing `None` skips the anchor check.
+    pub fn verify_against(
+        &self,
+        issuer_clerk_key: &AuthKey,
+        expected_root_before: Option<[u8; 32]>,
+    ) -> Result<(), VoucherError> {
+        self.verify_signature(issuer_clerk_key)?;
+        if let Some(expected) = expected_root_before {
+            if self.state_root_before != expected {
+                return Err(VoucherError::StateRootMismatch);
+            }
+        }
+        Ok(())
+    }
+
     /// Canonical bytes the issuing clerk signs over. Domain-separated
     /// by [`VOUCHER_DOMAIN`] so transfer signatures cannot be replayed
     /// as voucher signatures. Length-prefixes variable-length fields
@@ -301,6 +321,20 @@ impl ShieldedVoucher {
         }
     }
 
+    pub fn verify_against(
+        &self,
+        issuer_clerk_key: &AuthKey,
+        expected_root_before: Option<[u8; 32]>,
+    ) -> Result<(), VoucherError> {
+        self.verify_signature(issuer_clerk_key)?;
+        if let Some(expected) = expected_root_before {
+            if self.state_root_before != expected {
+                return Err(VoucherError::StateRootMismatch);
+            }
+        }
+        Ok(())
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.signing_payload();
         out.extend_from_slice(&self.signature.r);
@@ -430,6 +464,35 @@ mod tests {
         assert_eq!(v.proof.bytes, v2.proof.bytes);
         assert_eq!(v.signature, v2.signature);
         assert_eq!(v2.verify_signature(&issuer.public), Ok(()));
+    }
+
+    #[test]
+    fn verify_against_anchors_state_root_before() {
+        let issuer = Keypair::generate();
+        let amount_commit = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let v = Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [42u8; 32],
+            [99u8; 32],
+            ZkProof::default(),
+            &issuer.secret,
+        );
+        // No expected root → equivalent to verify_signature.
+        assert_eq!(v.verify_against(&issuer.public, None), Ok(()));
+        // Matching expected root.
+        assert_eq!(v.verify_against(&issuer.public, Some([42u8; 32])), Ok(()));
+        // Mismatched expected root → StateRootMismatch.
+        assert_eq!(
+            v.verify_against(&issuer.public, Some([7u8; 32])),
+            Err(VoucherError::StateRootMismatch)
+        );
+        // Bad signature beats root mismatch (signature checked first).
+        let other = Keypair::generate();
+        assert_eq!(
+            v.verify_against(&other.public, Some([42u8; 32])),
+            Err(VoucherError::BadSignature)
+        );
     }
 
     #[test]
