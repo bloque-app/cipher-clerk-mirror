@@ -256,6 +256,17 @@ pub enum VoucherError {
     StateRootMismatch,
 }
 
+/// Successful return of [`ShieldedVoucher::verify_with_envelope`]:
+/// the decrypted note plus the transfer blinding the receiver needs
+/// to open the kernel-transfer's `amount_commit`.
+#[cfg(feature = "notes")]
+#[derive(Clone, Debug)]
+pub struct DecryptedShieldedVoucher {
+    pub note: crate::notes::Note,
+    pub transfer_blinding: crate::crypto::Blinding,
+    pub value: u64,
+}
+
 /// Domain-separation tag for shielded-voucher signatures.
 pub const SHIELDED_VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/shielded-voucher/v1";
 
@@ -349,6 +360,55 @@ impl ShieldedVoucher {
                 return Err(VoucherError::StateRootMismatch);
             }
         Ok(())
+    }
+
+    /// Strongest verification: signature + state-root anchoring +
+    /// asserts the binding between `note_commit` and the decrypted
+    /// envelope. Returns the decrypted note's value + blindings on
+    /// success so callers can immediately post the local credit and
+    /// insert the note into the pool.
+    ///
+    /// Without this binding check, a malicious sender could ship a
+    /// voucher whose `note_commit` field was substituted to point at
+    /// some other (presumably already-spent) note while the
+    /// signature verifies. The recipient's CLI also re-derives the
+    /// commitment from the decrypted note and bails on mismatch;
+    /// this helper packages the same check at the library boundary.
+    #[cfg(feature = "notes")]
+    pub fn verify_with_envelope(
+        &self,
+        issuer_clerk_key: &AuthKey,
+        recipient_ivk: &crate::viewing_keys::IncomingViewingKey,
+        expected_root_before: Option<[u8; 32]>,
+    ) -> Result<DecryptedShieldedVoucher, VoucherError> {
+        self.verify_signature(issuer_clerk_key)?;
+        if let Some(expected) = expected_root_before
+            && self.state_root_before != expected
+        {
+            return Err(VoucherError::StateRootMismatch);
+        }
+        let (asset_tag, value, owner, note_blinding, rho, transfer_blinding) = self
+            .envelope
+            .open_note(recipient_ivk)
+            .ok_or(VoucherError::PublicInputMismatch)?;
+        let candidate = crate::notes::Note {
+            asset_tag,
+            value,
+            owner,
+            blinding: note_blinding,
+            rho,
+        };
+        let candidate_commit = candidate
+            .commitment()
+            .ok_or(VoucherError::PublicInputMismatch)?;
+        if candidate_commit.0 != self.note_commit.0 {
+            return Err(VoucherError::PublicInputMismatch);
+        }
+        Ok(DecryptedShieldedVoucher {
+            note: candidate,
+            transfer_blinding,
+            value,
+        })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {

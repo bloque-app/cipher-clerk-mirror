@@ -253,19 +253,45 @@ impl MemLedger {
 
     /// Apply a batch of transfers, pre-computing the post-state net
     /// openings for any flagged accounts so the kernel's negativity
-    /// check sees honest openings on the happy path. Equivalent to
-    /// calling [`Self::precompute_negativity_openings`] on each transfer
-    /// followed by [`crate::apply_batch`].
+    /// check sees honest openings on the happy path.
+    ///
+    /// **Incremental precompute:** for non-LINKED batches, calls
+    /// [`Self::precompute_negativity_openings`] on each transfer
+    /// *immediately before* applying it. This makes the post/void
+    /// auto-derived effects from transfer N visible to transfer
+    /// N+1's precompute (the upfront-precompute approach missed this,
+    /// causing a same-batch post-then-touch-flagged-account flow to
+    /// spuriously fail the kernel's range check).
+    ///
+    /// For batches containing `LINKED` flags, falls back to the
+    /// upfront-precompute + single `apply_batch` path, since
+    /// chain-atomicity semantics require the whole chain to be
+    /// staged together — interleaving precompute with per-event apply
+    /// would break rollback.
     pub fn apply_batch_with_openings(
         &mut self,
         transfers: &[Transfer],
         oracle: &mut MemOracle,
         timestamp: u64,
     ) -> Vec<EventResult> {
+        let any_linked = transfers
+            .iter()
+            .any(|t| t.flags.contains(crate::types::flags::TransferFlags::LINKED));
+        if any_linked {
+            for t in transfers {
+                self.precompute_negativity_openings(t, oracle);
+            }
+            return crate::apply_batch(self, transfers, oracle, timestamp);
+        }
+        let mut out = Vec::with_capacity(transfers.len());
+        let mut current_ts = timestamp;
         for t in transfers {
             self.precompute_negativity_openings(t, oracle);
+            let r = crate::apply_batch(self, core::slice::from_ref(t), oracle, current_ts);
+            out.extend(r);
+            current_ts = current_ts.saturating_add(1);
         }
-        crate::apply_batch(self, transfers, oracle, timestamp)
+        out
     }
 
     /// Newest-first paginated transfer history for an account.
@@ -409,9 +435,20 @@ impl LedgerState for MemLedger {
 
 /// In-memory `Oracle` impl. Tracks the (value, blinding) opening for
 /// every `Amount` it commits to, so the kernel can later reveal them.
+///
+/// On `reveal_amount` for an unknown commitment, returns a synthetic
+/// non-matching opening `(0, Blinding::ZERO)` by default, so the
+/// kernel's `verify_reveal` fails and the negativity-check path
+/// cleanly maps to `BalanceMustNotBeNegative`. Set `strict = true`
+/// (or call [`Self::strict`]) to instead panic on missing openings —
+/// useful for catching host bugs (e.g. forgotten precompute) that
+/// would otherwise hide as a false negativity rejection.
 #[derive(Default, Clone)]
 pub struct MemOracle {
     pub openings: BTreeMap<[u8; 32], (u64, Blinding)>,
+    /// When true, missing openings panic rather than returning a
+    /// synthetic non-matching reveal.
+    pub strict: bool,
 }
 
 impl MemOracle {
@@ -441,12 +478,32 @@ impl MemOracle {
     pub fn record(&mut self, amount: Amount, value: u64, blinding: Blinding) {
         self.openings.insert(amount.0, (value, blinding));
     }
+
+    /// Switch this oracle into strict mode: subsequent
+    /// `reveal_amount` calls on unknown commitments panic instead of
+    /// returning a synthetic non-matching opening.
+    ///
+    /// Useful in tests / debug builds — catches the "forgot to
+    /// precompute openings" host bug that would otherwise surface as
+    /// a confusing `BalanceMustNotBeNegative`. In production the
+    /// non-strict mode is safer (kernel rejects cleanly).
+    pub fn strict(mut self) -> Self {
+        self.strict = true;
+        self
+    }
 }
 
 impl Oracle for MemOracle {
     fn reveal_amount(&mut self, a: &Amount) -> Reveal {
         if let Some((value, blinding)) = self.openings.get(&a.0).copied() {
             return Reveal { value, blinding };
+        }
+        if self.strict {
+            panic!(
+                "MemOracle (strict): no opening recorded for Amount {:02x?} — \
+                 this is a host bug (forgot to precompute / record)",
+                &a.0[..8],
+            );
         }
         // Unknown amount: return a non-matching opening so the kernel's
         // verify_reveal step fails. Used by the negative-balance check

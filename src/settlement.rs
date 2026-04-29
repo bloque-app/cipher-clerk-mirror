@@ -171,18 +171,25 @@ pub enum SettlementError {
     NetFlowDoesNotCancel,
 }
 
-/// Bilateral reconciliation: two settlement claims against each other
-/// must cover the same peer pair, currency, window, and their
-/// `net_flow` commitments must sum to a commitment of zero (which
-/// happens iff the underlying values cancel and blindings sum to a
-/// known scalar). For the strict identity check, both clerks must
-/// coordinate blindings; the looser check verifies value-cancellation
-/// up to a commitment of zero, ignoring blindings.
+/// Bilateral reconciliation: two settlement claims against each other.
+/// Verifies both signatures, asserts the peer pair / currency / window
+/// match, and asserts `sum_commits(a.net_flow, b.net_flow) == identity`
+/// (i.e. the two net-flow commitments cancel). The cancellation check
+/// is the cryptographic core of bilateral settlement: when both
+/// clerks compute their net flow from the same voucher commitments,
+/// blindings line up automatically and the sum opens to identity.
 ///
-/// Today this checks signatures + pairing; the cancellation check
-/// requires the sum of blindings as an oracle input which we don't
-/// thread through here. The chain-side equivalent runs inside zkpvm
-/// in v0.2.
+/// Returns:
+/// - `Err(BadSignature)` if either signature fails.
+/// - `Err(PeerMismatch)` if the claimant/peer pair doesn't pair up.
+/// - `Err(CurrencyMismatch)` / `Err(WindowMismatch)` for shape
+///   disagreement.
+/// - `Err(NetFlowDoesNotCancel)` if the commitment sum is non-identity.
+///
+/// In v0.2 each claim will additionally carry a zk proof that
+/// `net_flow` correctly aggregates the underlying outgoing/incoming
+/// pseudo-account state at `state_root`; until then, this check
+/// ensures the two clerks are at least mutually consistent.
 pub fn reconcile(
     a: &SettlementClaim,
     b: &SettlementClaim,
@@ -197,6 +204,10 @@ pub fn reconcile(
     }
     if a.window_start != b.window_start || a.window_end != b.window_end {
         return Err(SettlementError::WindowMismatch);
+    }
+    let sum = sum_commits(&a.net_flow, &b.net_flow);
+    if !sum.is_zero() {
+        return Err(SettlementError::NetFlowDoesNotCancel);
     }
     Ok(())
 }
@@ -238,9 +249,39 @@ mod tests {
 
     #[test]
     fn reconcile_pairs_two_claims() {
+        // Bilateral cancellation: c1's net_flow = +commit, c2's net_flow
+        // = -commit (the negated point). Their sum is identity.
         let clerk1 = Keypair::generate();
         let clerk2 = Keypair::generate();
         let net = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let net_neg = Amount::from_point(&-net.to_point().unwrap());
+        let c1 = SettlementClaim::sign(
+            clerk1.public,
+            clerk2.public,
+            840,
+            1000,
+            2000,
+            net,
+            &clerk1.secret,
+        );
+        let c2 = SettlementClaim::sign(
+            clerk2.public,
+            clerk1.public,
+            840,
+            1000,
+            2000,
+            net_neg,
+            &clerk2.secret,
+        );
+        assert_eq!(reconcile(&c1, &c2), Ok(()));
+    }
+
+    #[test]
+    fn reconcile_rejects_non_canceling_net_flow() {
+        let clerk1 = Keypair::generate();
+        let clerk2 = Keypair::generate();
+        let net = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        // Both sides claim +100 (same commit) — books don't cancel.
         let c1 = SettlementClaim::sign(
             clerk1.public,
             clerk2.public,
@@ -259,7 +300,10 @@ mod tests {
             net,
             &clerk2.secret,
         );
-        assert_eq!(reconcile(&c1, &c2), Ok(()));
+        assert_eq!(
+            reconcile(&c1, &c2),
+            Err(SettlementError::NetFlowDoesNotCancel)
+        );
     }
 
     #[test]
