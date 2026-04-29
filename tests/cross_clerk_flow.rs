@@ -6,7 +6,7 @@
 
 #![cfg(all(feature = "helpers", feature = "viewing-keys", feature = "voucher", feature = "settlement"))]
 
-use cipher_clerk::crypto::{Amount, Blinding, Keypair};
+use cipher_clerk::crypto::{Amount, Keypair};
 use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
 use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
@@ -65,7 +65,7 @@ fn cross_clerk_send_receive_settle_reconcile() {
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Pseudo-accounts for cross-clerk routing.
-    let (outgoing_to_c2, outgoing_kp) = open_account(&mut l1, &mut o1, j1, &c1_registrar, AccountKind::Liability, Iso4217::USD.as_ledger_id());
+    let (outgoing_to_c2, _outgoing_kp) = open_account(&mut l1, &mut o1, j1, &c1_registrar, AccountKind::Liability, Iso4217::USD.as_ledger_id());
     let (incoming_from_c1, incoming_kp) = open_account(&mut l2, &mut o2, j2, &c2_registrar, AccountKind::Asset, Iso4217::USD.as_ledger_id());
 
     // ----- clerk1: local debit + voucher emission -----

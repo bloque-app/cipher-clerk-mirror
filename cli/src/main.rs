@@ -1240,13 +1240,12 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
     // against the note's owner field. The owner's secret is its
     // SpendKey for nullifier derivation.
     let mut owner_secret_opt: Option<SecretKey> = None;
-    for (_id, secret) in &state.secrets {
-        if let Some(spend_candidate) = SpendKey::from_bytes(secret.to_bytes()) {
-            if spend_candidate.incoming_viewing_key().public().0 == note.owner.0 {
+    for secret in state.secrets.values() {
+        if let Some(spend_candidate) = SpendKey::from_bytes(secret.to_bytes())
+            && spend_candidate.incoming_viewing_key().public().0 == note.owner.0 {
                 owner_secret_opt = Some(secret.clone());
                 break;
             }
-        }
     }
     let owner_secret = owner_secret_opt
         .ok_or_else(|| anyhow!("no local account's IVK pubkey matches the note's owner"))?;

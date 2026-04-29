@@ -133,11 +133,10 @@ impl Voucher {
         expected_root_before: Option<[u8; 32]>,
     ) -> Result<(), VoucherError> {
         self.verify_signature(issuer_clerk_key)?;
-        if let Some(expected) = expected_root_before {
-            if self.state_root_before != expected {
+        if let Some(expected) = expected_root_before
+            && self.state_root_before != expected {
                 return Err(VoucherError::StateRootMismatch);
             }
-        }
         Ok(())
     }
 
@@ -327,11 +326,10 @@ impl ShieldedVoucher {
         expected_root_before: Option<[u8; 32]>,
     ) -> Result<(), VoucherError> {
         self.verify_signature(issuer_clerk_key)?;
-        if let Some(expected) = expected_root_before {
-            if self.state_root_before != expected {
+        if let Some(expected) = expected_root_before
+            && self.state_root_before != expected {
                 return Err(VoucherError::StateRootMismatch);
             }
-        }
         Ok(())
     }
 

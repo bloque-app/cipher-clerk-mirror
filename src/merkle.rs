@@ -250,8 +250,8 @@ fn key_in_subtree(
     kb == next_bit
 }
 
-fn subtree_with_prefix<'a>(
-    leaves: &'a BTreeMap<[u8; 16], [u8; 32]>,
+fn subtree_with_prefix(
+    leaves: &BTreeMap<[u8; 16], [u8; 32]>,
     prefix: &[u8; 16],
     prefix_len: usize,
     next_bit: bool,
