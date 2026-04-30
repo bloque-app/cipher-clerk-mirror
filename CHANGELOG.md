@@ -11,6 +11,14 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ### Added — v0.4 privacy-depth start
 
+- **Auditor flow.** `FullViewingKey::{to_bytes, from_bytes,
+  scan_voucher}` give an audit-grade 64-byte handoff key + a
+  one-call decrypt path. CLI gains `account audit-export <name>`
+  (prints fvk hex) and `audit-scan --fvk <hex> --issuer <hex>
+  <files>...` (trial-decrypts each voucher; prints decrypted
+  value/asset/note-commit/state-root for hits and summarizes).
+  6 unit tests for fvk/ivk/ovk byte round-trips and end-to-end
+  scan_voucher.
 - **`ShieldedVoucher::scan(issuer, ivks, expected_root)`** —
   wallet-side trial-decrypt primitive. Takes an iterator of candidate
   `IncomingViewingKey`s; returns the first match (signature-verifying

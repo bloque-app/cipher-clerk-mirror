@@ -139,9 +139,12 @@ versions.
 - [ ] **Cross-clerk shielded with multi-output notes.** Today's
       `shielded-send` mints exactly one note per voucher; richer
       transactions need N-input M-output spends.
-- [ ] **Auditor disclosure flows.** Hand a regulator an `fvk`,
-      regulator scans + decrypts past activity. CLI command for the
-      regulator side.
+- [x] **Auditor disclosure flows.** ✅ Shipped:
+      `FullViewingKey::{to_bytes, from_bytes, scan_voucher}` plus
+      CLI `account audit-export` (prints fvk hex) and
+      `audit-scan --fvk <hex> --issuer <hex> <files>...` (trial-
+      decrypts each voucher with the fvk; prints hits and a summary).
+      Outgoing-note scanning lands when `ovk`-tagged envelopes ship.
 
 ## Milestone v0.5 — ergonomics + ecosystem
 
