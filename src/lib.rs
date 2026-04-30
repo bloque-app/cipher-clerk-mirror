@@ -10,6 +10,7 @@ pub mod ids;
 pub mod kernel;
 pub mod merkle;
 pub mod proof_system;
+pub mod refine;
 pub mod state;
 pub mod types;
 
