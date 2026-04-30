@@ -19,20 +19,38 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
   marker trait is removed — it was unused and added trait noise without
   buying anything; all wire-format types still carry their proof bytes
   in their existing fields.
-- **`cipher_clerk::voucher::proof`** — first concrete circuit module.
-  `Public { issuer, amount_commit, state_root_before, state_root_after }`,
-  `Secret { amount, amount_blinding, sender_balance_before }`,
-  `check(public, secret)` runs the integrity rules (panics on violation
-  for zkVM compatibility), `public_bytes(public)` produces the
-  canonical, domain-separated verifier bytes. Today's `check` covers
-  the `amount_commit ↔ Pedersen(amount, blinding)` binding and the
-  no-underflow check; state-root transition consistency lands when the
-  matching kernel-side circuit ships. 6 unit tests.
+- **Per-circuit `proof` submodules** — every privacy module now ships
+  the trait-light `Public` / `Secret` / `check` / `public_bytes` shape:
+  - `voucher::proof` — `Public { issuer, amount_commit,
+    state_root_before, state_root_after }`, `Secret { amount,
+    amount_blinding, sender_balance_before }`, `check` enforces
+    `amount_commit ↔ Pedersen(amount, blinding)` plus
+    no-underflow on the local debit. (6 tests.)
+  - `settlement::proof` — `Public { claimant, peer, currency, window
+    bounds, net_flow_commit }`, `Secret { net_flow_value,
+    claimant_owes, blinding }`, `check` enforces `net_flow_commit ==
+    ±Pedersen(value, blinding)` per the sign bit. (6 tests.)
+  - `notes::proof` — `Public { spent_nullifiers, created_commitments,
+    anchor }`, `Secret { spent_inputs, created_outputs }`, `check`
+    enforces nullifier derivation, commitment binding, and per-asset
+    `Σ input == Σ output` value balance. (8 tests.) `Secret` and
+    `SpentInput` deliberately do not derive `Debug` because
+    `spend_key` is sensitive.
+  - `disclosure::proof` — four sub-modules, one per claim shape:
+    `balance_at_least` (≥ threshold), `transfer_existed` (no-op
+    today; Merkle membership lands later), `transfer_amount_equals`
+    (Pedersen open), `aggregate_in_window` (claim's commit opens to
+    `claimed_value`, and `actual_aggregate` satisfies the named
+    relation). (17 tests, including pairwise prefix-non-overlap of
+    the four domain tags.)
+- **Module moves** — `src/{voucher,settlement,notes,disclosure}.rs` →
+  `src/{voucher,settlement,notes,disclosure}/{mod.rs, proof.rs}`. Wire
+  formats unchanged.
+- **`viewing_keys::SpendKey: Clone`** — minor side-effect of moving
+  `SpendKey` by value into `notes::proof::SpentInput`.
 - **`docs/proofs.md`** — accessible (no zk vocabulary) walkthrough of
   the public/secret/check/mode model with adapter snippets for both
-  signature and external modes.
-- **Module move** — `src/voucher.rs` → `src/voucher/{mod.rs, proof.rs}`.
-  Wire formats unchanged.
+  signature and external modes; lists all four circuits as shipped.
 
 ### Added — VOS integration scaffolding
 
