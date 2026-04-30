@@ -16,7 +16,7 @@
 
 mod state;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -518,6 +518,11 @@ enum Cmd {
     },
     /// List every account in the journal.
     List,
+    /// Interactive shell. State is held in memory across commands;
+    /// mutations are saved on `:save` or `:quit` (or auto-saved on
+    /// EOF). Useful for showcase + interactive auditing where the
+    /// per-command CSV reload/rewrite is overhead.
+    Repl,
 }
 
 #[derive(Subcommand)]
@@ -624,52 +629,75 @@ fn main() -> Result<()> {
     let args = Cli::parse();
     let mut state = State::load(&args.path).context("load state")?;
 
-    match args.cmd {
+    if matches!(args.cmd, Cmd::Repl) {
+        return repl_loop(&mut state, &args.path);
+    }
+
+    dispatch(args.cmd, &mut state, Some(&args.path))
+}
+
+/// Execute a parsed `Cmd` against `state`.
+///
+/// `save_path` controls auto-save behavior:
+/// - `Some(path)`: arms that mutate state save to `path` afterwards.
+///   Matches one-shot CLI semantics.
+/// - `None`: the caller is responsible for saving (used by the repl,
+///   which holds state across commands and saves on `:save` / `:quit`).
+fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()> {
+    let save = |state: &State| -> Result<()> {
+        if let Some(p) = save_path {
+            state.save(p).context("save state")?;
+        }
+        Ok(())
+    };
+
+    match cmd {
+        Cmd::Repl => bail!("nested repl not supported; type :quit to exit the current repl"),
         Cmd::Init { code } => {
-            init(&mut state, code)?;
-            state.save(&args.path).context("save state")?;
+            init(state, code)?;
+            save(state)?;
         }
         Cmd::Account(AccountCmd::Create { name, kind, code, currency, allow_negative }) => {
-            account_create(&mut state, &name, kind, code, currency, allow_negative)?;
-            state.save(&args.path).context("save state")?;
+            account_create(state, &name, kind, code, currency, allow_negative)?;
+            save(state)?;
         }
-        Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(&state, &name)?,
-        Cmd::Account(AccountCmd::AuditExport { name }) => account_audit_export(&state, &name)?,
+        Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(state, &name)?,
+        Cmd::Account(AccountCmd::AuditExport { name }) => account_audit_export(state, &name)?,
         Cmd::Account(AccountCmd::FmdClueKey { name, out }) => {
-            account_fmd_clue_key(&state, &name, &out)?
+            account_fmd_clue_key(state, &name, &out)?
         }
         Cmd::Account(AccountCmd::FmdDetectionKey { name, precision, out }) => {
-            account_fmd_detection_key(&state, &name, precision, &out)?
+            account_fmd_detection_key(state, &name, precision, &out)?
         }
         Cmd::Transfer { from, to, amount } => {
-            transfer(&mut state, &from, &to, amount)?;
-            state.save(&args.path).context("save state")?;
+            transfer(state, &from, &to, amount)?;
+            save(state)?;
         }
         Cmd::Close { account, to, amount } => {
-            close_account(&mut state, &account, &to, amount)?;
-            state.save(&args.path).context("save state")?;
+            close_account(state, &account, &to, amount)?;
+            save(state)?;
         }
         Cmd::Deposit { account, amount } => {
-            deposit(&mut state, &account, amount)?;
-            state.save(&args.path).context("save state")?;
+            deposit(state, &account, amount)?;
+            save(state)?;
         }
         Cmd::Pending { from, to, amount } => {
-            pending(&mut state, &from, &to, amount)?;
-            state.save(&args.path).context("save state")?;
+            pending(state, &from, &to, amount)?;
+            save(state)?;
         }
         Cmd::Post { pending_id_prefix } => {
-            post_or_void(&mut state, &pending_id_prefix, true)?;
-            state.save(&args.path).context("save state")?;
+            post_or_void(state, &pending_id_prefix, true)?;
+            save(state)?;
         }
         Cmd::Void { pending_id_prefix } => {
-            post_or_void(&mut state, &pending_id_prefix, false)?;
-            state.save(&args.path).context("save state")?;
+            post_or_void(state, &pending_id_prefix, false)?;
+            save(state)?;
         }
         Cmd::Exchange { from, to, from_amount, to_amount, fee } => {
-            exchange(&mut state, &from, &to, from_amount, to_amount, fee)?;
-            state.save(&args.path).context("save state")?;
+            exchange(state, &from, &to, from_amount, to_amount, fee)?;
+            save(state)?;
         }
-        Cmd::ClerkPubkey => clerk_pubkey(&state)?,
+        Cmd::ClerkPubkey => clerk_pubkey(state)?,
         Cmd::AuditScan { fvk, issuer, files } => audit_scan(&fvk, &issuer, &files)?,
         Cmd::FmdFlag { voucher, clue_key, precision, out } => {
             fmd_flag(&voucher, &clue_key, precision, &out)?
@@ -678,58 +706,203 @@ fn main() -> Result<()> {
             fmd_prefilter(&detection_key, &files)?
         }
         Cmd::CrossSend { from, amount, to_clerk, to_ivk_pk, out } => {
-            cross_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
-            state.save(&args.path).context("save state")?;
+            cross_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
+            save(state)?;
         }
         Cmd::CrossReceive { to, voucher, from_clerk, expected_root_before } => {
             cross_receive(
-                &mut state,
+                state,
                 &to,
                 &voucher,
                 &from_clerk,
                 expected_root_before.as_deref(),
             )?;
-            state.save(&args.path).context("save state")?;
+            save(state)?;
         }
         Cmd::Settle { peer, currency, window_start, window_end, out } => {
-            settle(&state, &peer, currency, window_start, window_end, &out)?;
+            settle(state, &peer, currency, window_start, window_end, &out)?;
         }
         Cmd::SettleVerify { path } => settle_verify(&path)?,
         Cmd::SettleReconcile { a, b } => settle_reconcile(&a, &b)?,
         Cmd::Prove(ProveCmd::BalanceAtLeast { name, threshold, out }) => {
-            prove_balance_at_least(&state, &name, threshold, &out)?;
+            prove_balance_at_least(state, &name, threshold, &out)?;
         }
         Cmd::Prove(ProveCmd::TransferExisted { id_prefix, out }) => {
-            prove_transfer_existed_cli(&state, &id_prefix, &out)?;
+            prove_transfer_existed_cli(state, &id_prefix, &out)?;
         }
         Cmd::Prove(ProveCmd::TransferAmountEquals { id_prefix, value, out }) => {
-            prove_transfer_amount_equals_cli(&state, &id_prefix, value, &out)?;
+            prove_transfer_amount_equals_cli(state, &id_prefix, value, &out)?;
         }
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
         Cmd::Seal { from, to, amount } => {
-            seal_note(&mut state, &from, &to, amount)?;
-            state.save(&args.path).context("save state")?;
+            seal_note(state, &from, &to, amount)?;
+            save(state)?;
         }
         Cmd::Open { commit_prefix, dest } => {
-            open_note(&mut state, &commit_prefix, &dest)?;
-            state.save(&args.path).context("save state")?;
+            open_note(state, &commit_prefix, &dest)?;
+            save(state)?;
         }
-        Cmd::NotesList => notes_list(&state)?,
+        Cmd::NotesList => notes_list(state)?,
         Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
         Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
         Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, out } => {
-            shielded_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
-            state.save(&args.path).context("save state")?;
+            shielded_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
+            save(state)?;
         }
         Cmd::ShieldedReceive { voucher, from_clerk } => {
-            shielded_receive(&mut state, &voucher, &from_clerk)?;
-            state.save(&args.path).context("save state")?;
+            shielded_receive(state, &voucher, &from_clerk)?;
+            save(state)?;
         }
-        Cmd::Balance { name } => show_balance(&state, &name)?,
-        Cmd::History { name, limit } => show_history(&state, &name, limit)?,
-        Cmd::List => list_accounts(&state)?,
+        Cmd::Balance { name } => show_balance(state, &name)?,
+        Cmd::History { name, limit } => show_history(state, &name, limit)?,
+        Cmd::List => list_accounts(state)?,
     }
     Ok(())
+}
+
+/// Interactive shell. Reads commands from stdin, dispatches them
+/// against an in-memory `State` that persists across commands.
+/// State saves to `save_path` only on `:save` or `:quit`.
+///
+/// Built-in `:` commands:
+///   :save           — flush state to disk now
+///   :quit  / :q     — save and exit
+///   :exit           — exit WITHOUT saving (changes since last :save are lost)
+///   :help  / :?     — print this help
+///
+/// Anything else is parsed as a regular `cipherclerk` subcommand
+/// (`init`, `account create`, `transfer`, etc.). Tokenization is
+/// whitespace-split — quoted args don't get special handling. For
+/// shell-like parsing run `cipherclerk` per-command instead.
+fn repl_loop(state: &mut State, save_path: &Path) -> Result<()> {
+    use std::io::{BufRead, Write};
+
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    let mut input = stdin.lock();
+    let mut line = String::new();
+    let mut dirty = false;
+
+    println!(
+        "cipherclerk repl — state: {}\n  type :help for built-ins, :quit to exit",
+        save_path.display()
+    );
+
+    loop {
+        if dirty {
+            print!("(unsaved) ❯ ");
+        } else {
+            print!("❯ ");
+        }
+        stdout.flush().ok();
+
+        line.clear();
+        let n = input.read_line(&mut line).context("read stdin")?;
+        if n == 0 {
+            // EOF — treat as :quit.
+            if dirty {
+                state.save(save_path).context("save state")?;
+                println!("(saved on EOF)");
+            }
+            return Ok(());
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        // Built-in `:` commands.
+        if let Some(rest) = trimmed.strip_prefix(':') {
+            match rest.trim() {
+                "save" => {
+                    state.save(save_path).context("save state")?;
+                    dirty = false;
+                    println!("saved");
+                }
+                "quit" | "q" => {
+                    if dirty {
+                        state.save(save_path).context("save state")?;
+                        println!("saved");
+                    }
+                    return Ok(());
+                }
+                "exit" => return Ok(()),
+                "help" | "?" => {
+                    println!("built-ins:");
+                    println!("  :save            flush state to disk");
+                    println!("  :quit / :q       save and exit");
+                    println!("  :exit            exit WITHOUT saving");
+                    println!("  :help / :?       this message");
+                    println!("\nor any cipherclerk subcommand without the `cipherclerk` prefix:");
+                    println!("  init / account create / transfer / list / balance / ...");
+                }
+                _ => println!("unknown built-in `:{rest}` (try :help)"),
+            }
+            continue;
+        }
+
+        // Regular subcommand. Tokenize, prepend "cipherclerk" as
+        // argv[0], and re-parse via clap.
+        let mut argv: Vec<String> = vec!["cipherclerk".to_string()];
+        argv.extend(trimmed.split_whitespace().map(String::from));
+
+        match Cli::try_parse_from(&argv) {
+            Ok(parsed) => {
+                if matches!(parsed.cmd, Cmd::Repl) {
+                    println!("nested repl not supported (already in one)");
+                    continue;
+                }
+                // Track mutation by checking if the command is one
+                // that auto-save would trigger.
+                let mutates = command_mutates_state(&parsed.cmd);
+                match dispatch(parsed.cmd, state, None) {
+                    Ok(()) => {
+                        if mutates {
+                            dirty = true;
+                        }
+                    }
+                    Err(e) => println!("error: {e}"),
+                }
+            }
+            Err(e) => {
+                // clap prints usage; suppress the "Usage:" wall in
+                // repl mode by stripping clap's exit-code formatting.
+                println!("{}", e.kind().as_str().unwrap_or("parse error"));
+                println!("{e}");
+            }
+        }
+    }
+}
+
+/// Whether a `Cmd` mutates `State` (so the repl knows to mark dirty).
+/// Read-only commands (Balance, List, History, NotesList, ClerkPubkey,
+/// StateRoot, AccountCmd::IvkPk / AuditExport / FmdClueKey /
+/// FmdDetectionKey, the `Verify` family, audit + fmd dispatch) never
+/// flip the dirty bit; everything else does.
+fn command_mutates_state(cmd: &Cmd) -> bool {
+    !matches!(
+        cmd,
+        Cmd::Account(AccountCmd::IvkPk { .. })
+            | Cmd::Account(AccountCmd::AuditExport { .. })
+            | Cmd::Account(AccountCmd::FmdClueKey { .. })
+            | Cmd::Account(AccountCmd::FmdDetectionKey { .. })
+            | Cmd::ClerkPubkey
+            | Cmd::AuditScan { .. }
+            | Cmd::FmdFlag { .. }
+            | Cmd::FmdPrefilter { .. }
+            | Cmd::Settle { .. }
+            | Cmd::SettleVerify { .. }
+            | Cmd::SettleReconcile { .. }
+            | Cmd::Prove(_)
+            | Cmd::Verify { .. }
+            | Cmd::NotesList
+            | Cmd::VoucherInspect { .. }
+            | Cmd::StateRoot
+            | Cmd::Balance { .. }
+            | Cmd::History { .. }
+            | Cmd::List
+            | Cmd::Repl
+    )
 }
 
 /// Reserved name prefix for per-currency standing vault accounts.

@@ -188,9 +188,15 @@ Lower-priority polish that makes the library more pleasant to adopt.
       SOL/ADA/DOT/WETH) parse to their built-in registry ids.
       `currency_display` helper used everywhere a currency label
       appears in CLI output or generated account names.
-- [ ] **`cipherclerk repl` — interactive shell.** Single process,
-      held state, history. Useful for showcase + interactive
-      auditing.
+- [x] **`cipherclerk repl` — interactive shell.** ✅ Shipped:
+      `cipherclerk -p <path> repl` enters an in-memory loop. Each
+      line is parsed as a regular subcommand and dispatched against
+      the held state. State persists to disk on `:save` or `:quit`
+      (auto-saved on EOF if the buffer's dirty). No third-party
+      line-editing dep — plain stdin. Built-ins: `:save`, `:quit`,
+      `:exit` (no save), `:help`. Dispatch is shared with one-shot
+      mode via the new `dispatch(cmd, state, Option<save_path>)`
+      helper; `command_mutates_state` tracks the dirty flag.
 
 ## Wishlist / deferred
 
