@@ -9,13 +9,12 @@ Done* (concrete bar). For shipped work see
 ## Milestone v0.2 — zkVM proof integration & VOS host wiring
 
 The single biggest piece, plus the VOS-side hooks that pair with it.
-See [`docs/vos-integration.md`](docs/vos-integration.md) for the
+Today's signed-assertion bodies in `voucher` / `disclosure` /
+`settlement` / `notes` get replaced by zk proofs at the same wire
+shapes — wire formats stay stable. See
+[`docs/vos-integration.md`](docs/vos-integration.md) for the
 parent-agent / sub-actor lifecycle and what cipher-clerk expects from
 the host.
-
-The single biggest piece. Today's signed-assertion bodies in
-`voucher` / `disclosure` / `settlement` / `notes` get replaced by
-zk proofs at the same wire shapes. Wire formats stay stable.
 
 **Outcome:** an honest clerk produces a real proof; a malicious
 clerk that forges a voucher / disclosure / claim is caught by
@@ -43,16 +42,21 @@ verification, not just signature presence.
       proof types.
 - [ ] At least one end-to-end test that produces a real proof,
       ships it across a CLI boundary, and verifies it.
-- [ ] **`LedgerStateRead` trait split.** Refine APIs take
-      `&dyn LedgerStateRead`; `LedgerState: LedgerStateRead`
-      adds the write methods. Today's `SnapshotLedger` adapter
-      panics-on-write as a stop-gap; the trait split makes
-      "read-only" type-system-enforced.
-- [ ] **`apply_batch_refine` helper.** Returns
-      `RefinedBatch { results, state_delta, root_before, root_after }`
-      — the parent's accumulate phase iterates the delta against
-      persistent storage instead of re-running the kernel. See
-      docs/vos-integration.md for the proposed shape.
+- [—] ~~**`LedgerStateRead` trait split.**~~ *Not needed:* the
+      borrow checker already enforces refine read-only-ness via
+      `&S: LedgerState` (`put_*` methods take `&mut self`, so they
+      are unreachable through an immutable reference). A separate
+      trait would cascade through every caller for zero soundness
+      benefit. `SnapshotLedger` remains as a defense-in-depth
+      adapter for hosts that want a runtime panic on accidental
+      write attempts.
+- [x] **`apply_batch_refine` helper.** ✅ Shipped: returns
+      `RefinedBatch { results, delta, root_before, root_after }`.
+      `StateDelta::apply(&mut state, &mut oracle)` is the parent's
+      accumulate-phase replay primitive. Internal `RefineStaging`
+      overlay-on-snapshot adapter handles read-through + write-capture.
+      `root_after` placeholder == `root_before`; the parent re-derives
+      the real post-state root after `delta.apply`.
 
 This milestone enables every later one.
 
@@ -151,9 +155,12 @@ Items the audit surfaced or that are interesting but unscoped.
   `close <account> <to> <amount>` issues a final transfer with
   `CLOSING_DEBIT` set; subsequent transfers touching the closed
   account are rejected with `DebitAccountAlreadyClosed`.
-- **Settlement aggregation across multiple peers in one claim.**
-  Today's `SettlementClaim` is bilateral; chain settlement aggregates
-  N peers into one on-chain transition.
+- ~~**Settlement aggregation across multiple peers in one claim.**~~
+  ✅ Shipped: `settlement::reconcile_multi_peer(claimant, pairs) →
+  AggregatedNetFlow` verifies a bundle of bilateral pairs from one
+  claimant against N peers, returns per-currency aggregate net-flow
+  commitments. Cross-currency netting still requires an FX layer
+  (out of scope).
 - **`--shielded` auto-routing.** CLI auto-picks `transfer` vs `seal`
   based on whether the recipient has a published IVK pubkey.
 - **Browser-side wallet.** Compile the kernel + viewing_keys to wasm,

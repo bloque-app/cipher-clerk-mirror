@@ -11,6 +11,23 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ### Added — VOS integration scaffolding
 
+- **`apply_batch_refine`** — VOS-style refine-phase apply.
+  `apply_batch_refine(snapshot, events, oracle, ts) -> RefinedBatch
+  { results, delta, root_before, root_after }` runs the kernel
+  against `&S: LedgerState` (immutable borrow), captures the
+  proposed mutations into a `StateDelta`, and returns the per-event
+  results plus root anchors. `StateDelta::apply(&mut state,
+  &mut oracle)` is the parent's accumulate-phase replay primitive.
+  No separate `LedgerStateRead` trait split was needed — Rust's
+  borrow checker already enforces the read-only property because
+  `put_*` methods take `&mut self`. 3 unit tests.
+- **`settlement::reconcile_multi_peer`** — bundle reconciliation
+  for one claimant against N peers. Verifies each bilateral pair
+  via `reconcile`, asserts shared `(claimant, window)`, and
+  returns per-currency `AggregatedNetFlow` (Pedersen sum of the
+  claimant's net-flow commitments segregated by currency). The
+  aggregate is what chain settlement needs — match it against the
+  claimant's pseudo-account treasury delta. 6 unit tests.
 - **`SnapshotLedger`** read-only `LedgerState` adapter. Wraps an
   existing state, passes reads through, panics on every write.
   Catches host bugs in VOS-style refine-phase sub-actors that

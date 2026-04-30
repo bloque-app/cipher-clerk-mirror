@@ -7,9 +7,9 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **117 passing** (lib + integration + property) |
+| Tests | **140 passing** (lib + integration + property) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
-| MSRV | edition 2024 (no explicit floor declared yet) |
+| MSRV | edition 2024, `rust-version = "1.85"` |
 
 ## Solid — kernel + types
 
@@ -36,11 +36,13 @@ breaking release.
   `AccountCode` trait + `BankCode`. Bring-your-own currency enums
   via blanket `impl Currency for u32`.
 - **VOS integration scaffolding** — `SnapshotLedger` read-only
-  adapter (panics on write, useful for refine-phase sub-actors);
+  adapter (panics on write, defense-in-depth for refine-phase
+  sub-actors); `apply_batch_refine(snapshot, events, oracle, ts)
+  → RefinedBatch { results, delta, root_before, root_after }` with
+  `StateDelta::apply` for parent's accumulate-phase replay.
   `docs/vos-integration.md` captures the parent / sub-actor
   lifecycle, what VOS must guarantee, and what cipher-clerk
-  provides. The `LedgerStateRead` trait split + `apply_batch_refine`
-  helper land in v0.2 alongside the zkpvm wiring.
+  provides.
 - **Helpers** (feature: `helpers`) — `MemLedger`, `MemOracle`
   (with optional `strict()` mode), `bootstrap_journal`,
   `apply_batch_with_openings` (incremental precompute + LINKED
@@ -79,7 +81,7 @@ swaps for zkVM-produced proofs at the same wire shapes.
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), **ChaCha20-Poly1305** AEAD (RustCrypto) | None — the AEAD is the vetted RustCrypto impl |
 | `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers | `ZkProof.bytes` is opaque, populated by zkpvm in v0.2 |
 | `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals`, `prove_aggregate_in_window` — each as signed assertions over canonical, domain-separated public-input bytes; self-describing parse via `kind()` | The proof body is a clerk-key Schnorr signature today; v0.2 swaps in a stwo zk proof with the same verifier API |
-| `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`) | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
+| `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer(claimant, pairs) → AggregatedNetFlow` rolls up N bilateral pairs into per-currency aggregate commitments for one chain transition | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
 | `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection + Merkle anchor; `seal` / `open` kernel bridges through a shielded-pool pseudo-account | `ShieldedTransfer.proof` opaque; without the v0.2 zk spend proof, on-chain observers can link `seal` to its eventual `open` by matching value/timing |
 
 ## Constant-time properties
@@ -98,7 +100,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 117 tests total. Includes:
+- 140 tests total. Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
