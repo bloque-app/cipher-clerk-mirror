@@ -296,22 +296,87 @@ pub fn seal(
     note: Note,
     timestamp: u64,
 ) -> Result<ShieldedTransfer, NotePoolError> {
-    let amt = oracle.commit(note.value);
+    seal_many(
+        ledger,
+        pool,
+        oracle,
+        journal,
+        source,
+        source_secret,
+        shielded_pool,
+        alloc::vec![note],
+        timestamp,
+    )
+}
+
+/// Multi-output [`seal`]: mint N notes from a single transparent debit.
+///
+/// All output notes must share `asset_tag` (the kernel debit is one
+/// commitment per ledger; mixing assets in one seal would break per-
+/// (ledger, layer) zero-sum).
+///
+/// Steps:
+/// 1. Compute the per-note commitments and verify each note's
+///    blinding is canonical.
+/// 2. Debit `source` by `Σ note.value` against the shielded-pool
+///    pseudo-account. One kernel transfer, one Pedersen commitment to
+///    the total.
+/// 3. Insert every commitment into the pool tree (in order).
+///
+/// Returns a [`ShieldedTransfer`] whose `created` field carries each
+/// commitment in the same order as `notes`.
+///
+/// Returns `Err(NotePoolError::UnbalancedShieldedTransfer)` on empty
+/// input or asset-tag disagreement; `Err(NotePoolError::InvalidProof)`
+/// if any note has a non-canonical blinding.
+#[cfg(feature = "helpers")]
+pub fn seal_many(
+    ledger: &mut crate::helpers::MemLedger,
+    pool: &mut NotePool,
+    oracle: &mut crate::helpers::MemOracle,
+    journal: crate::ids::JournalId,
+    source: &crate::types::Account,
+    source_secret: &crate::crypto::SecretKey,
+    shielded_pool: &crate::types::Account,
+    notes: alloc::vec::Vec<Note>,
+    timestamp: u64,
+) -> Result<ShieldedTransfer, NotePoolError> {
+    if notes.is_empty() {
+        return Err(NotePoolError::UnbalancedShieldedTransfer);
+    }
+    let asset_tag = notes[0].asset_tag;
+    if !notes.iter().all(|n| n.asset_tag == asset_tag) {
+        return Err(NotePoolError::UnbalancedShieldedTransfer);
+    }
+
+    let mut commitments: alloc::vec::Vec<Amount> =
+        alloc::vec::Vec::with_capacity(notes.len());
+    let mut total_value: u64 = 0;
+    for n in &notes {
+        commitments.push(n.commitment().ok_or(NotePoolError::InvalidProof)?);
+        total_value = total_value
+            .checked_add(n.value)
+            .ok_or(NotePoolError::UnbalancedShieldedTransfer)?;
+    }
+
+    let amt = oracle.commit(total_value);
     let t = crate::types::Transfer::builder(journal)
         .debit(source, crate::types::Layer::Settled, amt)
         .credit(shielded_pool, crate::types::Layer::Settled, amt)
         .signed_with(&[(source, source_secret)]);
-    let commitment = note.commitment().ok_or(NotePoolError::InvalidProof)?;
+
     let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
     if results[0].status != crate::error::EventStatus::Created {
         return Err(NotePoolError::InvalidProof);
     }
 
-    pool.insert_commitment(commitment);
+    for c in &commitments {
+        pool.insert_commitment(*c);
+    }
 
     Ok(ShieldedTransfer {
         spent: alloc::vec::Vec::new(),
-        created: alloc::vec![commitment],
+        created: commitments,
         anchor: pool.anchor(),
         proof: ShieldedProof::default(),
     })

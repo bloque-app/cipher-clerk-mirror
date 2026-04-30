@@ -5,7 +5,7 @@
 #![cfg(all(feature = "helpers", feature = "viewing-keys", feature = "notes"))]
 
 use cipher_clerk::helpers::{MemLedger, MemOracle};
-use cipher_clerk::notes::{open, seal, Note, NotePool, NotePoolError};
+use cipher_clerk::notes::{open, seal, seal_many, Note, NotePool, NotePoolError};
 use cipher_clerk::prelude::*;
 use cipher_clerk::viewing_keys::SpendKey;
 use rand_core::RngCore;
@@ -185,4 +185,168 @@ fn open_rejects_note_not_in_pool() {
         700_000,
     );
     assert_eq!(result.unwrap_err(), NotePoolError::NoteNotInTree);
+}
+
+#[test]
+fn seal_many_mints_three_notes_from_one_debit() {
+    let mut ledger = MemLedger::new();
+    let mut oracle = MemOracle::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let usd = Iso4217::USD.as_ledger_id();
+
+    let (alice, alice_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, usd);
+    let (vault, vault_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+    let (shielded_pool, _pool_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+
+    // Fund alice 300 USD.
+    let fund_amt = oracle.commit(300);
+    let fund_t = Transfer::builder(journal)
+        .debit(&vault, Layer::Settled, fund_amt)
+        .credit(&alice, Layer::Settled, fund_amt)
+        .signed_with(&[(&vault, &vault_kp.secret)]);
+    let r = ledger.apply_batch_with_openings(&[fund_t], &mut oracle, 600_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+
+    // Build three notes (40 + 60 + 100 = 200 USD).
+    let owner_a = Keypair::generate();
+    let owner_b = Keypair::generate();
+    let owner_c = Keypair::generate();
+    let n1 = Note { asset_tag: usd, value: 40, owner: owner_a.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+    let n2 = Note { asset_tag: usd, value: 60, owner: owner_b.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+    let n3 = Note { asset_tag: usd, value: 100, owner: owner_c.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+
+    let mut pool = NotePool::new();
+    let stx = seal_many(
+        &mut ledger,
+        &mut pool,
+        &mut oracle,
+        journal,
+        &alice,
+        &alice_kp.secret,
+        &shielded_pool,
+        vec![n1.clone(), n2.clone(), n3.clone()],
+        700_000,
+    ).expect("seal_many succeeds");
+
+    // 3 commitments minted, in input order.
+    assert_eq!(stx.created.len(), 3);
+    assert_eq!(stx.created[0].0, n1.commitment().unwrap().0);
+    assert_eq!(stx.created[1].0, n2.commitment().unwrap().0);
+    assert_eq!(stx.created[2].0, n3.commitment().unwrap().0);
+
+    // Pool's anchor is the post-batch root.
+    assert_eq!(stx.anchor, pool.anchor());
+    // Each historical version anchor is preserved.
+    assert_eq!(pool.version_count(), 3);
+    assert!(pool.anchor_at(0).is_some());
+    assert!(pool.anchor_at(1).is_some());
+    assert!(pool.anchor_at(2).is_some());
+
+    // Alice's settled balance shrinks by exactly 200 (Σ note values).
+    let alice_balance = ledger
+        .transfers
+        .values()
+        .flat_map(|t| t.entries.iter())
+        .filter(|e| e.account_id == alice.id && e.layer == Layer::Settled)
+        .fold(0i64, |acc, e| {
+            let (v, _) = oracle.openings.get(&e.amount.0).copied().unwrap();
+            match e.direction {
+                Direction::Debit => acc - v as i64,
+                Direction::Credit => acc + v as i64,
+            }
+        });
+    // alice is Liability (normal balance Credit) → fund 300 - debit 200 = 100
+    // computed as Σ credits (300) - Σ debits (200) = 100.
+    assert_eq!(alice_balance, 100);
+}
+
+#[test]
+fn seal_many_rejects_empty_input() {
+    let mut ledger = MemLedger::new();
+    let mut oracle = MemOracle::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let usd = Iso4217::USD.as_ledger_id();
+    let (alice, alice_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, usd);
+    let (shielded_pool, _) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+    let mut pool = NotePool::new();
+    let err = seal_many(
+        &mut ledger,
+        &mut pool,
+        &mut oracle,
+        journal,
+        &alice,
+        &alice_kp.secret,
+        &shielded_pool,
+        vec![],
+        700_000,
+    ).unwrap_err();
+    assert_eq!(err, NotePoolError::UnbalancedShieldedTransfer);
+}
+
+#[test]
+fn seal_many_rejects_mixed_assets() {
+    let mut ledger = MemLedger::new();
+    let mut oracle = MemOracle::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let usd = Iso4217::USD.as_ledger_id();
+    let eur = Iso4217::EUR.as_ledger_id();
+    let (alice, alice_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, usd);
+    let (shielded_pool, _) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+    let owner = Keypair::generate();
+    let n_usd = Note { asset_tag: usd, value: 10, owner: owner.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+    let n_eur = Note { asset_tag: eur, value: 10, owner: owner.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+    let mut pool = NotePool::new();
+    let err = seal_many(
+        &mut ledger,
+        &mut pool,
+        &mut oracle,
+        journal,
+        &alice,
+        &alice_kp.secret,
+        &shielded_pool,
+        vec![n_usd, n_eur],
+        700_000,
+    ).unwrap_err();
+    assert_eq!(err, NotePoolError::UnbalancedShieldedTransfer);
+}
+
+#[test]
+fn seal_many_one_note_matches_seal() {
+    // Single-output seal_many should be observably the same as seal.
+    let mut ledger = MemLedger::new();
+    let mut oracle = MemOracle::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let usd = Iso4217::USD.as_ledger_id();
+
+    let (alice, alice_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, usd);
+    let (vault, vault_kp) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+    let (shielded_pool, _) = open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
+    let fund_amt = oracle.commit(100);
+    let fund_t = Transfer::builder(journal)
+        .debit(&vault, Layer::Settled, fund_amt)
+        .credit(&alice, Layer::Settled, fund_amt)
+        .signed_with(&[(&vault, &vault_kp.secret)]);
+    ledger.apply_batch_with_openings(&[fund_t], &mut oracle, 600_000);
+
+    let owner = Keypair::generate();
+    let n = Note { asset_tag: usd, value: 25, owner: owner.public, blinding: Blinding::random(&mut rand_core::OsRng), rho: random_rho() };
+    let mut pool = NotePool::new();
+    let stx = seal_many(
+        &mut ledger,
+        &mut pool,
+        &mut oracle,
+        journal,
+        &alice,
+        &alice_kp.secret,
+        &shielded_pool,
+        vec![n.clone()],
+        700_000,
+    ).unwrap();
+    assert_eq!(stx.created.len(), 1);
+    assert_eq!(stx.created[0].0, n.commitment().unwrap().0);
+    assert_eq!(pool.version_count(), 1);
 }
