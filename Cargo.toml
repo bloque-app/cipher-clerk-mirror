@@ -43,6 +43,13 @@ disclosure = []
 settlement = ["voucher"]
 # L2 — parallel notes-and-nullifiers pool for graph privacy.
 notes = ["viewing-keys"]
+# Fuzzy Message Detection (Phase 1, scheme port of Beck/Len/Miers/Green
+# FMD2 to Ristretto255). EXPERIMENTAL: implementation has not been
+# externally audited; see docs/fmd.md for the construction and the
+# discipline rules. Do NOT deploy with real value until reviewed.
+# Behind a separate feature flag from `viewing-keys` so it can't be
+# accidentally enabled.
+fmd-experimental = ["signing", "dep:subtle"]
 # Umbrella turning on every roadmap module at once.
 roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
 
@@ -56,6 +63,10 @@ rand_core = { version = "0.6", default-features = false, optional = true }
 # chacha20poly1305 is no_std-compatible (alloc only), constant-time
 # in the relevant comparisons, and audited.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+# Constant-time primitives for FMD's per-bit accumulation. Already a
+# transitive dep through curve25519-dalek; named here so we can use it
+# directly under the fmd-experimental feature.
+subtle = { version = "2", default-features = false, optional = true }
 
 [dev-dependencies]
 proptest = "1"

@@ -9,6 +9,33 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — FMD phase 1 (experimental)
+
+- **`cipher_clerk::fmd`** module behind the `fmd-experimental` feature.
+  Direct port of S-FMD2 (Beck/Len/Miers/Green, IACR 2021/089) onto
+  Ristretto255. Lets a recipient hand a `DetectionKey` to a remote
+  scanner; the scanner prefilters at FP rate `2^-γ` without learning
+  which messages truly belong to the recipient.
+- Phase-1 fixes γ = 8 (FP rate ≈ 0.39%). 65-byte `Flag` wire format
+  (`P || y || ciphertext`).
+- Types: `RootKey`, `ClueKey`, `DetectionKey`, `Flag`. Operations:
+  `RootKey::{generate, clue_key, detection_key}`,
+  `ClueKey::flag(rng)`, `DetectionKey::test(&Flag)`,
+  `Flag::{to_bytes, from_bytes}`.
+- Hash domains: `cipher-clerk/fmd/bit/v1` (per-bit derivation) and
+  `cipher-clerk/fmd/scalar/v1` (challenge derivation). Constant-time
+  test loop via `subtle::Choice` accumulation.
+- 10 unit tests including statistical FP-rate validation
+  (K=500 unrelated keys, ≤15 hits accepted).
+- **`docs/fmd.md`** — full construction with a paper-line-by-code-line
+  mapping, security argument, implementation discipline, and a
+  ledger of what's deferred to phase 2 (variable precision, behavioral
+  oracle vs. Penumbra, envelope integration, CLI).
+
+**EXPERIMENTAL**: the implementation is unaudited. The
+`fmd-experimental` feature flag is structural — it exists so users
+can't accidentally enable FMD without explicitly opting in.
+
 ### Changed — review-driven cleanup
 
 - **`RefinedBatch.root_after: Option<[u8; 32]>`** — was `[u8; 32]`

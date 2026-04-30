@@ -35,6 +35,9 @@ pub mod settlement;
 #[cfg(feature = "notes")]
 pub mod notes;
 
+#[cfg(feature = "fmd-experimental")]
+pub mod fmd;
+
 pub mod prelude;
 
 pub use kernel::{apply_account_creations, apply_batch};
