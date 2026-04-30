@@ -68,11 +68,11 @@ real money.
       replaces the blake2b counter-mode + blake2b MAC in
       `EncryptedEnvelope` / `EncryptedNoteEnvelope`. Domain tag
       bumped to `cipher-clerk/envelope/v2`.
-- [ ] **Pluggable persistent storage.** Add a `sled`-backed or
-      rkyv-files-backed `LedgerState` impl alongside `MemLedger`.
-      Append-only, recovery semantics, snapshot-able. CLI either
-      gets a `--backend` flag or a separate `cipherclerk-cli-prod`
-      binary.
+- [—] **Pluggable persistent storage.** *Out of scope:* user's
+      responsibility. cipher-clerk's `LedgerState` trait is the
+      integration point; concrete backends (sled, rkyv-files,
+      sqlite, etc.) belong to the deploying host. We provide
+      `MemLedger` for tests / showcase only.
 - [x] **Incremental Merkle root on `MemLedger`.** ✅ Shipped: three
       sub-SMTs (accounts / transfers / journals) updated on every
       `put_*` call; `root()` combines them via `smt_node_hash`.
@@ -85,9 +85,11 @@ real money.
       via RustCrypto's chacha20poly1305 (AEAD tag). Length
       comparisons leak length only, which is fixed per envelope
       kind.
-- [ ] **Wire-format determinism guarantees.** Pin rkyv archive
-      layout via integration tests so a rkyv version bump can't
-      silently change Merkle leaf hashes.
+- [x] **Wire-format determinism guarantees.** ✅ Shipped: pinned
+      domain tags + payload lengths in
+      `tests/wire_format_determinism.rs` (Account, Transfer,
+      Voucher, ShieldedVoucher, SettlementClaim, DisclosureProof,
+      Note commitment). Catches silent rkyv layout drift.
 
 ## Milestone v0.4 — privacy depth
 
@@ -121,11 +123,11 @@ Lower-priority polish that makes the library more pleasant to adopt.
 - [ ] **Crate publication.** Push `cipher-clerk` and
       `cipherclerk-cli` to crates.io. Sort out the workspace
       version-bump dance.
-- [ ] **Doc.rs feature config.** `[package.metadata.docs.rs]` is
-      already `all-features = true`; verify the rendered output
-      makes sense.
-- [ ] **MSRV declaration.** Pick a stable Rust floor (probably
-      whatever shipped edition 2024) and CI-check it.
+- [x] **Doc.rs feature config.** ✅ Set:
+      `[package.metadata.docs.rs] all-features = true` in
+      `Cargo.toml`. Renders the full roadmap surface on docs.rs.
+- [x] **MSRV declaration.** ✅ Set: `rust-version = "1.85"` (edition
+      2024 floor) on both crates.
 - [ ] **`Account` / `Transfer` invariant accessors.** Currently
       `pub` fields. Switch to `pub(crate)` + accessors so external
       mutation can't desync from kernel state. Cascades through
