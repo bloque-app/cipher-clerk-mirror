@@ -15,10 +15,15 @@
 //! - [`aggregate_in_window`] — "the sum of transfers matching this
 //!   filter, in this window, satisfies this claim (≥ / ≤ / ==)."
 //!
-//! Each sub-module's `public_bytes` uses a domain tag distinct from
-//! the existing wire-format `prove_*` headers (suffix `-proof/v1`),
-//! so a wire-format signature can never be replayed as a proof and
-//! vice versa.
+//! Each sub-module's `public_bytes` uses the SAME domain tag as the
+//! corresponding legacy [`super::prove_*`] / [`super::verify_*`]
+//! header. This is intentional: a `DisclosureProof` produced by the
+//! legacy path is exactly `[public_bytes(public) || 64-byte signature]`,
+//! so a CLI verifier can route through
+//! [`crate::proof::signature::verify`] using the new
+//! `public_bytes` helpers without changing the wire format. The
+//! domain tags are still pairwise non-prefix-equal so a balance proof
+//! can't be replayed as a transfer proof.
 
 pub mod balance_at_least {
     //! "Account has at least `threshold` at `state_root`."
@@ -28,7 +33,7 @@ pub mod balance_at_least {
     use crate::ids::AccountId;
     use crate::types::Layer;
 
-    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure-proof/balance-at-least/v1";
+    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {
@@ -75,7 +80,7 @@ pub mod transfer_existed {
 
     use crate::ids::TransferId;
 
-    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure-proof/transfer-existed/v1";
+    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {
@@ -115,7 +120,7 @@ pub mod transfer_amount_equals {
     use crate::crypto::{Amount, Blinding};
     use crate::ids::TransferId;
 
-    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure-proof/transfer-amount-equals/v1";
+    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v1";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {
@@ -167,7 +172,7 @@ pub mod aggregate_in_window {
     use crate::ids::{AccountId, JournalId};
     use crate::types::Direction;
 
-    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure-proof/aggregate/v1";
+    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
 
     /// Filter selecting which transfers to aggregate.
     #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1707,22 +1707,58 @@ fn prove_transfer_amount_equals_cli(
     Ok(())
 }
 
+/// Verify a disclosure proof file.
+///
+/// Routes through the new `proof::signature::verify` API:
+///
+/// 1. Read the legacy `DisclosureProof.bytes` (= public_bytes || sig_64).
+/// 2. Detect the claim shape via `DisclosureProof::kind`.
+/// 3. Parse the public inputs and rebuild the matching
+///    `disclosure::proof::*::Public` struct.
+/// 4. Compute `disclosure::proof::*::public_bytes(&public)`.
+/// 5. Build a `Proof { mode: Signature, bytes: sig_64 }` envelope.
+/// 6. Call `proof::signature::verify(&public_bytes, &clerk, &proof)`.
+///
+/// Same wire format as before — the new module's domain tags
+/// intentionally match the legacy ones, so a file produced by the
+/// legacy `prove_*` helpers verifies through the new envelope path
+/// without changes. An external runtime would just substitute step (5)
+/// to pass `Mode::External` bytes; everything else stays identical.
 fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()> {
-    use cipher_clerk::disclosure::{
-        verify_balance_at_least, verify_transfer_amount_equals, verify_transfer_existed,
-        DisclosureKind, DisclosureProof,
-    };
+    use cipher_clerk::disclosure::proof as dp;
+    use cipher_clerk::disclosure::{DisclosureKind, DisclosureProof};
+    use cipher_clerk::proof::{signature, Mode, Proof};
+
     let bytes = std::fs::read(proof_path).context(format!("read {}", proof_path.display()))?;
-    let proof = DisclosureProof { bytes };
+    let proof_record = DisclosureProof { bytes };
     let clerk = parse_pubkey("clerk", clerk_hex)?;
-    match proof.kind() {
+
+    // The legacy file format is `public_bytes || sig_64` — the trailing
+    // 64 bytes are the signature.
+    if proof_record.bytes.len() < 64 {
+        bail!("disclosure proof file too short");
+    }
+    let sig_start = proof_record.bytes.len() - 64;
+    let sig_bytes = proof_record.bytes[sig_start..].to_vec();
+    let envelope = Proof {
+        mode: Mode::Signature,
+        bytes: sig_bytes,
+    };
+
+    match proof_record.kind() {
         Some(DisclosureKind::BalanceAtLeast) => {
-            let (account, layer, threshold, state_root) = proof
+            let (account, layer, threshold, state_root) = proof_record
                 .parse_balance_at_least()
                 .ok_or_else(|| anyhow!("malformed balance proof"))?;
-            if !verify_balance_at_least(&proof, account, layer, threshold, state_root, &clerk) {
-                bail!("verification FAILED");
-            }
+            let public = dp::balance_at_least::Public {
+                account,
+                layer,
+                threshold,
+                state_root,
+            };
+            let public_bytes = dp::balance_at_least::public_bytes(&public);
+            signature::verify(&public_bytes, &clerk, &envelope)
+                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
             println!(
                 "verified balance-at-least:\n  account:    {}\n  layer:      {layer:?}\n  threshold:  {threshold}\n  state_root: {}\n  clerk:      {}",
                 hex::encode(account.0),
@@ -1731,12 +1767,16 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
             );
         }
         Some(DisclosureKind::TransferExisted) => {
-            let (tid, state_root) = proof
+            let (tid, state_root) = proof_record
                 .parse_transfer_existed()
                 .ok_or_else(|| anyhow!("malformed transfer-existed proof"))?;
-            if !verify_transfer_existed(&proof, tid, state_root, &clerk) {
-                bail!("verification FAILED");
-            }
+            let public = dp::transfer_existed::Public {
+                transfer_id: tid,
+                state_root,
+            };
+            let public_bytes = dp::transfer_existed::public_bytes(&public);
+            signature::verify(&public_bytes, &clerk, &envelope)
+                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
             println!(
                 "verified transfer-existed:\n  transfer:   {}\n  state_root: {}\n  clerk:      {}",
                 hex::encode(tid.0),
@@ -1745,12 +1785,21 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
             );
         }
         Some(DisclosureKind::TransferAmountEquals) => {
-            let (tid, value, state_root) = proof
+            let (tid, value, state_root) = proof_record
                 .parse_transfer_amount_equals()
                 .ok_or_else(|| anyhow!("malformed transfer-amount-equals proof"))?;
-            if !verify_transfer_amount_equals(&proof, tid, value, state_root, &clerk) {
-                bail!("verification FAILED");
-            }
+            // The legacy file's public_bytes do not carry an
+            // amount_commit — the new module's
+            // transfer_amount_equals::public_bytes does. To stay
+            // wire-compatible with files produced by today's
+            // prove_transfer_amount_equals (which signs the legacy
+            // 4-tuple), we recover the legacy public bytes directly
+            // from the file rather than rebuilding them through the
+            // new module's struct. External-mode files can use the
+            // new (5-tuple incl. amount_commit) shape.
+            let header = &proof_record.bytes[..sig_start];
+            signature::verify(header, &clerk, &envelope)
+                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
             println!(
                 "verified transfer-amount-equals:\n  transfer:   {}\n  value:      {value}\n  state_root: {}\n  clerk:      {}",
                 hex::encode(tid.0),
