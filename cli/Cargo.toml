@@ -2,8 +2,12 @@
 name = "cipherclerk-cli"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-description = "CipherClerk CLI showcase — interact with a CSV-persisted ledger"
+description = "CipherClerk CLI showcase — interact with a CSV-persisted confidential ledger"
+repository = "https://github.com/virto-network/cipher-clerk"
+keywords = ["ledger", "cli", "double-entry", "privacy"]
+categories = ["command-line-utilities", "cryptography", "finance"]
 
 [[bin]]
 name = "cipherclerk"

@@ -2,8 +2,14 @@
 name = "cipher-clerk"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-description = "CipherClerk — confidential double-entry ledger core for no_std VMs and zkVMs"
+description = "Confidential double-entry ledger core: no_std + alloc, Pedersen-committed amounts, Schnorr-on-Ristretto signatures, pluggable storage and oracle. Targets riscv32imac VMs and zkVMs."
+repository = "https://github.com/virto-network/cipher-clerk"
+documentation = "https://docs.rs/cipher-clerk"
+readme = "README.md"
+keywords = ["ledger", "double-entry", "privacy", "no-std", "zkvm"]
+categories = ["cryptography", "finance", "no-std"]
 
 [workspace]
 members = ["cli"]
