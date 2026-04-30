@@ -93,48 +93,59 @@ impl Precision {
     }
 }
 
-/// The FMD secret. γ_max independent scalars from which both clue
-/// keys and detection keys derive.
+/// The FMD secret, stored as a 32-byte master seed. The `MAX_PRECISION`
+/// scalars are derived deterministically from the seed via
+/// `blake2b_512` with per-index domain bytes, so a backup of the seed
+/// is all you need to reconstruct any clue/detection key.
+///
+/// Compact storage: 32 bytes vs. `MAX_PRECISION × 32 = 448` bytes if
+/// the scalars were stored directly. Easier to back up, easier to
+/// hold in a small KV slot.
 #[derive(Clone)]
 pub struct RootKey {
+    seed: [u8; 32],
     scalars: [Scalar; MAX_PRECISION],
 }
 
 impl RootKey {
-    /// Draw a fresh root key from a CSPRNG. Each scalar is a uniform
-    /// element of `Z_q` via `Scalar::from_bytes_mod_order_wide`.
+    /// Draw a fresh root key from a CSPRNG. The 32-byte seed is the
+    /// only random material; scalars are derived deterministically
+    /// from it.
     pub fn generate<R: RngCore>(rng: &mut R) -> Self {
-        let mut scalars = [Scalar::ZERO; MAX_PRECISION];
-        for s in scalars.iter_mut() {
-            let mut buf = [0u8; 64];
-            rng.fill_bytes(&mut buf);
-            *s = Scalar::from_bytes_mod_order_wide(&buf);
-        }
-        Self { scalars }
+        let mut seed = [0u8; 32];
+        rng.fill_bytes(&mut seed);
+        Self::from_seed(&seed)
     }
 
-    /// Deterministically derive a root key from a spend-scalar's
-    /// canonical 32-byte encoding. Used by
-    /// [`crate::viewing_keys::SpendKey::fmd_root_key`] to extend
-    /// spend authority into FMD without an extra randomness source.
+    /// Deterministically construct from a 32-byte seed. Used both
+    /// internally by [`Self::generate`] and externally by
+    /// [`crate::viewing_keys::SpendKey::fmd_root_key`] (which feeds
+    /// the spend scalar's canonical bytes as the seed).
     ///
     /// Each of the `MAX_PRECISION` scalars comes from
-    /// `blake2b_512(domain, [spend_bytes, i_le_bytes])` reduced mod
-    /// scalar order. The per-index byte ensures the scalars are
-    /// independent. Domain tag `cipher-clerk/fmd/root-derive/v1`
-    /// keeps this hash output disjoint from every other use of
-    /// blake2b in the crate.
-    pub fn derive_from_spend_scalar(spend_bytes: &[u8; 32]) -> Self {
+    /// `blake2b_512(b"cipher-clerk/fmd/root-derive/v1", [seed, i_le])`
+    /// reduced mod scalar order. Independent uniform scalars by
+    /// random-oracle assumption on blake2b.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
         let mut scalars = [Scalar::ZERO; MAX_PRECISION];
         for (i, s) in scalars.iter_mut().enumerate() {
             let idx = (i as u8).to_le_bytes();
             let wide = blake2b_512(
                 b"cipher-clerk/fmd/root-derive/v1",
-                &[spend_bytes, &idx],
+                &[seed, &idx],
             );
             *s = Scalar::from_bytes_mod_order_wide(&wide);
         }
-        Self { scalars }
+        Self {
+            seed: *seed,
+            scalars,
+        }
+    }
+
+    /// The 32-byte master seed. Round-trips through [`Self::from_seed`].
+    /// This IS the secret — handle carefully.
+    pub fn seed_bytes(&self) -> [u8; 32] {
+        self.seed
     }
 
     /// Public clue key — γ_max Ristretto points. Senders pick a
@@ -620,10 +631,10 @@ mod tests {
     }
 
     #[test]
-    fn derive_from_spend_scalar_is_deterministic() {
+    fn from_seed_is_deterministic() {
         let seed = [0x42u8; 32];
-        let r1 = RootKey::derive_from_spend_scalar(&seed);
-        let r2 = RootKey::derive_from_spend_scalar(&seed);
+        let r1 = RootKey::from_seed(&seed);
+        let r2 = RootKey::from_seed(&seed);
         // Same seed → identical scalars.
         for i in 0..MAX_PRECISION {
             assert_eq!(r1.scalars[i].to_bytes(), r2.scalars[i].to_bytes());
@@ -631,11 +642,11 @@ mod tests {
     }
 
     #[test]
-    fn derive_from_spend_scalar_diverges_for_different_seeds() {
+    fn from_seed_diverges_for_different_seeds() {
         let seed_a = [0x42u8; 32];
         let seed_b = [0x43u8; 32];
-        let r_a = RootKey::derive_from_spend_scalar(&seed_a);
-        let r_b = RootKey::derive_from_spend_scalar(&seed_b);
+        let r_a = RootKey::from_seed(&seed_a);
+        let r_b = RootKey::from_seed(&seed_b);
         let mut any_differ = false;
         for i in 0..MAX_PRECISION {
             if r_a.scalars[i].to_bytes() != r_b.scalars[i].to_bytes() {
@@ -647,12 +658,12 @@ mod tests {
     }
 
     #[test]
-    fn derive_from_spend_scalar_produces_independent_scalars() {
+    fn from_seed_produces_independent_scalars() {
         // Each of the MAX_PRECISION scalars uses a distinct per-index
         // domain byte. Verify they're not all equal (which would
         // indicate the per-index byte was being ignored).
         let seed = [0x77u8; 32];
-        let r = RootKey::derive_from_spend_scalar(&seed);
+        let r = RootKey::from_seed(&seed);
         for i in 1..MAX_PRECISION {
             assert_ne!(
                 r.scalars[0].to_bytes(),
@@ -728,12 +739,27 @@ mod tests {
     }
 
     #[test]
+    fn root_key_seed_round_trips() {
+        let r1 = RootKey::generate(&mut rng());
+        let seed = r1.seed_bytes();
+        let r2 = RootKey::from_seed(&seed);
+        // Same seed → same scalars → same clue_key + detection_key.
+        let dk1 = r1.detection_key(p(8));
+        let dk2 = r2.detection_key(p(8));
+        let flag = r1.clue_key().flag(p(8), &mut rng());
+        assert!(dk1.test(&flag));
+        assert!(dk2.test(&flag));
+        // The seed itself is exactly 32 bytes.
+        assert_eq!(seed.len(), 32);
+    }
+
+    #[test]
     fn derived_root_completes_full_round_trip() {
         // End-to-end: derive a root from a spend-style seed, do the
         // full flag/test cycle. Confirms the derivation produces
         // canonical scalars that work in the scheme.
         let seed = [0xA5u8; 32];
-        let root = RootKey::derive_from_spend_scalar(&seed);
+        let root = RootKey::from_seed(&seed);
         let ck = root.clue_key();
         let dk = root.detection_key(p(8));
         let flag = ck.flag(p(8), &mut rng());

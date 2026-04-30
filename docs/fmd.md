@@ -248,10 +248,12 @@ Run: `cargo bench --features fmd-experimental --bench fmd`.
   positive rate, same tamper resistance. Our existing statistical
   tests cover those — the same properties Penumbra's tests cover for
   their curve.
-- **Compact ClueKey.** Penumbra's `ClueKey` is 32 bytes that
-  deterministically expands to γ subkeys. Cipher-clerk stores the γ
-  points directly (γ_max × 32 = 448 bytes). Future compression is
-  cheap to add behind a separate constructor.
+- ~~**Compact ClueKey.**~~ ✅ Shipped (for the secret root): `RootKey`
+  stores a 32-byte seed and derives the γ_max scalars via
+  `blake2b_512` with per-index domain bytes. `seed_bytes` and
+  `from_seed` round-trip the seed for backup/restore. The PUBLIC
+  clue key (`ClueKey::to_bytes`) is still γ_max × 32 = 448 bytes —
+  there's no escape from sending the actual points to senders.
 - **Envelope integration.** No `EncryptedNoteEnvelope.flag` field
   yet. Wire-format v3 with FMD is the next user-visible deliverable.
 - **CLI integration.** `cipherclerk audit-scan --detection-key`

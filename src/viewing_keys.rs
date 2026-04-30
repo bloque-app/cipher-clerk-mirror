@@ -134,7 +134,7 @@ impl SpendKey {
     /// scalar (preimage resistance of blake2b).
     #[cfg(feature = "fmd-experimental")]
     pub fn fmd_root_key(&self) -> crate::fmd::RootKey {
-        crate::fmd::RootKey::derive_from_spend_scalar(&self.scalar.to_bytes())
+        crate::fmd::RootKey::from_seed(&self.scalar.to_bytes())
     }
 
     /// The matching public key — same value as the account's `auth_key`.
