@@ -69,6 +69,68 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     current[0]
 }
 
+/// Inclusion proof for a flat (list-of-leaves) Merkle tree of the
+/// kind built by [`merkle_root`]. The proof bundles a leaf's index
+/// in the original list with the chain of sibling hashes from leaf
+/// up to the root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MerkleInclusionProof {
+    pub index: u64,
+    pub siblings: Vec<[u8; 32]>,
+}
+
+impl MerkleInclusionProof {
+    /// Recompute the root from `(leaf, siblings)` walking up by the
+    /// bits of `index` and verify it matches `expected_root`.
+    pub fn verify(&self, leaf: &[u8; 32], expected_root: &[u8; 32]) -> bool {
+        let mut h = *leaf;
+        let mut idx = self.index;
+        for sib in &self.siblings {
+            h = if idx & 1 == 1 {
+                blake2b_256(MERKLE_NODE, &[sib, &h])
+            } else {
+                blake2b_256(MERKLE_NODE, &[&h, sib])
+            };
+            idx >>= 1;
+        }
+        &h == expected_root
+    }
+}
+
+/// Build an inclusion proof for `leaves[index]` against the same tree
+/// shape that [`merkle_root`] commits to. Returns `None` if `index`
+/// is out of range.
+pub fn prove_inclusion(leaves: &[[u8; 32]], index: usize) -> Option<MerkleInclusionProof> {
+    if index >= leaves.len() {
+        return None;
+    }
+    let mut current: Vec<[u8; 32]> = leaves.to_vec();
+    let mut siblings: Vec<[u8; 32]> = Vec::new();
+    let mut idx = index;
+    while current.len() > 1 {
+        let pair_idx = idx ^ 1;
+        let sib = if pair_idx < current.len() {
+            current[pair_idx]
+        } else {
+            // Odd-length level: the last leaf is paired with itself.
+            current[idx]
+        };
+        siblings.push(sib);
+        let mut next: Vec<[u8; 32]> = Vec::with_capacity(current.len().div_ceil(2));
+        for chunk in current.chunks(2) {
+            let a = &chunk[0];
+            let b = if chunk.len() == 2 { &chunk[1] } else { &chunk[0] };
+            next.push(blake2b_256(MERKLE_NODE, &[a, b]));
+        }
+        current = next;
+        idx /= 2;
+    }
+    Some(MerkleInclusionProof {
+        index: index as u64,
+        siblings,
+    })
+}
+
 /// Hash an SMT leaf: the value content with a domain tag, or the
 /// empty-leaf sentinel for a key not in the tree.
 pub fn smt_leaf_hash(content: &[u8]) -> [u8; 32] {
@@ -428,5 +490,74 @@ mod tests {
         // Mutate one sibling — verification must fail.
         proof.siblings[0][0] ^= 1;
         assert!(!proof.verify(&root));
+    }
+
+    #[test]
+    fn flat_inclusion_proof_round_trips() {
+        let leaves: Vec<[u8; 32]> = (0..7u8)
+            .map(|i| {
+                let mut l = [0u8; 32];
+                l[0] = i;
+                l
+            })
+            .collect();
+        let root = merkle_root(&leaves);
+        for (i, leaf) in leaves.iter().enumerate() {
+            let proof = prove_inclusion(&leaves, i).expect("in range");
+            assert_eq!(proof.index, i as u64);
+            assert!(proof.verify(leaf, &root), "leaf {i} should verify");
+        }
+    }
+
+    #[test]
+    fn flat_inclusion_proof_rejects_other_leaf() {
+        let leaves: Vec<[u8; 32]> = (0..4u8)
+            .map(|i| {
+                let mut l = [0u8; 32];
+                l[0] = i;
+                l
+            })
+            .collect();
+        let root = merkle_root(&leaves);
+        let proof = prove_inclusion(&leaves, 1).unwrap();
+        assert!(!proof.verify(&leaves[2], &root));
+    }
+
+    #[test]
+    fn flat_inclusion_proof_rejects_tampered_root() {
+        let leaves: Vec<[u8; 32]> = (0..4u8)
+            .map(|i| {
+                let mut l = [0u8; 32];
+                l[0] = i;
+                l
+            })
+            .collect();
+        let mut root = merkle_root(&leaves);
+        let proof = prove_inclusion(&leaves, 0).unwrap();
+        root[0] ^= 1;
+        assert!(!proof.verify(&leaves[0], &root));
+    }
+
+    #[test]
+    fn flat_inclusion_proof_out_of_range_returns_none() {
+        let leaves = alloc::vec![[0u8; 32]; 3];
+        assert!(prove_inclusion(&leaves, 3).is_none());
+        assert!(prove_inclusion(&leaves, 99).is_none());
+    }
+
+    #[test]
+    fn flat_inclusion_proof_handles_odd_count() {
+        // Odd-length leaves: last leaf pairs with itself per merkle_root.
+        let leaves: Vec<[u8; 32]> = (0..5u8)
+            .map(|i| {
+                let mut l = [0u8; 32];
+                l[0] = i;
+                l
+            })
+            .collect();
+        let root = merkle_root(&leaves);
+        for (i, leaf) in leaves.iter().enumerate() {
+            assert!(prove_inclusion(&leaves, i).unwrap().verify(leaf, &root));
+        }
     }
 }

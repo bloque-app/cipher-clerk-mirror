@@ -29,19 +29,23 @@
 //!
 //! What `check` does *not* yet enforce:
 //!
-//! - **Merkle membership at `anchor`**: each spent note's commitment
-//!   is reachable from `anchor`. This needs Merkle witnesses in the
-//!   secret, threaded through [`crate::merkle::SparseMerkleTree`];
-//!   it lands alongside the kernel-side state-transition circuit.
 //! - **Spend-key knowledge**: implicit in (1) — knowledge of `spend_key`
 //!   is what lets you compute the matching nullifier. A real circuit
 //!   would prove this via a Schnorr-style sigma; for v0.1 the secret
 //!   carries the cleartext key and `check` runs the derivation.
+//!
+//! ## Anchor membership
+//!
+//! Each spent input carries a [`MerkleInclusionProof`] witnessing that
+//! the note's commitment is in the [`super::NotePool`]'s tree at
+//! `anchor`. `check` verifies the proof against
+//! `leaf_hash(commit.0)` and rejects on mismatch.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::crypto::Amount;
+use crate::merkle::{leaf_hash, MerkleInclusionProof};
 use crate::viewing_keys::SpendKey;
 
 use super::{Note, Nullifier};
@@ -65,11 +69,14 @@ pub struct Secret {
     pub created_outputs: Vec<CreatedOutput>,
 }
 
-/// One spent note + the key used to spend it. No `Debug` — see [`Secret`].
+/// One spent note + the key used to spend it + the Merkle witness
+/// proving the note's commitment is in the pool at `public.anchor`.
+/// No `Debug` — see [`Secret`].
 #[derive(Clone)]
 pub struct SpentInput {
     pub note: Note,
     pub spend_key: SpendKey,
+    pub anchor_witness: MerkleInclusionProof,
 }
 
 /// One newly-minted note.
@@ -96,6 +103,16 @@ pub fn check(public: &Public, secret: &Secret) {
         assert_eq!(
             derived, public.spent_nullifiers[i],
             "nullifier mismatch at index {}",
+            i
+        );
+        let commit = input
+            .note
+            .commitment()
+            .expect("spent note has canonical blinding");
+        let leaf = leaf_hash(&commit.0);
+        assert!(
+            input.anchor_witness.verify(&leaf, &public.anchor),
+            "spent_inputs[{}] not a member of public.anchor",
             i
         );
     }
@@ -179,12 +196,28 @@ mod tests {
 
     fn balanced_sample() -> (Public, Secret) {
         // Spend two notes worth (60, 40) of asset 1; create one note
-        // worth 100 of asset 1.
+        // worth 100 of asset 1. Both inputs are inserted into a
+        // NotePool so we can produce real anchor witnesses.
         let sk1 = SpendKey::generate();
         let sk2 = SpendKey::generate();
         let in1 = note(1, 60, &sk1);
         let in2 = note(1, 40, &sk2);
         let out1 = note(1, 100, &sk1);
+
+        let in1_commit = in1.commitment().unwrap();
+        let in2_commit = in2.commitment().unwrap();
+        let mut pool = crate::notes::NotePool::new();
+        pool.insert_commitment(in1_commit);
+        pool.insert_commitment(in2_commit);
+
+        let leaves: alloc::vec::Vec<[u8; 32]> = pool
+            .commitments
+            .iter()
+            .map(|c| crate::merkle::leaf_hash(&c.0))
+            .collect();
+        let w1 = crate::merkle::prove_inclusion(&leaves, 0).unwrap();
+        let w2 = crate::merkle::prove_inclusion(&leaves, 1).unwrap();
+        let anchor = pool.anchor();
 
         let nf1 = in1.nullifier(&sk1);
         let nf2 = in2.nullifier(&sk2);
@@ -194,22 +227,42 @@ mod tests {
             Public {
                 spent_nullifiers: alloc::vec![nf1, nf2],
                 created_commitments: alloc::vec![c1],
-                anchor: [0u8; 32],
+                anchor,
             },
             Secret {
                 spent_inputs: alloc::vec![
                     SpentInput {
                         note: in1,
-                        spend_key: sk1
+                        spend_key: sk1,
+                        anchor_witness: w1,
                     },
                     SpentInput {
                         note: in2,
-                        spend_key: sk2
+                        spend_key: sk2,
+                        anchor_witness: w2,
                     }
                 ],
                 created_outputs: alloc::vec![CreatedOutput { note: out1 }],
             },
         )
+    }
+
+    #[test]
+    #[should_panic(expected = "not a member of public.anchor")]
+    fn check_panics_on_missing_anchor_membership() {
+        let (mut p, s) = balanced_sample();
+        // Mutate anchor — witnesses no longer recompute to it.
+        p.anchor[0] ^= 1;
+        check(&p, &s);
+    }
+
+    #[test]
+    #[should_panic(expected = "not a member of public.anchor")]
+    fn check_panics_on_tampered_witness() {
+        let (p, mut s) = balanced_sample();
+        // Tamper with the first witness's first sibling.
+        s.spent_inputs[0].anchor_witness.siblings[0][0] ^= 1;
+        check(&p, &s);
     }
 
     #[test]
@@ -261,13 +314,28 @@ mod tests {
 
     #[test]
     fn check_handles_multiple_assets() {
-        // Two assets, each balanced independently.
+        // Two assets, each balanced independently. Both inputs go into
+        // a shared NotePool so we have a real anchor.
         let sk1 = SpendKey::generate();
         let sk2 = SpendKey::generate();
         let in_usd = note(1, 50, &sk1);
         let in_eur = note(2, 80, &sk2);
         let out_usd = note(1, 50, &sk1);
         let out_eur = note(2, 80, &sk2);
+
+        let in_usd_commit = in_usd.commitment().unwrap();
+        let in_eur_commit = in_eur.commitment().unwrap();
+        let mut pool = crate::notes::NotePool::new();
+        pool.insert_commitment(in_usd_commit);
+        pool.insert_commitment(in_eur_commit);
+        let leaves: alloc::vec::Vec<[u8; 32]> = pool
+            .commitments
+            .iter()
+            .map(|c| crate::merkle::leaf_hash(&c.0))
+            .collect();
+        let w_usd = crate::merkle::prove_inclusion(&leaves, 0).unwrap();
+        let w_eur = crate::merkle::prove_inclusion(&leaves, 1).unwrap();
+
         let public = Public {
             spent_nullifiers: alloc::vec![
                 in_usd.nullifier(&sk1),
@@ -277,17 +345,19 @@ mod tests {
                 out_usd.commitment().unwrap(),
                 out_eur.commitment().unwrap(),
             ],
-            anchor: [0u8; 32],
+            anchor: pool.anchor(),
         };
         let secret = Secret {
             spent_inputs: alloc::vec![
                 SpentInput {
                     note: in_usd,
-                    spend_key: sk1.clone()
+                    spend_key: sk1.clone(),
+                    anchor_witness: w_usd,
                 },
                 SpentInput {
                     note: in_eur,
-                    spend_key: sk2.clone()
+                    spend_key: sk2.clone(),
+                    anchor_witness: w_eur,
                 },
             ],
             created_outputs: alloc::vec![
