@@ -9,6 +9,31 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Changed — proof API (replaces `proof_system`)
+
+- **`cipher_clerk::proof`** — new top-level module replacing
+  `proof_system`. Trait-light shape: `Proof { mode, bytes }` envelope,
+  `ProofMode { Signature, External }` enum with a wire-stable u8 tag,
+  `ProofError` taxonomy. `proof::signature::{sign, verify}` ship the
+  built-in baseline (clerk-signed public bytes). The `HasProofBackend`
+  marker trait is removed — it was unused and added trait noise without
+  buying anything; all wire-format types still carry their proof bytes
+  in their existing fields.
+- **`cipher_clerk::voucher::proof`** — first concrete circuit module.
+  `Public { issuer, amount_commit, state_root_before, state_root_after }`,
+  `Secret { amount, amount_blinding, sender_balance_before }`,
+  `check(public, secret)` runs the integrity rules (panics on violation
+  for zkVM compatibility), `public_bytes(public)` produces the
+  canonical, domain-separated verifier bytes. Today's `check` covers
+  the `amount_commit ↔ Pedersen(amount, blinding)` binding and the
+  no-underflow check; state-root transition consistency lands when the
+  matching kernel-side circuit ships. 6 unit tests.
+- **`docs/proofs.md`** — accessible (no zk vocabulary) walkthrough of
+  the public/secret/check/mode model with adapter snippets for both
+  signature and external modes.
+- **Module move** — `src/voucher.rs` → `src/voucher/{mod.rs, proof.rs}`.
+  Wire formats unchanged.
+
 ### Added — VOS integration scaffolding
 
 - **`apply_batch_refine`** — VOS-style refine-phase apply.

@@ -20,7 +20,6 @@ use alloc::vec::Vec;
 
 use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
 use crate::ids::{AccountId, JournalId, TransferId};
-use crate::proof_system::{HasProofBackend, ProofBackend};
 use crate::types::{Direction, Layer};
 
 const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
@@ -237,12 +236,6 @@ pub fn verify_aggregate_in_window(
     r.copy_from_slice(&proof.bytes[header.len()..header.len() + 32]);
     s.copy_from_slice(&proof.bytes[header.len() + 32..]);
     verify_signature(clerk_key, &header, &Signature { r, s })
-}
-
-impl HasProofBackend for DisclosureProof {
-    fn backend(&self) -> ProofBackend {
-        ProofBackend::Signing
-    }
 }
 
 /// Self-describing parse helpers — extract a proof's public inputs

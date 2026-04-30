@@ -39,7 +39,6 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
 use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
-use crate::proof_system::{HasProofBackend, ProofBackend};
 
 /// Domain-separation tag for settlement-claim signatures. Distinct
 /// from voucher and transfer signing.
@@ -171,12 +170,6 @@ pub enum SettlementError {
     CurrencyMismatch,
     WindowMismatch,
     NetFlowDoesNotCancel,
-}
-
-impl HasProofBackend for SettlementClaim {
-    fn backend(&self) -> ProofBackend {
-        ProofBackend::Signing
-    }
 }
 
 /// Bilateral reconciliation: two settlement claims against each other.

@@ -76,10 +76,18 @@ End-to-end demo: `bash examples/demo.sh`.
 Wire formats are stable; the *proof* fields are placeholders that v0.2
 swaps for zkVM-produced proofs at the same wire shapes.
 
+The top-level `cipher_clerk::proof` module ships the trait-light proof
+API: `Proof { mode, bytes }` envelope, `ProofMode { Signature, External }`,
+and `proof::signature::{sign, verify}` baseline helpers. Each per-circuit
+submodule (today: `voucher::proof`) declares concrete `Public` / `Secret`
+input structs, a `check(public, secret)` function carrying the integrity
+rules, and `public_bytes(public)` for the canonical verifier-side bytes.
+See [`docs/proofs.md`](docs/proofs.md).
+
 | Feature | What's real | What's stubbed |
 |---|---|---|
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), **ChaCha20-Poly1305** AEAD (RustCrypto) | None — the AEAD is the vetted RustCrypto impl |
-| `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers | `ZkProof.bytes` is opaque, populated by zkpvm in v0.2 |
+| `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers. `voucher::proof::{Public, Secret, check, public_bytes}` for the trait-light proof API | `ZkProof.bytes` is opaque, populated by user's external runtime; voucher::proof::check today covers `amount_commit` binding + balance non-underflow, state-root transition consistency lands later |
 | `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals`, `prove_aggregate_in_window` — each as signed assertions over canonical, domain-separated public-input bytes; self-describing parse via `kind()` | The proof body is a clerk-key Schnorr signature today; v0.2 swaps in a stwo zk proof with the same verifier API |
 | `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer(claimant, pairs) → AggregatedNetFlow` rolls up N bilateral pairs into per-currency aggregate commitments for one chain transition | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
 | `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection + Merkle anchor; `seal` / `open` kernel bridges through a shielded-pool pseudo-account | `ShieldedTransfer.proof` opaque; without the v0.2 zk spend proof, on-chain observers can link `seal` to its eventual `open` by matching value/timing |
