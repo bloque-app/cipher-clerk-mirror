@@ -1122,12 +1122,31 @@ use cipher_clerk::proof::Proof;
         .registrar_secret
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing"))?;
+
+    // Populate the inner Proof using the trait-light proof API.
+    // For Mode::Signature (today's baseline) this is a Schnorr sig
+    // over voucher::proof::public_bytes; an external runtime would
+    // produce External-mode bytes here instead. Either way, the
+    // outer Voucher.signature continues to bind the whole wire
+    // payload — the two checks complement each other.
+    let issuer_pub = issuer_secret.public_key();
+    let vp_public = cipher_clerk::voucher::proof::Public {
+        issuer: issuer_pub,
+        amount_commit: amt,
+        state_root_before: root_before,
+        state_root_after: root_after,
+    };
+    let inner_proof = cipher_clerk::proof::signature::sign(
+        &cipher_clerk::voucher::proof::public_bytes(&vp_public),
+        issuer_secret,
+    );
+
     let voucher = Voucher::sign(
         amt,
         envelope,
         root_before,
         root_after,
-        Proof::default(),
+        inner_proof,
         issuer_secret,
     );
 
@@ -1172,7 +1191,37 @@ fn cross_receive(
     };
     voucher
         .verify_against(&from_clerk, expected_root_before)
-        .map_err(|e| anyhow!("voucher verification failed: {e:?}"))?;
+        .map_err(|e| anyhow!("voucher outer-signature verification failed: {e:?}"))?;
+
+    // Inner-Proof verification — routes through proof::signature for
+    // Mode::Signature (today's baseline). For Mode::External, dispatch
+    // to the user's runtime verifier here instead of bailing.
+    {
+        let vp_public = cipher_clerk::voucher::proof::Public {
+            issuer: from_clerk,
+            amount_commit: voucher.amount_commit,
+            state_root_before: voucher.state_root_before,
+            state_root_after: voucher.state_root_after,
+        };
+        let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
+        match voucher.proof.mode {
+            cipher_clerk::proof::Mode::Signature => {
+                cipher_clerk::proof::signature::verify(
+                    &pub_bytes,
+                    &from_clerk,
+                    &voucher.proof,
+                )
+                .map_err(|e| anyhow!("voucher inner-proof verification failed: {e:?}"))?;
+            }
+            cipher_clerk::proof::Mode::External => {
+                bail!(
+                    "voucher carries Mode::External proof; CLI has no \
+                     external-runtime verifier wired. Use a host-side \
+                     verifier or downgrade to Mode::Signature."
+                );
+            }
+        }
+    }
 
     let to_acc = state.account_by_name(to)?.clone();
     let to_secret = state
@@ -1642,13 +1691,28 @@ use cipher_clerk::proof::Proof;
         .registrar_secret
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing"))?;
+
+    // Inner Proof: signing-mode signature over voucher::proof::public_bytes,
+    // covering (issuer, amount_commit, state_roots). Mirrors cross-send.
+    let issuer_pub = issuer_secret.public_key();
+    let vp_public = cipher_clerk::voucher::proof::Public {
+        issuer: issuer_pub,
+        amount_commit: amt,
+        state_root_before: root_before,
+        state_root_after: root_after,
+    };
+    let inner_proof = cipher_clerk::proof::signature::sign(
+        &cipher_clerk::voucher::proof::public_bytes(&vp_public),
+        issuer_secret,
+    );
+
     let voucher = ShieldedVoucher::sign(
         amt,
         note_commit,
         envelope,
         root_before,
         root_after,
-        Proof::default(),
+        inner_proof,
         issuer_secret,
     );
     std::fs::write(out_path, voucher.to_bytes())
@@ -1692,7 +1756,7 @@ fn shielded_receive(
         .scan(&from_clerk, ivks.iter(), None)
         .map_err(|e| match e {
             cipher_clerk::voucher::VoucherError::BadSignature => {
-                anyhow!("voucher signature failed")
+                anyhow!("voucher outer-signature verification failed")
             }
             cipher_clerk::voucher::VoucherError::PublicInputMismatch => anyhow!(
                 "no local IVK could decrypt the envelope (envelope MAC failed for every candidate)"
@@ -1701,6 +1765,36 @@ fn shielded_receive(
         })?;
     let note = decrypted.note;
     let transfer_blinding = decrypted.transfer_blinding;
+
+    // Inner-Proof verification — mirrors cross-receive. Mode::External
+    // would dispatch to the user's runtime verifier; today's CLI bails.
+    {
+        let vp_public = cipher_clerk::voucher::proof::Public {
+            issuer: from_clerk,
+            amount_commit: voucher.amount_commit,
+            state_root_before: voucher.state_root_before,
+            state_root_after: voucher.state_root_after,
+        };
+        let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
+        match voucher.proof.mode {
+            cipher_clerk::proof::Mode::Signature => {
+                cipher_clerk::proof::signature::verify(
+                    &pub_bytes,
+                    &from_clerk,
+                    &voucher.proof,
+                )
+                .map_err(|e| {
+                    anyhow!("shielded-voucher inner-proof verification failed: {e:?}")
+                })?;
+            }
+            cipher_clerk::proof::Mode::External => {
+                bail!(
+                    "shielded-voucher carries Mode::External proof; CLI has no \
+                     external-runtime verifier wired."
+                );
+            }
+        }
+    }
 
     // Per-currency-pool credit + incoming-from-peer debit.
     let pool = ensure_pool(state, note.asset_tag)?;
