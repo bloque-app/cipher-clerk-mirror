@@ -55,24 +55,26 @@ just signature presence.
 - [—] ~~**Per-record `ZkProof.bytes` populated by stwo.**~~
       *Reframed:* the per-circuit `proof` modules expose the shape;
       `ZkProof.bytes` is filled by whatever runtime the user picks.
-- [ ] **CLI `verify` invokes `proof::signature::verify` with the
-      correct `*::proof::public_bytes`.** Today the CLI verifies
-      via the legacy signed-assertion path; new path keeps the same
-      semantics under `Mode::Signature` and unlocks `Mode::External`
-      for free. Wire one circuit (probably voucher) first.
-- [ ] **End-to-end test.** A new `tests/proof_signature_flow.rs`
-      that builds inputs → `check` → `proof::signature::sign` →
-      wire bytes → `proof::signature::verify`. Same exercise for
-      one external-mode adapter stub, with a fake runtime that
-      records the public bytes and parrots them back.
-- [ ] **Notes anchor membership in `notes::proof::check`.** Today's
-      check covers nullifier derivation, commitment binding, and
-      per-asset balance. Adding Merkle-witness verification at
-      `anchor` closes the last gap a real shielded-spend circuit
-      needs; structurally identical to the kernel-side state-
-      transition witness shape.
+- [x] **CLI `verify` invokes `proof::signature::verify` with the
+      correct `*::proof::public_bytes`.** ✅ Shipped: `cipherclerk
+      verify` parses the legacy file, rebuilds the matching
+      `disclosure::proof::*::Public`, computes `public_bytes`, and
+      calls `proof::signature::verify` against a `Proof { Signature,
+      sig_64 }` envelope. Same wire format because the new module's
+      domain tags are aligned with the legacy ones; `Mode::External`
+      is now a one-line substitution for users wiring a runtime.
+- [x] **End-to-end test.** ✅ Shipped: `tests/proof_signature_flow.rs`
+      exercises build → check → `signature::sign` → wire bytes →
+      `signature::verify` for voucher, settlement, notes, disclosure
+      (two shapes), plus negative cases (tampered signature,
+      wrong-mode envelope).
+- [x] **Notes anchor membership in `notes::proof::check`.** ✅
+      Shipped: `merkle::{MerkleInclusionProof, prove_inclusion}`
+      added; each `notes::proof::SpentInput` carries an
+      `anchor_witness`; `check` verifies it against
+      `leaf_hash(commit.0)` and `public.anchor`.
 
-This milestone enables every later one.
+**v0.2 is done.** What remains to close out and tag is doc polish.
 
 ## Milestone v0.3 — production-grade primitives
 

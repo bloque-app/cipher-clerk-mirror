@@ -9,6 +9,28 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — closing v0.2
+
+- **`tests/proof_signature_flow.rs`** — end-to-end test exercising
+  `Public` + `Secret` build → `check` → `proof::signature::sign` →
+  wire round-trip → `proof::signature::verify` for voucher,
+  settlement, notes, and two disclosure shapes; plus negative cases
+  (tampered signature, wrong-mode envelope).
+- **CLI `verify` routed through `proof::signature::verify`** —
+  parses the legacy disclosure file, rebuilds the
+  `disclosure::proof::*::Public`, computes `public_bytes`, and
+  verifies via the new envelope API. Same wire format. The
+  `disclosure::proof::*::DOMAIN` constants now match the legacy
+  `prove_*` headers (drop the `-proof/` suffix); the wire
+  remains pairwise prefix-non-overlapping.
+- **`notes::proof` anchor membership** — added Merkle-witness
+  verification at `anchor`. New `merkle::{MerkleInclusionProof,
+  prove_inclusion}` helpers. `notes::proof::SpentInput` gains an
+  `anchor_witness` field; `check` rejects on missing or tampered
+  membership. Shielded-spend integrity rules now cover all four
+  load-bearing pieces: nullifier derivation, commitment binding,
+  per-asset balance, and pool-tree membership.
+
 ### Added — kernel state-transition circuit
 
 - **`cipher_clerk::kernel::proof`** — the load-bearing circuit that
