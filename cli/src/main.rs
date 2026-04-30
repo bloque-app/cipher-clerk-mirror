@@ -1070,7 +1070,8 @@ fn cross_send(
     out_path: &std::path::Path,
 ) -> Result<()> {
     use cipher_clerk::viewing_keys::EncryptedEnvelope;
-    use cipher_clerk::voucher::{Voucher, ZkProof};
+    use cipher_clerk::voucher::Voucher;
+use cipher_clerk::proof::Proof;
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
@@ -1126,7 +1127,7 @@ fn cross_send(
         envelope,
         root_before,
         root_after,
-        ZkProof::default(),
+        Proof::default(),
         issuer_secret,
     );
 
@@ -1571,7 +1572,8 @@ fn shielded_send(
 ) -> Result<()> {
     use cipher_clerk::notes::Note;
     use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
-    use cipher_clerk::voucher::{ShieldedVoucher, ZkProof};
+    use cipher_clerk::voucher::ShieldedVoucher;
+use cipher_clerk::proof::Proof;
     use rand_core::RngCore;
 
     let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
@@ -1646,7 +1648,7 @@ fn shielded_send(
         envelope,
         root_before,
         root_after,
-        ZkProof::default(),
+        Proof::default(),
         issuer_secret,
     );
     std::fs::write(out_path, voucher.to_bytes())

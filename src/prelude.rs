@@ -12,7 +12,7 @@
 //! When roadmap features are enabled, this prelude also re-exports
 //! the most-used types from each module (gated behind their feature):
 //! - `viewing-keys`: `SpendKey`, `IncomingViewingKey`, `EncryptedEnvelope`.
-//! - `voucher`: `Voucher`, `ZkProof`, `VoucherError`.
+//! - `voucher`: `Voucher`, `VoucherError`.
 //! - `notes`: `Note`, `Nullifier`, `NotePool`.
 //! - `settlement`: `SettlementClaim`.
 //!
@@ -43,7 +43,7 @@ pub use crate::types::transfer::TransferBuilder;
 pub use crate::viewing_keys::{EncryptedEnvelope, IncomingViewingKey, SpendKey};
 
 #[cfg(feature = "voucher")]
-pub use crate::voucher::{Voucher, VoucherError, ZkProof};
+pub use crate::voucher::{Voucher, VoucherError};
 
 #[cfg(feature = "notes")]
 pub use crate::notes::{Note, NotePool, Nullifier};

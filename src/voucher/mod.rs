@@ -52,15 +52,6 @@ use crate::viewing_keys::{EncryptedEnvelope, EncryptedNoteEnvelope};
 
 pub mod proof;
 
-/// Opaque handle to a zkpvm proof. The verifier dispatches on a
-/// circuit identifier inside the bytes; the kernel itself only checks
-/// shape and public-input consistency. **Stub** until the zkVM
-/// integration lands in v0.2.
-#[derive(Clone, Debug, Default)]
-pub struct ZkProof {
-    pub bytes: Vec<u8>,
-}
-
 /// A fully-formed cross-clerk voucher.
 #[derive(Clone)]
 pub struct Voucher {
@@ -72,16 +63,19 @@ pub struct Voucher {
     pub state_root_before: [u8; 32],
     /// C1's ledger root after this debit.
     pub state_root_after: [u8; 32],
-    /// zk proof of the local debit transition at C1.
-    pub proof: ZkProof,
+    /// Proof of the local debit transition at C1. The `mode` field
+    /// distinguishes [`crate::proof::Mode::Signature`] (built-in
+    /// baseline) from [`crate::proof::Mode::External`] (user-supplied
+    /// privacy-preserving runtime). Wire-format v2.
+    pub proof: crate::proof::Proof,
     /// C1's clerk-key signature over the voucher body.
     pub signature: Signature,
 }
 
-/// Domain-separation tag for voucher signatures. Distinct from any
-/// kernel-level signing context so a transfer signature can never be
-/// replayed as a voucher signature.
-pub const VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/voucher/v1";
+/// Domain-separation tag for voucher signatures. Bumped to `v2` when
+/// the wire format added a `Mode` tag byte before the proof bytes;
+/// `v1` files no longer round-trip through `from_bytes`.
+pub const VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/voucher/v2";
 
 impl Voucher {
     /// Build and sign a voucher with the issuing clerk's secret key.
@@ -95,7 +89,7 @@ impl Voucher {
         envelope: EncryptedEnvelope,
         state_root_before: [u8; 32],
         state_root_after: [u8; 32],
-        proof: ZkProof,
+        proof: crate::proof::Proof,
         issuer_secret: &crate::crypto::SecretKey,
     ) -> Self {
         let mut v = Self {
@@ -151,7 +145,7 @@ impl Voucher {
             VOUCHER_DOMAIN.len()
                 + 32 + 32 + 32 + 32
                 + 8 + self.envelope.ciphertext.len()
-                + 8 + self.proof.bytes.len(),
+                + 1 + 8 + self.proof.bytes.len(),
         );
         out.extend_from_slice(VOUCHER_DOMAIN);
         out.extend_from_slice(&self.amount_commit.0);
@@ -160,6 +154,8 @@ impl Voucher {
         out.extend_from_slice(&self.envelope.ciphertext);
         out.extend_from_slice(&self.state_root_before);
         out.extend_from_slice(&self.state_root_after);
+        // Wire v2 — Mode tag byte before the proof length.
+        out.push(self.proof.mode.tag());
         out.extend_from_slice(&(self.proof.bytes.len() as u64).to_le_bytes());
         out.extend_from_slice(&self.proof.bytes);
         out
@@ -186,6 +182,7 @@ impl Voucher {
         let ct = read_vec(bytes, &mut p, ct_len)?;
         let root_before = read_array_32(bytes, &mut p)?;
         let root_after = read_array_32(bytes, &mut p)?;
+        let mode = read_u8(bytes, &mut p).and_then(crate::proof::Mode::from_tag)?;
         let proof_len = read_u64_as_usize(bytes, &mut p)?;
         let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
         let r = read_array_32(bytes, &mut p)?;
@@ -199,7 +196,7 @@ impl Voucher {
             },
             state_root_before: root_before,
             state_root_after: root_after,
-            proof: ZkProof { bytes: proof_bytes },
+            proof: crate::proof::Proof { mode, bytes: proof_bytes },
             signature: Signature { r, s },
         })
     }
@@ -211,6 +208,14 @@ impl Voucher {
 // On 32-bit targets a naive `as usize` truncates a 64-bit length past
 // the bound check; `usize::try_from` rejects overflow cleanly.
 // `checked_add` prevents pointer arithmetic from wrapping.
+
+fn read_u8(bytes: &[u8], p: &mut usize) -> Option<u8> {
+    let end = p.checked_add(1)?;
+    if end > bytes.len() { return None; }
+    let b = bytes[*p];
+    *p = end;
+    Some(b)
+}
 
 fn read_array_32(bytes: &[u8], p: &mut usize) -> Option<[u8; 32]> {
     let end = p.checked_add(32)?;
@@ -270,7 +275,7 @@ pub struct DecryptedShieldedVoucher {
 }
 
 /// Domain-separation tag for shielded-voucher signatures.
-pub const SHIELDED_VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/shielded-voucher/v1";
+pub const SHIELDED_VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/shielded-voucher/v2";
 
 /// A cross-clerk voucher that delivers an L2 *note* instead of a
 /// transparent credit. The kernel's cross-clerk debit/credit
@@ -293,7 +298,7 @@ pub struct ShieldedVoucher {
     pub envelope: EncryptedNoteEnvelope,
     pub state_root_before: [u8; 32],
     pub state_root_after: [u8; 32],
-    pub proof: ZkProof,
+    pub proof: crate::proof::Proof,
     pub signature: Signature,
 }
 
@@ -303,7 +308,7 @@ impl ShieldedVoucher {
             SHIELDED_VOUCHER_DOMAIN.len()
                 + 32 + 32 + 32 + 32 + 32
                 + 8 + self.envelope.ciphertext.len()
-                + 8 + self.proof.bytes.len(),
+                + 1 + 8 + self.proof.bytes.len(),
         );
         out.extend_from_slice(SHIELDED_VOUCHER_DOMAIN);
         out.extend_from_slice(&self.amount_commit.0);
@@ -313,6 +318,8 @@ impl ShieldedVoucher {
         out.extend_from_slice(&self.envelope.ciphertext);
         out.extend_from_slice(&self.state_root_before);
         out.extend_from_slice(&self.state_root_after);
+        // Wire v2 — Mode tag byte before the proof length.
+        out.push(self.proof.mode.tag());
         out.extend_from_slice(&(self.proof.bytes.len() as u64).to_le_bytes());
         out.extend_from_slice(&self.proof.bytes);
         out
@@ -325,7 +332,7 @@ impl ShieldedVoucher {
         envelope: EncryptedNoteEnvelope,
         state_root_before: [u8; 32],
         state_root_after: [u8; 32],
-        proof: ZkProof,
+        proof: crate::proof::Proof,
         issuer_secret: &crate::crypto::SecretKey,
     ) -> Self {
         let mut v = Self {
@@ -488,6 +495,7 @@ impl ShieldedVoucher {
         let ct = read_vec(bytes, &mut p, ct_len)?;
         let root_before = read_array_32(bytes, &mut p)?;
         let root_after = read_array_32(bytes, &mut p)?;
+        let mode = read_u8(bytes, &mut p).and_then(crate::proof::Mode::from_tag)?;
         let proof_len = read_u64_as_usize(bytes, &mut p)?;
         let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
         let r = read_array_32(bytes, &mut p)?;
@@ -499,7 +507,7 @@ impl ShieldedVoucher {
             envelope: EncryptedNoteEnvelope { ephemeral_pub: AuthKey(ephemeral), ciphertext: ct },
             state_root_before: root_before,
             state_root_after: root_after,
-            proof: ZkProof { bytes: proof_bytes },
+            proof: crate::proof::Proof { mode, bytes: proof_bytes },
             signature: Signature { r, s },
         })
     }
@@ -526,7 +534,7 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            ZkProof { bytes: alloc::vec![9; 16] },
+            crate::proof::Proof { mode: crate::proof::Mode::Signature, bytes: alloc::vec![9; 16] },
             &issuer.secret,
         );
         assert_eq!(v.verify_signature(&issuer.public), Ok(()));
@@ -542,7 +550,7 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            ZkProof::default(),
+            crate::proof::Proof::default(),
             &issuer.secret,
         );
         assert_eq!(v.verify_signature(&other.public), Err(VoucherError::BadSignature));
@@ -580,7 +588,7 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            ZkProof { bytes: alloc::vec![9; 16] },
+            crate::proof::Proof { mode: crate::proof::Mode::Signature, bytes: alloc::vec![9; 16] },
             &issuer.secret,
         );
         let bytes = v.to_bytes();
@@ -604,7 +612,7 @@ mod tests {
             dummy_envelope(),
             [42u8; 32],
             [99u8; 32],
-            ZkProof::default(),
+            crate::proof::Proof::default(),
             &issuer.secret,
         );
         // No expected root → equivalent to verify_signature.
@@ -633,7 +641,7 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            ZkProof::default(),
+            crate::proof::Proof::default(),
             &issuer.secret,
         );
         // Mutate the amount commit; signature must no longer verify.
@@ -682,7 +690,7 @@ mod tests {
                 envelope,
                 [1u8; 32],
                 [2u8; 32],
-                ZkProof::default(),
+                crate::proof::Proof::default(),
                 &issuer.secret,
             );
             (v, note, transfer_blinding)

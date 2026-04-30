@@ -9,7 +9,8 @@ use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
 use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
 use cipher_clerk::viewing_keys::{EncryptedEnvelope, SpendKey};
-use cipher_clerk::voucher::{Voucher, ZkProof};
+use cipher_clerk::voucher::Voucher;
+use cipher_clerk::proof::Proof;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
@@ -152,7 +153,7 @@ fn cross_transfer(
         envelope,
         sender.ledger.root(),
         sender.ledger.root(),
-        ZkProof::default(),
+        Proof::default(),
         &sender.registrar.secret,
     );
     let _ = receiver_clerk_pk;

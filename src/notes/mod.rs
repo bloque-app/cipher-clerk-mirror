@@ -63,11 +63,6 @@ pub mod proof;
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
 const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v1";
 
-/// Opaque handle to a note-pool zk proof. **Stub** until v0.2.
-#[derive(Clone, Debug, Default)]
-pub struct ShieldedProof {
-    pub bytes: Vec<u8>,
-}
 
 /// An unspent note — the equivalent of a coin/bill in this model.
 ///
@@ -148,7 +143,7 @@ pub struct ShieldedTransfer {
     pub anchor: [u8; 32],
     /// zk proof binding the above (membership + nullifier-derivation
     /// + spend-key knowledge + value balance). Stubbed in v0.1.
-    pub proof: ShieldedProof,
+    pub proof: crate::proof::Proof,
 }
 
 /// In-memory note pool: append-only Merkle tree of commitments + a
@@ -378,7 +373,7 @@ pub fn seal_many(
         spent: alloc::vec::Vec::new(),
         created: commitments,
         anchor: pool.anchor(),
-        proof: ShieldedProof::default(),
+        proof: crate::proof::Proof::default(),
     })
 }
 
@@ -429,7 +424,7 @@ pub fn open(
         spent: alloc::vec![nf],
         created: alloc::vec::Vec::new(),
         anchor: pool.anchor(),
-        proof: ShieldedProof::default(),
+        proof: crate::proof::Proof::default(),
     })
 }
 

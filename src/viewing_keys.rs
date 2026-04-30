@@ -516,7 +516,8 @@ mod tests {
     fn fvk_scan_voucher_finds_recipient() {
         use crate::crypto::{Amount, Keypair};
         use crate::notes::Note;
-        use crate::voucher::{ShieldedVoucher, ZkProof};
+        use crate::proof::Proof;
+        use crate::voucher::ShieldedVoucher;
 
         let issuer = Keypair::generate();
         let target_sk = SpendKey::generate();
@@ -554,7 +555,7 @@ mod tests {
             envelope,
             [1u8; 32],
             [2u8; 32],
-            ZkProof::default(),
+            Proof::default(),
             &issuer.secret,
         );
 

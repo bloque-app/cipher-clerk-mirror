@@ -21,7 +21,8 @@ use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
 use cipher_clerk::viewing_keys::EncryptedEnvelope;
-use cipher_clerk::voucher::{Voucher, ZkProof};
+use cipher_clerk::voucher::Voucher;
+use cipher_clerk::proof::Proof;
 
 /// A SecretKey constructed from a fixed 32-byte canonical scalar.
 /// Same bytes everywhere → deterministic signatures? No — Schnorr
@@ -134,19 +135,20 @@ fn voucher_signing_payload_starts_with_domain_tag() {
         envelope,
         [0xBB; 32],
         [0xCC; 32],
-        ZkProof { bytes: vec![0xEE; 8] },
+        Proof { mode: cipher_clerk::proof::Mode::Signature, bytes: vec![0xEE; 8] },
         &issuer,
     );
     let payload = v.signing_payload();
-    assert!(payload.starts_with(b"cipher-clerk/voucher/v1"),
+    assert!(payload.starts_with(b"cipher-clerk/voucher/v2"),
         "Voucher domain tag changed — bump signal");
-    // Layout: domain || amount(32) || eph(32) || u64-len ct || ct ||
-    //         root_before(32) || root_after(32) || u64-len proof ||
-    //         proof bytes.
-    let expected = b"cipher-clerk/voucher/v1".len()
+    // v2 Layout: domain || amount(32) || eph(32) || u64-len ct || ct ||
+    //         root_before(32) || root_after(32) || mode_tag(1) ||
+    //         u64-len proof || proof bytes.
+    let expected = b"cipher-clerk/voucher/v2".len()
         + 32 + 32                   // amount, eph
         + 8 + 4                     // ct len + ct
         + 32 + 32                   // roots
+        + 1                         // wire v2 mode tag
         + 8 + 8;                    // proof len + proof
     assert_eq!(payload.len(), expected,
         "Voucher signing-payload length drifted from documented layout");
@@ -274,7 +276,7 @@ fn voucher_round_trips_pinned_layout() {
         envelope,
         [0xBB; 32],
         [0xCC; 32],
-        ZkProof { bytes: vec![0xEE; 8] },
+        Proof { mode: cipher_clerk::proof::Mode::Signature, bytes: vec![0xEE; 8] },
         &issuer,
     );
     let bytes = v.to_bytes();

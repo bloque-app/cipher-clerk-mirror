@@ -70,6 +70,31 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
   load-bearing pieces: nullifier derivation, commitment binding,
   per-asset balance, and pool-tree membership.
 
+### Changed — wire-format v2 (breaking)
+
+- **Voucher and ShieldedVoucher carry `proof: Proof`** — the unified
+  envelope from `cipher_clerk::proof` replaces the per-record
+  `ZkProof { bytes }` and `ShieldedProof { bytes }` carrier types.
+  Wire format adds a Mode tag byte (`0x01` Signature / `0x02`
+  External) before the proof length, so a receiver can dispatch
+  without out-of-band coordination.
+- **Domain tags bumped:**
+  - `cipher-clerk/voucher/v1` → `cipher-clerk/voucher/v2`
+  - `cipher-clerk/shielded-voucher/v1` → `cipher-clerk/shielded-voucher/v2`
+- **`ZkProof` and `ShieldedProof` types removed.** All callers
+  construct `Proof::default()` (= `Mode::Signature, bytes: []`) for
+  the today-stub / `Proof { mode: External, bytes }` for runtime-
+  produced proofs.
+- **`ShieldedTransfer.proof: ShieldedProof` → `ShieldedTransfer.proof:
+  Proof`.** Matching change for the kernel-side note-transfer record.
+- **Wire-format determinism test updated** — the voucher domain check
+  asserts `v2` and the layout includes the new mode tag byte.
+
+Migration: anything that called `ZkProof::default()` becomes
+`Proof::default()`. `ZkProof { bytes }` becomes `Proof { mode:
+Mode::Signature, bytes }`. v1 voucher / shielded-voucher files no
+longer round-trip through `from_bytes`.
+
 ### Added — kernel state-transition circuit
 
 - **`cipher_clerk::kernel::proof`** — the load-bearing circuit that

@@ -11,7 +11,8 @@ use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
 use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
 use cipher_clerk::viewing_keys::{EncryptedEnvelope, SpendKey};
-use cipher_clerk::voucher::{Voucher, ZkProof};
+use cipher_clerk::voucher::Voucher;
+use cipher_clerk::proof::Proof;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
@@ -90,7 +91,7 @@ fn cross_clerk_send_receive_settle_reconcile() {
         envelope,
         [0u8; 32],
         [1u8; 32],
-        ZkProof::default(),
+        Proof::default(),
         &c1_registrar.secret,
     );
 
