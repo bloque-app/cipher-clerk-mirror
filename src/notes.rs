@@ -56,6 +56,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar;
 
 use crate::crypto::{blake2b_256, blake2b_512, pedersen_h, Amount, AuthKey, Blinding};
+use crate::proof_system::{HasProofBackend, ProofBackend};
 use crate::viewing_keys::SpendKey;
 
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
@@ -211,6 +212,12 @@ pub enum NotePoolError {
     NoteNotInTree,
     InvalidProof,
     UnbalancedShieldedTransfer,
+}
+
+impl HasProofBackend for ShieldedTransfer {
+    fn backend(&self) -> ProofBackend {
+        ProofBackend::Signing
+    }
 }
 
 /// Move value from a transparent account into the note pool.

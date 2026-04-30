@@ -48,6 +48,7 @@
 use alloc::vec::Vec;
 
 use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
+use crate::proof_system::{HasProofBackend, ProofBackend};
 use crate::viewing_keys::{EncryptedEnvelope, EncryptedNoteEnvelope};
 
 /// Opaque handle to a zkpvm proof. The verifier dispatches on a
@@ -254,6 +255,21 @@ pub enum VoucherError {
     PublicInputMismatch,
     MalformedProof,
     StateRootMismatch,
+}
+
+impl HasProofBackend for Voucher {
+    fn backend(&self) -> ProofBackend {
+        // v0.1: signature over canonical public-input bytes. v0.2
+        // would inspect a wire-format byte to distinguish stwo
+        // proofs once the zkpvm integration lands.
+        ProofBackend::Signing
+    }
+}
+
+impl HasProofBackend for ShieldedVoucher {
+    fn backend(&self) -> ProofBackend {
+        ProofBackend::Signing
+    }
 }
 
 /// Successful return of [`ShieldedVoucher::verify_with_envelope`]:

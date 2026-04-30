@@ -18,6 +18,7 @@
 
 pub use crate::batch::TransferBatch;
 pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Iso4217};
+pub use crate::proof_system::{HasProofBackend, ProofBackend, ProofError};
 pub use crate::error::{EventResult, EventStatus};
 pub use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 pub use crate::state::{LedgerState, Oracle};
