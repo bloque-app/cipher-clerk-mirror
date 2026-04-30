@@ -9,6 +9,38 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Changed — review-driven cleanup
+
+- **`RefinedBatch.root_after: Option<[u8; 32]>`** — was `[u8; 32]`
+  silently set to `root_before` for non-empty batches. Forces
+  consumers to handle the placeholder via the type system. New
+  `apply_batch_refine_clone<S: Clone, O: Clone>` variant fills it in
+  via `applied.root()` after delta-replay against a snapshot copy.
+- **Wire-format pins for v0.2 proof domains** — six new tests in
+  `tests/wire_format_determinism.rs` cover `voucher-proof`,
+  `settlement-proof`, `shielded-spend-proof`, `kernel-proof`,
+  the four `disclosure/{shape}` tags, and `proof::Mode` byte tags.
+- **CLI verify migration completed** — `cross-receive` and
+  `shielded-receive` now also route the inner `Proof` through
+  `proof::signature::verify`, dispatching on `Mode` so external-mode
+  proofs slot in cleanly. `cross-send` / `shielded-send` populate
+  the inner Proof with a real signing-mode signature over
+  `voucher::proof::public_bytes`. Two parallel signature checks now
+  run on receive; the outer covers the wire payload, the inner
+  covers the integrity-rule public bytes.
+- **`disclosure::transfer-amount-equals` wire v2 with amount_commit.**
+  Bumped from v1 to v2 with the on-chain `amount_commit` Pedersen
+  point included in the public-input bytes. `prove_*`/`verify_*`/
+  `parse_*` gain an `amount_commit: Amount` parameter; the latter
+  returns a 4-tuple (was 3). CLI verify drops its special-case and
+  routes through `disclosure::proof::transfer_amount_equals::public_bytes`
+  uniformly with the other shapes.
+- **`kernel::proof::Secret<S, O>` generic over backend.** Was
+  concrete `Secret { snapshot: MemLedger, oracle: MemOracle }`,
+  feature-gated to `helpers`. Now `Secret<S: LedgerState + Clone,
+  O: Oracle + Clone>` with no module-level feature gate; users with
+  any clone-able backend can call `kernel::proof::check`.
+
 ### Added — v0.4 privacy-depth start
 
 - **`notes::seal_many(notes)`** — multi-output L2 splits in one
