@@ -107,14 +107,22 @@ The library doesn't depend on it; it doesn't even know it exists.
 
 | Circuit | Module | Status |
 |---|---|---|
+| Kernel state-transition (root_before → root_after for a batch) | [`kernel::proof`](../src/kernel/proof.rs) | Shipped |
 | Voucher (cross-clerk debit transition) | [`voucher::proof`](../src/voucher/proof.rs) | Public/Secret/check/public_bytes shipped |
 | Settlement (per-peer net flow ↔ Pedersen commit + sign) | [`settlement::proof`](../src/settlement/proof.rs) | Shipped |
 | Shielded spend (note-pool nullifier derivation + commitment binding + per-asset balance) | [`notes::proof`](../src/notes/proof.rs) | Shipped |
 | Disclosure (four claim shapes: balance-at-least, transfer-existed, transfer-amount-equals, aggregate-in-window) | [`disclosure::proof`](../src/disclosure/proof.rs) | Shipped |
 
-All four follow the same `Public` / `Secret` / `check` / `public_bytes`
+All five follow the same `Public` / `Secret` / `check` / `public_bytes`
 shape. Disclosure has four sub-modules (one per claim shape); the
 others are single-shape.
+
+`kernel::proof` is the load-bearing one — it ties `root_before` and
+`root_after` to the actual sequence of transfers that took the ledger
+from one to the other. The per-circuit modules each anchor against
+the same `(root_before, root_after)` pair, so a single kernel proof
+discharges the state-root half of every voucher / disclosure /
+settlement / shielded-spend proof in the same batch.
 
 ## Domain separation
 
