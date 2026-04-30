@@ -78,6 +78,11 @@ name = "kernel"
 harness = false
 required-features = ["helpers"]
 
+[[bench]]
+name = "fmd"
+harness = false
+required-features = ["fmd-experimental"]
+
 [lints.rust]
 unsafe_code = "forbid"
 

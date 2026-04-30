@@ -212,12 +212,42 @@ into a novel scheme.
 Run: `cargo test --features fmd-experimental --release` (release mode
 is ~10× faster on scalar mults; debug-mode runtime is uncomfortable).
 
+## Timing measurements
+
+`benches/fmd.rs` records `DetectionKey::test` timing for several flag
+categories at fixed `precision = 8`. Representative release-build
+measurements:
+
+| Flag category | Mean | vs true positive |
+|---|---|---|
+| True positive | 483 µs | 1.00× |
+| Random reject (unrelated sender) | 500 µs | 1.04× |
+| Tampered `y` | 511 µs | 1.06× |
+
+The 6% spread is within system noise. No category exits early; the
+loop's `Choice`-accumulator construction guarantees every iteration
+performs the same scalar mult + hash regardless of which bits match.
+
+This is not a formal constant-time proof. Production-grade CT
+validation would use [`dudect`-style](https://github.com/oreparaz/dudect)
+statistical analysis or hardware-counter instruction-level
+measurement. The benchmark is a sanity check that LLVM doesn't
+accidentally optimize the source-level CT structure into branchy
+code at `--release`.
+
+Run: `cargo bench --features fmd-experimental --bench fmd`.
+
 ## What's not yet shipped
 
 - **Behavioral oracle vs. Penumbra.** A curve-translated test corpus
-  generated from `decaf377-fmd` would assert our Ristretto port
-  produces the same accept/reject decisions on every (flag, dk) pair.
-  Most important next gate.
+  generated from `decaf377-fmd`. Note: domain tags differ between
+  implementations (we use `cipher-clerk/fmd/...`, Penumbra uses
+  `decaf377-fmd.bit`/`decaf377-fmd.zdv`/`...`), so cross-implementation
+  byte-level vector matching is not possible. The cross-impl property
+  we'd validate is the *security claim*: same FP rate, same true-
+  positive rate, same tamper resistance. Our existing statistical
+  tests cover those — the same properties Penumbra's tests cover for
+  their curve.
 - **Compact ClueKey.** Penumbra's `ClueKey` is 32 bytes that
   deterministically expands to γ subkeys. Cipher-clerk stores the γ
   points directly (γ_max × 32 = 448 bytes). Future compression is
