@@ -24,25 +24,135 @@ use clap::{Parser, Subcommand, ValueEnum};
 use cipher_clerk::prelude::*;
 use state::State;
 
-/// Parse a currency from either an ISO 4217 name (USD, EUR, GBP,
-/// JPY, CHF, CAD) or a raw u32 ledger id (e.g. 840 for USD,
-/// 200_840 for a custom USDC namespace). Used by clap's value_parser
-/// so `--currency USD` and `--currency 840` are equivalent.
+/// Parse a currency from either an ISO 4217 name, a built-in crypto
+/// symbol, or a raw u32 ledger id. Used by clap's `value_parser` so
+/// `--currency USD`, `--currency USDC`, and `--currency 840` all
+/// work.
+///
+/// The built-in registry covers a handful of common assets; any
+/// currency not listed is still addressable by its raw u32 id.
+/// Namespaces:
+///
+/// - `0..=999`: ISO 4217 fiat (840 = USD, 978 = EUR, …).
+/// - `200_000..=200_999`: USD-pegged / stablecoin namespace
+///   (`200_840` = USDC, …).
+/// - `201_000..=201_999`: native-crypto namespace (`201_000` = BTC, …).
+/// - everything else: bring-your-own.
 fn parse_currency(s: &str) -> std::result::Result<u32, String> {
     if let Ok(n) = s.parse::<u32>() {
         return Ok(n);
     }
     let upper = s.to_ascii_uppercase();
     match upper.as_str() {
+        // ISO 4217 fiat
         "USD" => Ok(840),
         "EUR" => Ok(978),
         "GBP" => Ok(826),
         "JPY" => Ok(392),
         "CHF" => Ok(756),
         "CAD" => Ok(124),
+        // Stablecoins (200_xxx — pegged to a fiat where the lower
+        // three digits match the ISO 4217 of the peg currency).
+        "USDC" => Ok(200_840),
+        "USDT" => Ok(200_841),
+        "DAI" => Ok(200_842),
+        "PYUSD" => Ok(200_843),
+        "EUROC" => Ok(200_978),
+        // Native crypto (201_xxx)
+        "BTC" => Ok(201_000),
+        "ETH" => Ok(201_001),
+        "SOL" => Ok(201_002),
+        "ADA" => Ok(201_003),
+        "DOT" => Ok(201_004),
+        "WETH" => Ok(201_005),
         _ => Err(format!(
-            "unknown currency `{s}` — expected an ISO 4217 name (USD, EUR, GBP, JPY, CHF, CAD) or a u32 ledger id"
+            "unknown currency `{s}` — try a fiat (USD/EUR/GBP/JPY/CHF/CAD), \
+             a built-in crypto (USDC/USDT/DAI/PYUSD/EUROC/BTC/ETH/SOL/ADA/DOT/WETH), \
+             or a u32 ledger id"
         )),
+    }
+}
+
+/// User-facing label for a currency: the registered symbol if known,
+/// otherwise the raw ledger id as a string. Use this everywhere a
+/// currency appears in CLI output.
+fn currency_display(currency: u32) -> String {
+    currency_label(currency)
+        .map(String::from)
+        .unwrap_or_else(|| currency.to_string())
+}
+
+/// Inverse of [`parse_currency`] — returns a human label for a known
+/// ledger id, or `None` if it's not in the built-in registry.
+fn currency_label(currency: u32) -> Option<&'static str> {
+    Some(match currency {
+        // ISO 4217 fiat (mirrors `Iso4217::from_ledger_id`).
+        840 => "USD",
+        978 => "EUR",
+        826 => "GBP",
+        392 => "JPY",
+        756 => "CHF",
+        124 => "CAD",
+        // Stablecoins (200_xxx).
+        200_840 => "USDC",
+        200_841 => "USDT",
+        200_842 => "DAI",
+        200_843 => "PYUSD",
+        200_978 => "EUROC",
+        // Native crypto (201_xxx).
+        201_000 => "BTC",
+        201_001 => "ETH",
+        201_002 => "SOL",
+        201_003 => "ADA",
+        201_004 => "DOT",
+        201_005 => "WETH",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod parse_currency_tests {
+    use super::*;
+
+    #[test]
+    fn fiat_round_trips() {
+        for sym in ["USD", "EUR", "GBP", "JPY", "CHF", "CAD"] {
+            let id = parse_currency(sym).unwrap();
+            assert_eq!(currency_label(id), Some(sym));
+        }
+    }
+
+    #[test]
+    fn crypto_round_trips() {
+        for sym in [
+            "USDC", "USDT", "DAI", "PYUSD", "EUROC", "BTC", "ETH", "SOL", "ADA", "DOT", "WETH",
+        ] {
+            let id = parse_currency(sym).unwrap();
+            assert_eq!(currency_label(id), Some(sym));
+        }
+    }
+
+    #[test]
+    fn case_insensitive() {
+        assert_eq!(parse_currency("usdc").unwrap(), parse_currency("USDC").unwrap());
+        assert_eq!(parse_currency("Btc").unwrap(), parse_currency("BTC").unwrap());
+    }
+
+    #[test]
+    fn raw_u32_passthrough() {
+        assert_eq!(parse_currency("840").unwrap(), 840);
+        assert_eq!(parse_currency("999999").unwrap(), 999_999);
+    }
+
+    #[test]
+    fn unknown_label_rejected() {
+        assert!(parse_currency("XYZ").is_err());
+        assert!(parse_currency("not_a_currency").is_err());
+    }
+
+    #[test]
+    fn unregistered_id_has_no_label() {
+        assert_eq!(currency_label(999_999), None);
     }
 }
 
@@ -563,13 +673,10 @@ fn main() -> Result<()> {
 const VAULT_PREFIX: &str = "vault-";
 
 /// Compute the standing vault name for a currency. Pretty-prints the
-/// currency symbol when ISO 4217 recognizes it, falls back to the
-/// numeric ledger id otherwise.
+/// currency symbol when the registry recognizes it (fiat + built-in
+/// crypto), falls back to the numeric ledger id otherwise.
 fn vault_name(currency: u32) -> String {
-    match Iso4217::from_ledger_id(currency) {
-        Some(c) => format!("{VAULT_PREFIX}{c:?}"),
-        None => format!("{VAULT_PREFIX}{currency}"),
-    }
+    format!("{VAULT_PREFIX}{}", currency_display(currency))
 }
 
 fn init(state: &mut State, code: u16) -> Result<()> {
@@ -669,9 +776,7 @@ fn account_create(
     }
     state.names.insert(name.to_string(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
-    let currency_label = Iso4217::from_ledger_id(currency)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| format!("ledger={currency}"));
+    let currency_label = currency_display(currency);
     println!(
         "created {kind:?} `{name}` ({}, {currency_label}, code={code})",
         hex::encode(account.id.0),
@@ -797,19 +902,13 @@ const INCOMING_PREFIX: &str = "incoming-from-";
 /// names readable.
 fn outgoing_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
     let prefix = &hex::encode(peer_clerk_pub.0)[..12];
-    let cur_label = match Iso4217::from_ledger_id(currency) {
-        Some(c) => format!("{c:?}"),
-        None => currency.to_string(),
-    };
+    let cur_label = currency_display(currency);
     format!("{OUTGOING_PREFIX}{prefix}-{cur_label}")
 }
 
 fn incoming_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
     let prefix = &hex::encode(peer_clerk_pub.0)[..12];
-    let cur_label = match Iso4217::from_ledger_id(currency) {
-        Some(c) => format!("{c:?}"),
-        None => currency.to_string(),
-    };
+    let cur_label = currency_display(currency);
     format!("{INCOMING_PREFIX}{prefix}-{cur_label}")
 }
 
@@ -926,9 +1025,7 @@ fn audit_scan(fvk_hex: &str, issuer_hex: &str, files: &[PathBuf]) -> Result<()> 
         };
         match fvk.scan_voucher(&voucher, &issuer) {
             Ok(decrypted) => {
-                let cur_label = Iso4217::from_ledger_id(decrypted.note.asset_tag)
-                    .map(|c| format!("{c:?}"))
-                    .unwrap_or_else(|| decrypted.note.asset_tag.to_string());
+                let cur_label = currency_display(decrypted.note.asset_tag);
                 println!(
                     "  {}: {} {cur_label}\n      note_commit: {}\n      state_root: {}",
                     path.display(),
@@ -1036,7 +1133,7 @@ fn cross_send(
     std::fs::write(out_path, voucher.to_bytes()).context(format!("write {}", out_path.display()))?;
     println!(
         "cross-send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
-        Iso4217::from_ledger_id(from_acc.ledger).map(|c| format!("{c:?}")).unwrap_or_else(|| from_acc.ledger.to_string()),
+        currency_display(from_acc.ledger),
         out_path.display(),
         hex::encode(local_id.0),
     );
@@ -1125,9 +1222,7 @@ fn cross_receive(
     if results[0].status != EventStatus::Created {
         bail!("kernel rejected local credit: {:?}", results[0].status);
     }
-    let cur_label = Iso4217::from_ledger_id(to_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| to_acc.ledger.to_string());
+    let cur_label = currency_display(to_acc.ledger);
     println!(
         "cross-receive {value} {cur_label} → `{to}` (local transfer {})",
         hex::encode(local_id.0),
@@ -1192,9 +1287,7 @@ fn settle(
     );
     std::fs::write(out_path, claim.to_bytes())
         .context(format!("write {}", out_path.display()))?;
-    let cur_label = Iso4217::from_ledger_id(currency)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| currency.to_string());
+    let cur_label = currency_display(currency);
     println!(
         "settlement claim → {}\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{window_start}, {window_end}]",
         out_path.display(),
@@ -1212,9 +1305,7 @@ fn settle_verify(path: &std::path::Path) -> Result<()> {
     claim
         .verify_signature()
         .map_err(|e| anyhow!("settlement signature failed: {e:?}"))?;
-    let cur_label = Iso4217::from_ledger_id(claim.currency)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| claim.currency.to_string());
+    let cur_label = currency_display(claim.currency);
     println!(
         "verified settlement claim:\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{}, {}]",
         hex::encode(claim.claimant_clerk.0),
@@ -1246,10 +1337,7 @@ fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Resul
 const POOL_PREFIX: &str = "pool-";
 
 fn pool_name(currency: u32) -> String {
-    match Iso4217::from_ledger_id(currency) {
-        Some(c) => format!("{POOL_PREFIX}{c:?}"),
-        None => format!("{POOL_PREFIX}{currency}"),
-    }
+    format!("{POOL_PREFIX}{}", currency_display(currency))
 }
 
 /// Look up (or create) the standing shielded-pool asset account for a
@@ -1350,9 +1438,7 @@ fn seal_note(
     .map_err(|e| anyhow!("seal failed: {e:?}"))?;
     let commit = stx.created[0];
     state.notes.insert(commit.0, note);
-    let cur_label = Iso4217::from_ledger_id(from_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| from_acc.ledger.to_string());
+    let cur_label = currency_display(from_acc.ledger);
     println!(
         "sealed {amount} {cur_label} from `{from}` → note for `{to}` (commit {})",
         hex::encode(commit.0),
@@ -1431,9 +1517,7 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
     // Drop the now-spent note from the side index.
     state.notes.remove(&commit_bytes);
 
-    let cur_label = Iso4217::from_ledger_id(dest_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| dest_acc.ledger.to_string());
+    let cur_label = currency_display(dest_acc.ledger);
     println!(
         "opened note → `{dest}` (+{} {cur_label}, commit {})",
         note.value,
@@ -1458,9 +1542,7 @@ fn notes_list(state: &State) -> Result<()> {
                 .and_then(|(id, _)| state.name_by_id(&AccountId(*id)))
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| hex::encode(&note.owner.0[..6]));
-            let cur = Iso4217::from_ledger_id(note.asset_tag)
-                .map(|c| format!("{c:?}"))
-                .unwrap_or_else(|| note.asset_tag.to_string());
+            let cur = currency_display(note.asset_tag);
             println!(
                 "{:<14} {:>10} {:<10} {:<14}",
                 &hex::encode(commit)[..12],
@@ -1569,9 +1651,7 @@ fn shielded_send(
     );
     std::fs::write(out_path, voucher.to_bytes())
         .context(format!("write {}", out_path.display()))?;
-    let cur_label = Iso4217::from_ledger_id(from_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| from_acc.ledger.to_string());
+    let cur_label = currency_display(from_acc.ledger);
     println!(
         "shielded-send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
         out_path.display(),
@@ -1661,9 +1741,7 @@ fn shielded_receive(
     state.note_pool.insert_commitment(voucher.note_commit);
     state.notes.insert(voucher.note_commit.0, note.clone());
 
-    let cur_label = Iso4217::from_ledger_id(note.asset_tag)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| note.asset_tag.to_string());
+    let cur_label = currency_display(note.asset_tag);
     println!(
         "shielded-receive: note for {} {cur_label} added to local pool\n  note commit:    {}\n  local transfer: {}",
         note.value,
@@ -1918,10 +1996,7 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
 const FX_REVENUE_PREFIX: &str = "fx_revenue-";
 
 fn fx_revenue_name(currency: u32) -> String {
-    match Iso4217::from_ledger_id(currency) {
-        Some(c) => format!("{FX_REVENUE_PREFIX}{c:?}"),
-        None => format!("{FX_REVENUE_PREFIX}{currency}"),
-    }
+    format!("{FX_REVENUE_PREFIX}{}", currency_display(currency))
 }
 
 /// Look up (or create) the standing FX-revenue liability account for a
@@ -2016,12 +2091,8 @@ fn exchange(
         if r.status != EventStatus::Created {
             bail!("kernel rejected exchange: {:?}", r.status);
         }
-        let from_label = Iso4217::from_ledger_id(from_acc.ledger)
-            .map(|c| format!("{c:?}"))
-            .unwrap_or_else(|| from_acc.ledger.to_string());
-        let to_label = Iso4217::from_ledger_id(to_acc.ledger)
-            .map(|c| format!("{c:?}"))
-            .unwrap_or_else(|| to_acc.ledger.to_string());
+        let from_label = currency_display(from_acc.ledger);
+        let to_label = currency_display(to_acc.ledger);
         println!(
             "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (transfer {}, ts {})",
             hex::encode(transfer_id.0),
@@ -2065,12 +2136,8 @@ fn exchange(
     if r.status != EventStatus::Created {
         bail!("kernel rejected exchange: {:?}", r.status);
     }
-    let from_label = Iso4217::from_ledger_id(from_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| from_acc.ledger.to_string());
-    let to_label = Iso4217::from_ledger_id(to_acc.ledger)
-        .map(|c| format!("{c:?}"))
-        .unwrap_or_else(|| to_acc.ledger.to_string());
+    let from_label = currency_display(from_acc.ledger);
+    let to_label = currency_display(to_acc.ledger);
     println!(
         "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (+{fee} {from_label} fee → fx_revenue) (transfer {}, ts {})",
         hex::encode(transfer_id.0),
@@ -2253,9 +2320,7 @@ fn list_accounts(state: &State) -> Result<()> {
             Direction::Debit => "asset",
             Direction::Credit => "liability",
         };
-        let currency = Iso4217::from_ledger_id(account.ledger)
-            .map(|c| format!("{c:?}"))
-            .unwrap_or_else(|| account.ledger.to_string());
+        let currency = currency_display(account.ledger);
         println!(
             "{:<16} {:<14} {:<10} {:<10} {:>10}",
             name,
