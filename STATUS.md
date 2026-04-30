@@ -70,7 +70,7 @@ swaps for zkVM-produced proofs at the same wire shapes.
 
 | Feature | What's real | What's stubbed |
 |---|---|---|
-| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), counter-mode blake2b keystream + blake2b MAC | The AEAD construction is **demo-grade** — a production deployment should swap in `XChaCha20-Poly1305` |
+| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), **ChaCha20-Poly1305** AEAD (RustCrypto) | None — the AEAD is the vetted RustCrypto impl |
 | `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers | `ZkProof.bytes` is opaque, populated by zkpvm in v0.2 |
 | `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals`, `prove_aggregate_in_window` — each as signed assertions over canonical, domain-separated public-input bytes; self-describing parse via `kind()` | The proof body is a clerk-key Schnorr signature today; v0.2 swaps in a stwo zk proof with the same verifier API |
 | `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`) | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
@@ -103,10 +103,6 @@ swaps for zkVM-produced proofs at the same wire shapes.
 - **CSV persistence is snapshot-style.** `cipherclerk-cli` rewrites
   every CSV on each command. Fine for the showcase; a real deployment
   needs append-only storage.
-- **Demo-grade AEAD.** `EncryptedEnvelope` / `EncryptedNoteEnvelope`
-  use blake2b counter-mode + blake2b MAC. Function correctness is
-  fine, but constant-time properties are platform-dependent. v0.2
-  swaps to a vetted AEAD.
 - **No published crate yet.** `cipher-clerk` and `cipherclerk-cli`
   haven't been pushed to crates.io.
 - **L3 FMD / stealth addresses.** Not started; the `notes` body

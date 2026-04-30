@@ -9,15 +9,12 @@
 //!
 //! - `SpendKey::generate()` / `from_bytes()` and the `ovk` / `ivk` /
 //!   `fvk` derivation chain.
-//! - `EncryptedEnvelope::seal()` / `open()` using ECDH + a blake2b
-//!   keystream + blake2b MAC over Ristretto255. **Demo-grade
-//!   AEAD-like** — fine for showcase / property tests, but a v0.2
-//!   release should swap in a vetted AEAD (XChaCha20-Poly1305 or
-//!   ChaCha20-Poly1305) before any production use.
+//! - `EncryptedEnvelope::seal()` / `open()` and `EncryptedNoteEnvelope`
+//!   using ECDH on Ristretto for the shared secret + blake2b for KDF
+//!   + **ChaCha20-Poly1305** AEAD (RustCrypto's vetted impl).
 //!
-//! Stable on the wire and forward-compatible: a future swap of the
-//! sealing primitive bumps the domain-separation tag; old envelopes
-//! become unreadable, new ones use the upgraded primitive.
+//! Wire-format domain tags are bumped from `…/v1` to `…/v2` for the
+//! AEAD swap; v1 envelopes are no longer decryptable.
 //!
 //! ## What viewing keys unlock
 //!
@@ -48,6 +45,8 @@
 
 use alloc::vec::Vec;
 
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar;
@@ -55,13 +54,15 @@ use curve25519_dalek::scalar::Scalar;
 use crate::crypto::{blake2b_256, blake2b_512, AuthKey, Blinding};
 
 /// Domain-separation tag for the sealed-envelope sub-protocol.
-const ENVELOPE_DOMAIN: &[u8] = b"cipher-clerk/envelope/v1";
-/// Domain-separation tag for ovk derivation.
+/// **v2** swapped the underlying AEAD from blake2b counter-mode to
+/// ChaCha20-Poly1305 (RustCrypto). v1 envelopes are no longer
+/// decryptable.
+const ENVELOPE_DOMAIN: &[u8] = b"cipher-clerk/envelope/v2";
+/// Domain-separation tag for ovk derivation. v1 (unchanged across
+/// the AEAD swap; ovk is symmetric-secret material, not envelope).
 const OVK_DOMAIN: &[u8] = b"cipher-clerk/ovk/v1";
 /// Domain-separation tag for ivk derivation.
 const IVK_DOMAIN: &[u8] = b"cipher-clerk/ivk/v1";
-/// Domain-separation tag for the envelope MAC.
-const MAC_DOMAIN: &[u8] = b"cipher-clerk/envelope-mac/v1";
 
 /// A 32-byte secret. Drop zeroizes the buffer.
 #[derive(Clone)]
@@ -168,7 +169,8 @@ pub struct EncryptedEnvelope {
 }
 
 const PAYLOAD_LEN: usize = 8 + 32;
-const MAC_LEN: usize = 32;
+/// AEAD overhead for ChaCha20-Poly1305 (16-byte authentication tag).
+const AEAD_TAG_LEN: usize = 16;
 
 impl EncryptedEnvelope {
     /// Seal an opening (`value`, `blinding`) under a recipient ivk
@@ -189,10 +191,7 @@ impl EncryptedEnvelope {
         payload[..8].copy_from_slice(&value.to_le_bytes());
         payload[8..].copy_from_slice(&blinding.0);
 
-        let mut ciphertext = Self::keystream_xor(&shared, &e_pk, &payload);
-        let mac = Self::mac(&shared, &e_pk, &ciphertext);
-        ciphertext.extend_from_slice(&mac);
-
+        let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
         Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
     }
 
@@ -200,7 +199,7 @@ impl EncryptedEnvelope {
     /// `(value, blinding)`. Returns `None` on tag-verification failure
     /// or any decoding error.
     pub fn open(&self, ivk: &IncomingViewingKey) -> Option<(u64, Blinding)> {
-        if self.ciphertext.len() != PAYLOAD_LEN + MAC_LEN {
+        if self.ciphertext.len() != PAYLOAD_LEN + AEAD_TAG_LEN {
             return None;
         }
         let e_pk_point = CompressedRistretto::from_slice(&self.ephemeral_pub.0)
@@ -208,25 +207,8 @@ impl EncryptedEnvelope {
             .decompress()?;
         let shared = (ivk.scalar * e_pk_point).compress().to_bytes();
 
-        let (ct, tag) = self.ciphertext.split_at(PAYLOAD_LEN);
-        let mac = Self::mac(&shared, &self.ephemeral_pub.0, ct);
-        // Tag comparison: OR-fold across both arrays is constant-time
-        // for fixed-len inputs. The early-return on length mismatch
-        // above leaks length only — payload size is fixed at
-        // PAYLOAD_LEN + MAC_LEN, so an attacker observing length-
-        // dependent timing learns nothing. blake2b itself is *not*
-        // constant-time across platforms, which is acceptable for
-        // demo-grade AEAD but a real deployment should swap in a
-        // vetted AEAD (XChaCha20-Poly1305).
-        // — and the inputs aren't secret-by-themselves at this point.
-        let mut ok: u8 = 0;
-        for (a, b) in mac.iter().zip(tag.iter()) {
-            ok |= a ^ b;
-        }
-        if ok != 0 {
-            return None;
-        }
-        let plaintext_buf = Self::keystream_xor(&shared, &self.ephemeral_pub.0, ct);
+        let plaintext_buf = aead_open(&shared, &self.ephemeral_pub.0, &self.ciphertext)?;
+        if plaintext_buf.len() != PAYLOAD_LEN { return None; }
         let mut value_bytes = [0u8; 8];
         value_bytes.copy_from_slice(&plaintext_buf[..8]);
         let value = u64::from_le_bytes(value_bytes);
@@ -234,34 +216,36 @@ impl EncryptedEnvelope {
         blinding_bytes.copy_from_slice(&plaintext_buf[8..]);
         Blinding::from_bytes(blinding_bytes).map(|b| (value, b))
     }
-
-    fn keystream_xor(shared: &[u8; 32], e_pk: &[u8; 32], data: &[u8]) -> Vec<u8> {
-        keystream_xor_unbounded(shared, e_pk, data)
-    }
-
-    fn mac(shared: &[u8; 32], e_pk: &[u8; 32], ciphertext: &[u8]) -> [u8; 32] {
-        blake2b_256(MAC_DOMAIN, &[shared, e_pk, ciphertext])
-    }
 }
 
-/// Counter-mode keystream over arbitrary length: each 64-byte block is
-/// `blake2b_512(domain, shared, e_pk, counter_le)`. XOR'd against the
-/// plaintext.
-fn keystream_xor_unbounded(shared: &[u8; 32], e_pk: &[u8; 32], data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut counter: u64 = 0;
-    while out.len() < data.len() {
-        let counter_bytes = counter.to_le_bytes();
-        let block = blake2b_512(ENVELOPE_DOMAIN, &[shared, e_pk, &counter_bytes]);
-        for (i, b) in block.iter().enumerate() {
-            let idx = out.len();
-            if idx >= data.len() { break; }
-            out.push(data[idx] ^ b);
-            let _ = i;
-        }
-        counter += 1;
-    }
-    out
+/// Derive the 32-byte ChaCha20-Poly1305 key from the ECDH-shared
+/// secret + the ephemeral pubkey, domain-separated.
+fn derive_aead_key(shared: &[u8; 32], e_pk: &[u8; 32]) -> [u8; 32] {
+    blake2b_256(ENVELOPE_DOMAIN, &[shared, e_pk])
+}
+
+/// Derive the 12-byte nonce from the ephemeral pubkey alone — the
+/// ephemeral_pub is unique per envelope (fresh ECDH ephemeral) so the
+/// nonce is unique for the matching key.
+fn derive_aead_nonce(e_pk: &[u8; 32]) -> [u8; 12] {
+    let h = blake2b_256(ENVELOPE_DOMAIN, &[b"nonce", e_pk]);
+    let mut n = [0u8; 12];
+    n.copy_from_slice(&h[..12]);
+    n
+}
+
+fn aead_seal(shared: &[u8; 32], e_pk: &[u8; 32], plaintext: &[u8]) -> Option<Vec<u8>> {
+    let key = derive_aead_key(shared, e_pk);
+    let nonce = derive_aead_nonce(e_pk);
+    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+    cipher.encrypt(Nonce::from_slice(&nonce), plaintext).ok()
+}
+
+fn aead_open(shared: &[u8; 32], e_pk: &[u8; 32], ciphertext: &[u8]) -> Option<Vec<u8>> {
+    let key = derive_aead_key(shared, e_pk);
+    let nonce = derive_aead_nonce(e_pk);
+    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+    cipher.decrypt(Nonce::from_slice(&nonce), ciphertext).ok()
 }
 
 /// An encrypted shielded note — the wider sibling of [`EncryptedEnvelope`].
@@ -276,7 +260,7 @@ pub struct EncryptedNoteEnvelope {
 }
 
 const NOTE_PAYLOAD_LEN: usize = 4 + 8 + 32 + 32 + 32 + 32; // + transfer_blinding
-const NOTE_MAC_LEN: usize = 32;
+// (NOTE_MAC_LEN removed — AEAD_TAG_LEN is the unified overhead.)
 
 impl EncryptedNoteEnvelope {
     /// Seal a Note's contents PLUS the cross-clerk transfer's blinding
@@ -311,10 +295,7 @@ impl EncryptedNoteEnvelope {
         payload[p..p + 32].copy_from_slice(rho); p += 32;
         payload[p..p + 32].copy_from_slice(&transfer_blinding.0); let _ = p;
 
-        let mut ciphertext = keystream_xor_unbounded(&shared, &e_pk, &payload);
-        let mac = blake2b_256(MAC_DOMAIN, &[&shared, &e_pk, &ciphertext]);
-        ciphertext.extend_from_slice(&mac);
-
+        let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
         Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
     }
 
@@ -325,23 +306,15 @@ impl EncryptedNoteEnvelope {
         &self,
         ivk: &IncomingViewingKey,
     ) -> Option<(u32, u64, AuthKey, Blinding, [u8; 32], Blinding)> {
-        if self.ciphertext.len() != NOTE_PAYLOAD_LEN + NOTE_MAC_LEN {
+        if self.ciphertext.len() != NOTE_PAYLOAD_LEN + AEAD_TAG_LEN {
             return None;
         }
         let e_pk_point = CompressedRistretto::from_slice(&self.ephemeral_pub.0)
             .ok()?
             .decompress()?;
         let shared = (ivk.scalar * e_pk_point).compress().to_bytes();
-        let (ct, tag) = self.ciphertext.split_at(NOTE_PAYLOAD_LEN);
-        let mac = blake2b_256(MAC_DOMAIN, &[&shared, &self.ephemeral_pub.0, ct]);
-        let mut ok: u8 = 0;
-        for (a, b) in mac.iter().zip(tag.iter()) {
-            ok |= a ^ b;
-        }
-        if ok != 0 {
-            return None;
-        }
-        let plaintext = keystream_xor_unbounded(&shared, &self.ephemeral_pub.0, ct);
+        let plaintext = aead_open(&shared, &self.ephemeral_pub.0, &self.ciphertext)?;
+        if plaintext.len() != NOTE_PAYLOAD_LEN { return None; }
 
         let mut p = 0;
         let mut at = [0u8; 4];

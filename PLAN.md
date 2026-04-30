@@ -49,10 +49,10 @@ deployment.
 **Outcome:** a third party could plausibly run `cipher-clerk` against
 real money.
 
-- [ ] **Vetted AEAD.** Replace the demo-grade blake2b counter-mode in
-      `viewing_keys` with `XChaCha20-Poly1305`. Wire-format change
-      bumps the envelope domain tag (`v1` → `v2`); old envelopes
-      become unreadable.
+- [x] **Vetted AEAD.** ✅ Shipped: ChaCha20-Poly1305 (RustCrypto)
+      replaces the blake2b counter-mode + blake2b MAC in
+      `EncryptedEnvelope` / `EncryptedNoteEnvelope`. Domain tag
+      bumped to `cipher-clerk/envelope/v2`.
 - [ ] **Pluggable persistent storage.** Add a `sled`-backed or
       rkyv-files-backed `LedgerState` impl alongside `MemLedger`.
       Append-only, recovery semantics, snapshot-able. CLI either

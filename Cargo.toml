@@ -31,8 +31,9 @@ shadow = []
 #
 # See docs/privacy-levels.md for the full ladder.
 
-# Per-account viewing keys (cross-cutting; needed at L1+).
-viewing-keys = []
+# Per-account viewing keys (cross-cutting; needed at L1+). Pulls
+# in chacha20poly1305 for the envelope AEAD.
+viewing-keys = ["dep:chacha20poly1305"]
 # Cross-clerk voucher type + verifier shell.
 voucher = ["viewing-keys"]
 # Disclosure-proof helpers (balance/transfer/aggregate claims).
@@ -51,6 +52,10 @@ curve25519-dalek = { version = "4.1", default-features = false, features = ["all
 blake2 = { version = "0.10", default-features = false }
 zeroize = { version = "1", default-features = false }
 rand_core = { version = "0.6", default-features = false, optional = true }
+# Vetted AEAD for viewing-key envelope sealing. RustCrypto's
+# chacha20poly1305 is no_std-compatible (alloc only), constant-time
+# in the relevant comparisons, and audited.
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 proptest = "1"

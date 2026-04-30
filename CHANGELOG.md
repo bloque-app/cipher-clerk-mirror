@@ -9,6 +9,28 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — wire-format and crate metadata
+
+- **`cipher_clerk::proof_system`** — `ProofBackend` (Signing /
+  Stwo) + `HasProofBackend` trait + `ProofError`. Voucher,
+  ShieldedVoucher, DisclosureProof, SettlementClaim, ShieldedTransfer
+  all return `ProofBackend::Signing` today; v0.2 adds the Stwo case.
+- **Wire-format determinism tests** — pinned domain tags + payload
+  lengths for Account / Transfer / Voucher / SettlementClaim /
+  DisclosureProof. Catches silent rkyv layout drift.
+- **Crate metadata** — `rust-version = "1.85"`, `repository`,
+  `documentation`, `keywords`, `categories` on both crates;
+  `description` tightened with concrete shape.
+
+### Changed — AEAD
+
+- `EncryptedEnvelope` and `EncryptedNoteEnvelope` swapped from
+  blake2b counter-mode + blake2b MAC to **ChaCha20-Poly1305**
+  (RustCrypto). Domain tag bumped from
+  `cipher-clerk/envelope/v1` to `…/v2`; v1 envelopes are no longer
+  decryptable. AEAD tag drops from 32 to 16 bytes — voucher
+  ciphertexts are smaller.
+
 ### Added
 
 - **Sparse Merkle Tree** (`merkle::SparseMerkleTree`) — depth-128,

@@ -38,8 +38,6 @@
 //! - **Proving cost**: signatures are microseconds; stwo proofs are
 //!   100K-500K cycles in zkpvm depending on circuit complexity.
 
-use alloc::vec::Vec;
-
 /// Which proof backend produced the bytes inside a proof body.
 ///
 /// The numeric tag is reserved for a future wire-format byte — the
