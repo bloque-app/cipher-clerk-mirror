@@ -418,13 +418,13 @@ deployment.
 
 ## Status
 
-Pre-1.0. Core kernel, all v1 transfer-flag semantics, kernel-proven
-genesis (CreateAccount), DevX-clean public API, typed conventions,
-batching + paginated history helpers, a CSV-backed CLI showcase
-including pending transfers / multi-currency exchange / cross-clerk
-vouchers / bilateral settlement / disclosure proofs / per-account
-viewing keys, an in-memory note pool, deterministic blake2b-rooted
-state commitment, and 98 tests (including shadow-mode and
-chain-rollback property tests) in place. The signing-as-proof bodies
-across the voucher / disclosure / settlement / notes modules will be
-swapped for zkVM-produced proofs in v0.2 at the same wire shapes.
+Pre-1.0. Kernel, types, crypto primitives, CLI showcase, and all
+roadmap modules (viewing keys, voucher, disclosure, settlement, notes)
+have working v0.1 bodies. The wire formats are stable; the
+signing-as-attestation parts get swapped for zkVM-produced proofs in
+v0.2 at the same shapes.
+
+Read [`STATUS.md`](STATUS.md) for the current capability matrix
+(what's solid, what's stubbed, what's NOT yet built);
+[`PLAN.md`](PLAN.md) for the forward-looking work; and
+[`CHANGELOG.md`](CHANGELOG.md) for what shipped when.

@@ -1,0 +1,117 @@
+# Status
+
+Live capability matrix for **CipherClerk** at the current `master`
+HEAD. For what shipped when, see [CHANGELOG](CHANGELOG.md). For
+what's next, see [PLAN](PLAN.md).
+
+| | |
+|---|---|
+| Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
+| Tests | **117 passing** (lib + integration + property) |
+| Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
+| MSRV | edition 2024 (no explicit floor declared yet) |
+
+## Solid — kernel + types
+
+The kernel surface is wire-stable. Behavior changes here would be a
+breaking release.
+
+- **Kernel** — `apply_batch`, `apply_account_creations`,
+  per-`(ledger, layer)` zero-sum, signature verification, range checks
+  via the witness oracle, three balance layers (Settled / Pending /
+  Encumbrance), kernel-stamped strictly-monotonic timestamps, linked
+  chains with atomic rollback, voiding via mirror entries with
+  double-void protection, idempotency via `external_id`,
+  `BALANCE_MUST_NOT_BE_NEGATIVE` flag, `CLOSING_DEBIT` /
+  `CLOSING_CREDIT`, `IMPORTED` for replay-from-history.
+- **Types** — `Account`, `Transfer`, `Entry`, `Journal`, `BalancePair`,
+  `AccountFlags`, `TransferFlags`, `Direction`, `Layer`, all
+  rkyv-archived for stable bytes. Closed `EventStatus` taxonomy with
+  `transient()` classifier.
+- **Crypto** — Pedersen `Amount` on Ristretto255, `Blinding`,
+  `AuthKey`, `Signature` (Schnorr-on-Ristretto with blake2b
+  challenge), domain-separated `pedersen_h`, `blake2b_256`,
+  `blake2b_512`, `SCHNORR_DOMAIN`.
+- **Conventions** — `AccountKind` (5-way), `Currency` trait + `Iso4217`,
+  `AccountCode` trait + `BankCode`. Bring-your-own currency enums
+  via blanket `impl Currency for u32`.
+- **Helpers** (feature: `helpers`) — `MemLedger`, `MemOracle`
+  (with optional `strict()` mode), `bootstrap_journal`,
+  `apply_batch_with_openings` (incremental precompute + LINKED
+  fallback), `account_history` (cursor-paginated).
+- **Batch** — `TransferBatch` collector.
+- **Merkle** — `merkle_root` over sorted leaves;
+  `SparseMerkleTree` (depth-128, blake2b, inclusion +
+  non-inclusion proofs).
+- **Error taxonomy** — closed enum; the `transient()` classifier
+  partitions retry-safe vs permanent failures.
+
+## Solid — CLI showcase
+
+Workspace member `cipherclerk-cli` (binary `cipherclerk`), CSV-backed
+state under `--path`. Subcommands:
+
+| Group | Commands |
+|---|---|
+| Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
+| Same-clerk | `deposit`, `transfer`, `pending` / `post` / `void`, `exchange [--fee]` |
+| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send` / `shielded-receive` |
+| Settlement | `settle`, `settle-verify`, `settle-reconcile` |
+| Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
+| L2 notes | `seal`, `open`, `notes-list` |
+| Diagnostics | `voucher-inspect`, `state-root`, `balance`, `history`, `list` |
+
+End-to-end demo: `bash examples/demo.sh`.
+
+## Privacy modules (feature-gated, real bodies + stubbed proofs)
+
+Wire formats are stable; the *proof* fields are placeholders that v0.2
+swaps for zkVM-produced proofs at the same wire shapes.
+
+| Feature | What's real | What's stubbed |
+|---|---|---|
+| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), counter-mode blake2b keystream + blake2b MAC | The AEAD construction is **demo-grade** — a production deployment should swap in `XChaCha20-Poly1305` |
+| `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers | `ZkProof.bytes` is opaque, populated by zkpvm in v0.2 |
+| `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals`, `prove_aggregate_in_window` — each as signed assertions over canonical, domain-separated public-input bytes; self-describing parse via `kind()` | The proof body is a clerk-key Schnorr signature today; v0.2 swaps in a stwo zk proof with the same verifier API |
+| `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`) | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
+| `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection + Merkle anchor; `seal` / `open` kernel bridges through a shielded-pool pseudo-account | `ShieldedTransfer.proof` opaque; without the v0.2 zk spend proof, on-chain observers can link `seal` to its eventual `open` by matching value/timing |
+
+## Test coverage
+
+- 117 tests total. Includes:
+  - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
+    flags, genesis, cross-feature, edge cases, replay,
+    pending-flagged invariants.
+  - `tests/wire_format.rs` — rkyv determinism.
+  - `tests/proptest_*` — shadow-ledger agreement, chain rollback,
+    determinism, fuzz inputs, notes seal/open invariants, settlement
+    bilateral reconcile.
+  - `tests/cross_clerk_flow.rs`, `tests/multi_currency_exchange.rs`,
+    `tests/notes_seal_open.rs`, `tests/convenience_helpers.rs`,
+    `tests/coverage_gaps.rs` — integration-level scenarios.
+- `cargo bench` stub via `benches/kernel.rs`.
+
+## Known limitations / NOT yet built
+
+- **No real zkVM proofs.** Voucher / disclosure / settlement / notes
+  proof fields are stubbed. The user's `zkpvm` crate (Stwo on PVM)
+  hasn't been wired yet — see [PLAN](PLAN.md).
+- **`MemLedger::root` is recomputed lazily** — fine for demo scale,
+  but at 100K+ records the snapshot rebuild is the hot path.
+  Production storage backends should maintain incremental Merkle
+  state.
+- **CSV persistence is snapshot-style.** `cipherclerk-cli` rewrites
+  every CSV on each command. Fine for the showcase; a real deployment
+  needs append-only storage.
+- **Demo-grade AEAD.** `EncryptedEnvelope` / `EncryptedNoteEnvelope`
+  use blake2b counter-mode + blake2b MAC. Function correctness is
+  fine, but constant-time properties are platform-dependent. v0.2
+  swaps to a vetted AEAD.
+- **No published crate yet.** `cipher-clerk` and `cipherclerk-cli`
+  haven't been pushed to crates.io.
+- **L3 FMD / stealth addresses.** Not started; the `notes` body
+  doesn't yet support payee anonymity.
+- **Pluggable storage.** Only `MemLedger` exists today. A `sled` or
+  `rkyv-files` backend is in the wishlist.
+
+See [PLAN](PLAN.md) for what's next.
