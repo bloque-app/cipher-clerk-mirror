@@ -154,6 +154,15 @@ pub struct ShieldedTransfer {
 /// In-memory note pool: append-only Merkle tree of commitments + a
 /// nullifier set with O(log n) insert and double-spend detection.
 ///
+/// Maintains an **anchor history**: every `insert_commitment` records
+/// the resulting Merkle root. Callers can produce inclusion proofs
+/// against any past anchor via [`Self::prove_inclusion_at`], so a
+/// note created at version `v` carries a witness against
+/// `anchor_at(v)` even after later inserts have moved the live root
+/// forward. This is the property a real shielded-spend circuit needs:
+/// the spender proves "my note was in the pool at *some* anchor I
+/// committed to," not just at the latest one.
+///
 /// Production storage would back the tree with a persistent KV; this
 /// in-memory variant is the host-side prototype.
 #[derive(Default, Clone, Debug)]
@@ -162,6 +171,10 @@ pub struct NotePool {
     pub commitments: Vec<Amount>,
     /// Spent-note tags. Each must be unique on insert.
     pub nullifiers: BTreeSet<[u8; 32]>,
+    /// Anchor after each commitment was inserted. `anchors[i]` is the
+    /// Merkle root over `commitments[..=i]`. The empty-pool anchor
+    /// (`[0u8; 32]`) is implicit at version `None`.
+    anchors: Vec<[u8; 32]>,
 }
 
 impl NotePool {
@@ -171,8 +184,15 @@ impl NotePool {
 
     /// Insert a fresh note commitment. Caller is responsible for
     /// having authorized the create (via the spend's zk proof in v0.2).
+    /// Records the resulting anchor in the version history.
     pub fn insert_commitment(&mut self, commit: Amount) {
         self.commitments.push(commit);
+        let leaves: Vec<[u8; 32]> = self
+            .commitments
+            .iter()
+            .map(|c| crate::merkle::leaf_hash(&c.0))
+            .collect();
+        self.anchors.push(crate::merkle::merkle_root(&leaves));
     }
 
     /// Mark a nullifier as spent. Returns `Err(NotePoolError::DoubleSpend)`
@@ -197,13 +217,44 @@ impl NotePool {
 
     /// Anchor: blake2b-Merkle root over all commitments in insertion
     /// order. Domain-separated by [`crate::merkle::MERKLE_NODE`].
+    /// Equivalent to [`Self::anchor_at`] for the latest version.
     pub fn anchor(&self) -> [u8; 32] {
-        let leaves: Vec<[u8; 32]> = self
-            .commitments
+        self.anchors.last().copied().unwrap_or([0u8; 32])
+    }
+
+    /// Anchor as of version `v` — i.e. the root over the first `v + 1`
+    /// commitments. Returns `None` for `v >= self.version_count()`.
+    /// `version` is 0-indexed: the first insert produces version 0.
+    pub fn anchor_at(&self, version: usize) -> Option<[u8; 32]> {
+        self.anchors.get(version).copied()
+    }
+
+    /// Number of recorded anchor versions — equals the number of
+    /// commitments inserted so far.
+    pub fn version_count(&self) -> usize {
+        self.anchors.len()
+    }
+
+    /// Build an inclusion proof for `commitments[commit_idx]` against
+    /// the anchor as of `anchor_version`. Returns `None` if either
+    /// index is out of range or `commit_idx > anchor_version` (the
+    /// commitment was inserted after the named anchor).
+    pub fn prove_inclusion_at(
+        &self,
+        commit_idx: usize,
+        anchor_version: usize,
+    ) -> Option<crate::merkle::MerkleInclusionProof> {
+        if commit_idx > anchor_version {
+            return None;
+        }
+        if anchor_version >= self.commitments.len() {
+            return None;
+        }
+        let leaves: Vec<[u8; 32]> = self.commitments[..=anchor_version]
             .iter()
             .map(|c| crate::merkle::leaf_hash(&c.0))
             .collect();
-        crate::merkle::merkle_root(&leaves)
+        crate::merkle::prove_inclusion(&leaves, commit_idx)
     }
 }
 
@@ -474,5 +525,115 @@ mod tests {
         assert!(!pool.contains_commitment(&c));
         pool.insert_commitment(c);
         assert!(pool.contains_commitment(&c));
+    }
+
+    fn make_note(value: u64) -> Note {
+        let owner = Keypair::generate();
+        Note {
+            asset_tag: 840,
+            value,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho: random_rho(),
+        }
+    }
+
+    #[test]
+    fn anchor_at_returns_root_after_each_insert() {
+        let mut pool = NotePool::new();
+        assert_eq!(pool.version_count(), 0);
+        assert_eq!(pool.anchor(), [0u8; 32]); // empty pool
+
+        let n0 = make_note(1);
+        let n1 = make_note(2);
+        let n2 = make_note(3);
+
+        pool.insert_commitment(n0.commitment().unwrap());
+        let a0 = pool.anchor();
+        assert_eq!(pool.anchor_at(0), Some(a0));
+        assert_eq!(pool.version_count(), 1);
+
+        pool.insert_commitment(n1.commitment().unwrap());
+        let a1 = pool.anchor();
+        assert_ne!(a0, a1);
+        assert_eq!(pool.anchor_at(0), Some(a0)); // historical anchor preserved
+        assert_eq!(pool.anchor_at(1), Some(a1));
+
+        pool.insert_commitment(n2.commitment().unwrap());
+        let a2 = pool.anchor();
+        assert_ne!(a1, a2);
+        assert_eq!(pool.anchor_at(0), Some(a0));
+        assert_eq!(pool.anchor_at(1), Some(a1));
+        assert_eq!(pool.anchor_at(2), Some(a2));
+    }
+
+    #[test]
+    fn anchor_at_out_of_range_returns_none() {
+        let mut pool = NotePool::new();
+        assert_eq!(pool.anchor_at(0), None);
+        let n0 = make_note(1);
+        pool.insert_commitment(n0.commitment().unwrap());
+        assert!(pool.anchor_at(0).is_some());
+        assert_eq!(pool.anchor_at(1), None);
+        assert_eq!(pool.anchor_at(99), None);
+    }
+
+    #[test]
+    fn prove_inclusion_at_historical_anchor_verifies() {
+        // Insert three notes; verify the first-inserted note still
+        // proves inclusion against version 0 (when only it existed).
+        let mut pool = NotePool::new();
+        let n0 = make_note(1);
+        let n1 = make_note(2);
+        let n2 = make_note(3);
+        let c0 = n0.commitment().unwrap();
+        pool.insert_commitment(c0);
+        let anchor_v0 = pool.anchor_at(0).unwrap();
+        pool.insert_commitment(n1.commitment().unwrap());
+        pool.insert_commitment(n2.commitment().unwrap());
+
+        let witness = pool.prove_inclusion_at(0, 0).unwrap();
+        let leaf = crate::merkle::leaf_hash(&c0.0);
+        assert!(witness.verify(&leaf, &anchor_v0));
+    }
+
+    #[test]
+    fn prove_inclusion_at_later_anchor_verifies() {
+        // Verifies the first-inserted note against the LATER anchor
+        // (version 2) — proves inclusion in the larger tree.
+        let mut pool = NotePool::new();
+        let n0 = make_note(1);
+        let n1 = make_note(2);
+        let n2 = make_note(3);
+        let c0 = n0.commitment().unwrap();
+        pool.insert_commitment(c0);
+        pool.insert_commitment(n1.commitment().unwrap());
+        pool.insert_commitment(n2.commitment().unwrap());
+        let anchor_v2 = pool.anchor_at(2).unwrap();
+
+        let witness = pool.prove_inclusion_at(0, 2).unwrap();
+        let leaf = crate::merkle::leaf_hash(&c0.0);
+        assert!(witness.verify(&leaf, &anchor_v2));
+    }
+
+    #[test]
+    fn prove_inclusion_at_rejects_future_commit() {
+        // commit_idx > anchor_version: the commit was inserted after
+        // the named anchor, so it's not in that historical tree.
+        let mut pool = NotePool::new();
+        let n0 = make_note(1);
+        let n1 = make_note(2);
+        pool.insert_commitment(n0.commitment().unwrap());
+        pool.insert_commitment(n1.commitment().unwrap());
+        // n1 (idx 1) was not in version 0.
+        assert!(pool.prove_inclusion_at(1, 0).is_none());
+    }
+
+    #[test]
+    fn prove_inclusion_at_rejects_out_of_range_anchor() {
+        let mut pool = NotePool::new();
+        let n0 = make_note(1);
+        pool.insert_commitment(n0.commitment().unwrap());
+        assert!(pool.prove_inclusion_at(0, 99).is_none());
     }
 }
