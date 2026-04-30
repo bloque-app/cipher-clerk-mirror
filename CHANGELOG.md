@@ -9,7 +9,55 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
-### Added — FMD phase 1 (experimental)
+### Added — FMD: full Ristretto-native S-FMD2 (experimental)
+
+The `fmd-experimental` feature gates a complete Ristretto port of the
+Beck/Len/Miers/Green Fuzzy Message Detection scheme (the variant
+Penumbra ships as `decaf377-fmd`). Lets a recipient hand a detection
+key to a remote scanner, who prefilters at FP rate `2^-γ` without
+seeing message bodies. See `docs/fmd.md` for the full construction,
+paper-line-by-code-line mapping, and discipline rules.
+
+Module: `cipher_clerk::fmd`.
+
+- **`RootKey`**: 32-byte seed; γ_max scalars cached internally.
+  `generate(rng)`, `from_seed(&[u8; 32])`, `seed_bytes() -> [u8; 32]`.
+- **`ClueKey`**: γ_max × 32 = 448-byte wire form (compressed
+  Ristretto points). `to_bytes` / `from_bytes`.
+- **`DetectionKey`**: precision-determined wire form
+  (33 + 1 + γ × 32 bytes). `to_bytes` / `from_bytes`. Constant-time
+  `test()`.
+- **`Flag`**: 67-byte wire form. `to_bytes` / `from_bytes`.
+- **`Precision`**: bounded `1..=MAX_PRECISION` (= 14 today).
+  Receiver and sender each pick a precision; detector requires
+  `flag.precision >= self.precision`.
+- **`SpendKey::fmd_root_key()`** (in viewing_keys): derives an FMD
+  root deterministically from a spend scalar via blake2b-512 with
+  `cipher-clerk/fmd/root-derive/v1` domain.
+- **`fmd::voucher::FlaggedShieldedVoucher`**: bundles a
+  `ShieldedVoucher` with a `Flag` for delegated-scanner prefiltering.
+  Wrapper, not a wire-format change to `ShieldedVoucher`.
+- **CLI**: `account fmd-clue-key`, `account fmd-detection-key`,
+  `fmd-flag`, `fmd-prefilter` subcommands. Each prints
+  "EXPERIMENTAL — scheme unaudited" reminders.
+- **Benchmark**: `cargo bench --features fmd-experimental` covers
+  test() runtime across (true-pos, false-pos, tampered) inputs.
+  At γ=8 the categories agree within ~6%, confirming the
+  Choice-accumulator no-early-return CT property holds at -O2.
+
+~33 tests across `fmd::tests`, `fmd::voucher::tests`, and
+`viewing_keys::tests`. Statistical FP-rate validation (K=500
+unrelated keys, ≤15 hits at γ=8). Tampering tests use multi-trial
+acceptance bounds (≤3/50) to absorb the inherent 2^-γ statistical
+leakage. Domain tags pinned: `cipher-clerk/fmd/{bit, scalar,
+root-derive, clue-key, detection-key}/v1`,
+`cipher-clerk/flagged-shielded-voucher/v1`.
+
+**EXPERIMENTAL** — implementation is unaudited. Lifting the
+`fmd-experimental` feature suffix is a separate explicit decision,
+gated on external review.
+
+### Added — FMD phase 1 (experimental, superseded by the entry above)
 
 - **`cipher_clerk::fmd`** module behind the `fmd-experimental` feature.
   Direct port of S-FMD2 (Beck/Len/Miers/Green, IACR 2021/089) onto

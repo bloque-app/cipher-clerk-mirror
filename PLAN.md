@@ -136,9 +136,22 @@ versions.
       first match. Replaces the CLI's brute-force loop. AEAD failures
       and commitment-binding failures are not distinguishable from
       `PublicInputMismatch` — the scan is privacy-preserving.
-- [ ] **L3 FMD / stealth addresses.** Either Decaf377 import (for
-      Penumbra-compatible FMD) or Ristretto-native FMD. Adds
-      payee-anonymity. See `docs/privacy-levels.md`.
+- [x] **L3 FMD.** ✅ Shipped (experimental): Ristretto-native S-FMD2
+      port behind `fmd-experimental` feature. `RootKey` (32-byte
+      seed-based), `ClueKey`, `DetectionKey`, `Flag` with variable
+      precision γ ∈ 1..=14, plus `FlaggedShieldedVoucher` wrapper
+      and CLI subcommands (`account fmd-clue-key`,
+      `account fmd-detection-key`, `fmd-flag`, `fmd-prefilter`).
+      `SpendKey::fmd_root_key()` derives an FMD root deterministically
+      from spend authority. ~33 tests including statistical FP-rate
+      validation, criterion timing benchmarks confirming CT property
+      at fixed precision. **Unaudited** — `fmd-experimental` feature
+      flag stays as a structural reminder until external review. See
+      `docs/fmd.md` for the full construction and discipline rules.
+- [ ] **L3 stealth addresses.** Either Decaf377 import (for
+      Penumbra-compatible diversifier-based stealth) or Ristretto-
+      native diversifier scheme. Layered atop FMD for
+      payee-anonymity. Larger crypto undertaking; deferred.
 - [—] **Cross-clerk shielded with multi-output notes.** *Local
       multi-output ✅ shipped:* `notes::seal_many(notes)` mints N
       notes from one transparent debit (single kernel transfer for
