@@ -9,6 +9,24 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — kernel state-transition circuit
+
+- **`cipher_clerk::kernel::proof`** — the load-bearing circuit that
+  ties `root_before` and `root_after` to an actual batch of transfers.
+  `Public { root_before, root_after, events_digest,
+  event_results_digest, batch_seed_timestamp }`,
+  `Secret { snapshot, oracle, events }`,
+  `check(public, secret)` runs `apply_batch_refine` against the
+  secret snapshot and verifies the resulting root, events digest,
+  and event-results digest match the public claims. Helpers
+  `digest_events` / `digest_event_results` produce the canonical
+  digests for callers constructing `Public`. Gated behind the
+  `helpers` feature because `Secret` carries concrete `MemLedger` /
+  `MemOracle`. 10 unit tests. The per-circuit modules (voucher /
+  settlement / notes / disclosure) each anchor against the same
+  `(root_before, root_after)` pair, so one kernel proof per batch
+  discharges the state-root half of every other proof in that batch.
+
 ### Changed — proof API (replaces `proof_system`)
 
 - **`cipher_clerk::proof`** — new top-level module replacing

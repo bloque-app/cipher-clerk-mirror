@@ -6,57 +6,71 @@ Done* (concrete bar). For shipped work see
 [CHANGELOG](CHANGELOG.md); for the current capability matrix see
 [STATUS](STATUS.md).
 
-## Milestone v0.2 — zkVM proof integration & VOS host wiring
+## Milestone v0.2 — proof API & VOS host wiring
 
-The single biggest piece, plus the VOS-side hooks that pair with it.
-Today's signed-assertion bodies in `voucher` / `disclosure` /
-`settlement` / `notes` get replaced by zk proofs at the same wire
-shapes — wire formats stay stable. See
-[`docs/vos-integration.md`](docs/vos-integration.md) for the
-parent-agent / sub-actor lifecycle and what cipher-clerk expects from
-the host.
+cipher-clerk's role in privacy is to define **what gets proved** for
+each kind of record (vouchers, disclosures, settlements, shielded
+spends, kernel state transitions) and provide a tiny built-in
+signing baseline. The choice of *prover* is the user's — they wire
+their preferred privacy-preserving runtime (Stwo, Risc0, SP1, …) by
+calling each circuit's `check(public, secret)` inside the runtime
+and sealing the resulting bytes into a `Proof { mode: External, ...
+}`. See [`docs/proofs.md`](docs/proofs.md) and
+[`docs/vos-integration.md`](docs/vos-integration.md).
 
-**Outcome:** an honest clerk produces a real proof; a malicious
-clerk that forges a voucher / disclosure / claim is caught by
-verification, not just signature presence.
+**Outcome:** every wire-format record has a typed proof shape and a
+ready-to-extend `check`. An honest clerk runs it through any backend;
+a malicious clerk that forges a record is caught by verification, not
+just signature presence.
 
 **Definition of done:**
 
-- [ ] Wire `cipher-clerk` as a VOS actor against the user's local
-      `zkpvm` crate (Stwo over PVM/JAM). Living plan in
-      [`docs/zkvm-integration.md`](docs/zkvm-integration.md).
-- [ ] `voucher::ZkProof` populated for cross-clerk flows; `Voucher::verify_with_envelope`
-      additionally invokes the zk verifier.
-- [ ] `disclosure::DisclosureProof` body becomes a stwo proof for
-      each of the four claim shapes — same `verify_*` callsite
-      signatures.
-- [ ] `settlement::SettlementClaim` carries a zk proof that
-      `net_flow` correctly aggregates the underlying outgoing /
-      incoming pseudo-account state at the claimed `state_root`.
-- [ ] `notes::ShieldedTransfer.proof` populated by a per-spend
-      circuit proving (Merkle membership of input commits in pool
-      tree at `anchor`) + (correct nullifier derivation) +
-      (spend-key knowledge) + (Σ inputs == Σ outputs per asset).
-- [ ] CLI's `verify` / `cross-receive` / `shielded-receive` /
-      `settle-reconcile` invoke the zkVM verifier for the relevant
-      proof types.
-- [ ] At least one end-to-end test that produces a real proof,
-      ships it across a CLI boundary, and verifies it.
-- [—] ~~**`LedgerStateRead` trait split.**~~ *Not needed:* the
-      borrow checker already enforces refine read-only-ness via
-      `&S: LedgerState` (`put_*` methods take `&mut self`, so they
-      are unreachable through an immutable reference). A separate
-      trait would cascade through every caller for zero soundness
-      benefit. `SnapshotLedger` remains as a defense-in-depth
-      adapter for hosts that want a runtime panic on accidental
-      write attempts.
+- [x] **Trait-light proof API.** ✅ Shipped: `cipher_clerk::proof`
+      with `Proof { mode, bytes }`, `Mode { Signature, External }`,
+      `ProofError`, and `proof::signature::{sign, verify}` baseline.
+      `HasProofBackend` removed. See `docs/proofs.md`.
+- [x] **Per-circuit `Public`/`Secret`/`check`/`public_bytes` modules.**
+      ✅ Shipped: `voucher::proof`, `settlement::proof`, `notes::proof`,
+      `disclosure::proof` (with four sub-modules — `balance_at_least`,
+      `transfer_existed`, `transfer_amount_equals`,
+      `aggregate_in_window`).
+- [x] **Kernel state-transition module.** ✅ Shipped:
+      `kernel::proof::{Public, Secret, check, public_bytes}`. A
+      successful `check` is a proof that `apply_batch_refine` takes
+      the secret snapshot from `root_before` to `root_after`
+      producing the claimed event-results digest. The per-circuit
+      modules anchor against the same `(root_before, root_after)`
+      pair, so one kernel proof per batch discharges the state-root
+      half of every other proof in that batch.
+- [—] ~~**`LedgerStateRead` trait split.**~~ *Not needed:* borrow
+      checker enforces refine read-only-ness via `&S: LedgerState`.
 - [x] **`apply_batch_refine` helper.** ✅ Shipped: returns
-      `RefinedBatch { results, delta, root_before, root_after }`.
+      `RefinedBatch { results, delta, root_before, root_after }`;
       `StateDelta::apply(&mut state, &mut oracle)` is the parent's
-      accumulate-phase replay primitive. Internal `RefineStaging`
-      overlay-on-snapshot adapter handles read-through + write-capture.
-      `root_after` placeholder == `root_before`; the parent re-derives
-      the real post-state root after `delta.apply`.
+      accumulate-phase replay primitive.
+- [—] ~~**Wire `cipher-clerk` as a VOS actor against `zkpvm`.**~~
+      *De-scoped:* user-side responsibility per the design pivot.
+      cipher-clerk ships the proof shape + signing baseline; users
+      wire any external runtime via the `External` mode.
+- [—] ~~**Per-record `ZkProof.bytes` populated by stwo.**~~
+      *Reframed:* the per-circuit `proof` modules expose the shape;
+      `ZkProof.bytes` is filled by whatever runtime the user picks.
+- [ ] **CLI `verify` invokes `proof::signature::verify` with the
+      correct `*::proof::public_bytes`.** Today the CLI verifies
+      via the legacy signed-assertion path; new path keeps the same
+      semantics under `Mode::Signature` and unlocks `Mode::External`
+      for free. Wire one circuit (probably voucher) first.
+- [ ] **End-to-end test.** A new `tests/proof_signature_flow.rs`
+      that builds inputs → `check` → `proof::signature::sign` →
+      wire bytes → `proof::signature::verify`. Same exercise for
+      one external-mode adapter stub, with a fake runtime that
+      records the public bytes and parrots them back.
+- [ ] **Notes anchor membership in `notes::proof::check`.** Today's
+      check covers nullifier derivation, commitment binding, and
+      per-asset balance. Adding Merkle-witness verification at
+      `anchor` closes the last gap a real shielded-spend circuit
+      needs; structurally identical to the kernel-side state-
+      transition witness shape.
 
 This milestone enables every later one.
 

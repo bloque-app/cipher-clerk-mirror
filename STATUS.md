@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **182 passing** (lib + integration + property) |
+| Tests | **192 passing** (lib + integration + property) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -82,9 +82,13 @@ and `proof::signature::{sign, verify}` baseline helpers. Every privacy
 module ships a `proof` submodule with concrete `Public` / `Secret` input
 structs, a `check(public, secret)` function carrying the integrity
 rules, and `public_bytes(public)` for the canonical verifier-side
-bytes — `voucher::proof`, `settlement::proof`, `notes::proof`, and
-`disclosure::proof` (the latter with one sub-module per claim shape).
-See [`docs/proofs.md`](docs/proofs.md).
+bytes — `voucher::proof`, `settlement::proof`, `notes::proof`,
+`disclosure::proof` (with one sub-module per claim shape), and
+`kernel::proof` (the load-bearing state-transition module). One
+kernel proof per batch discharges the state-root half of every
+voucher / disclosure / settlement / shielded-spend proof anchored at
+the same `(root_before, root_after)` pair. See
+[`docs/proofs.md`](docs/proofs.md).
 
 | Feature | What's real | What's stubbed |
 |---|---|---|
@@ -110,7 +114,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 182 tests total. Includes:
+- 192 tests total. Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
