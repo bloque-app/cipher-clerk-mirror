@@ -32,6 +32,7 @@
 //! account state at the named state roots. Today's claim is just a
 //! signed assertion; the zk proof slot is left for v0.2.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use curve25519_dalek::ristretto::RistrettoPoint;
@@ -228,6 +229,71 @@ pub fn sum_commits(a: &Amount, b: &Amount) -> Amount {
     Amount::from_point(&(pa + pb))
 }
 
+/// Per-currency aggregate produced by [`reconcile_multi_peer`]:
+/// keyed by currency, value is the Pedersen sum of the claimant's
+/// `net_flow` commitments across all peers in that currency.
+pub type AggregatedNetFlow = BTreeMap<u32, Amount>;
+
+/// Reconcile a batch of bilateral claim pairs from one claimant
+/// against N peers and return per-currency aggregate net-flow
+/// commitments (claimant's perspective: positive = claimant owes the
+/// bundle).
+///
+/// Each pair is verified via [`reconcile`] (signatures, peer pairing,
+/// currency match, window match, `sum_commits == identity`). All
+/// `mine` claims must additionally:
+///
+/// - share `claimant_clerk == claimant` (one claimant against many
+///   peers, not many claimants);
+/// - share the same `(window_start, window_end)` (one settlement
+///   window per call).
+///
+/// Currency may differ across pairs — the aggregate is segregated
+/// per-currency. Cross-currency netting requires an FX layer and is
+/// out of scope for the kernel.
+///
+/// The aggregate is what chain settlement actually needs: the
+/// claimant's *total* outflow per currency this window. Match it
+/// against the claimant's pseudo-account treasury delta to confirm
+/// the bundle correctly accounts for every peer.
+///
+/// Returns the first error encountered. Empty input is valid and
+/// returns an empty map. A v0.2 variant pairs each aggregate with a
+/// zk proof that it correctly aggregates the underlying
+/// outgoing/incoming pseudo-account state at the claimant's
+/// `state_root`.
+pub fn reconcile_multi_peer<'a>(
+    claimant: &AuthKey,
+    pairs: impl IntoIterator<Item = (&'a SettlementClaim, &'a SettlementClaim)>,
+) -> Result<AggregatedNetFlow, SettlementError> {
+    let mut sums: BTreeMap<u32, RistrettoPoint> = BTreeMap::new();
+    let mut window: Option<(u64, u64)> = None;
+    for (mine, peer) in pairs {
+        if &mine.claimant_clerk != claimant {
+            return Err(SettlementError::PeerMismatch);
+        }
+        match window {
+            None => window = Some((mine.window_start, mine.window_end)),
+            Some((s, e)) if s != mine.window_start || e != mine.window_end => {
+                return Err(SettlementError::WindowMismatch);
+            }
+            _ => {}
+        }
+        reconcile(mine, peer)?;
+        let pt = mine
+            .net_flow
+            .to_point()
+            .unwrap_or_else(RistrettoPoint::identity);
+        sums.entry(mine.currency)
+            .and_modify(|p| *p += pt)
+            .or_insert(pt);
+    }
+    Ok(sums
+        .into_iter()
+        .map(|(c, p)| (c, Amount::from_point(&p)))
+        .collect())
+}
+
 #[cfg(all(test, feature = "signing"))]
 mod tests {
     use super::*;
@@ -311,6 +377,123 @@ mod tests {
             reconcile(&c1, &c2),
             Err(SettlementError::NetFlowDoesNotCancel)
         );
+    }
+
+    fn signed_pair(
+        me: &Keypair,
+        peer: &Keypair,
+        currency: u32,
+        window: (u64, u64),
+        my_net: Amount,
+    ) -> (SettlementClaim, SettlementClaim) {
+        let peer_net = Amount::from_point(&-my_net.to_point().unwrap());
+        let mine = SettlementClaim::sign(
+            me.public, peer.public, currency, window.0, window.1, my_net, &me.secret,
+        );
+        let theirs = SettlementClaim::sign(
+            peer.public, me.public, currency, window.0, window.1, peer_net, &peer.secret,
+        );
+        (mine, theirs)
+    }
+
+    #[test]
+    fn reconcile_multi_peer_aggregates_per_currency() {
+        let me = Keypair::generate();
+        let p1 = Keypair::generate();
+        let p2 = Keypair::generate();
+        let p3 = Keypair::generate();
+
+        let n1 = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let n2 = Amount::commit(50, &Blinding::random(&mut rand_core::OsRng));
+        let n3 = Amount::commit(30, &Blinding::random(&mut rand_core::OsRng));
+        let (m1, t1) = signed_pair(&me, &p1, 840, (1, 2), n1);
+        let (m2, t2) = signed_pair(&me, &p2, 840, (1, 2), n2);
+        let (m3, t3) = signed_pair(&me, &p3, 840, (1, 2), n3);
+
+        let agg = reconcile_multi_peer(
+            &me.public,
+            [(&m1, &t1), (&m2, &t2), (&m3, &t3)],
+        )
+        .expect("all three pairs reconcile");
+
+        assert_eq!(agg.len(), 1, "single currency in this batch");
+        let total = agg.get(&840).expect("USD entry");
+        let expected = sum_commits(&sum_commits(&n1, &n2), &n3);
+        assert_eq!(*total, expected);
+    }
+
+    #[test]
+    fn reconcile_multi_peer_segregates_by_currency() {
+        let me = Keypair::generate();
+        let p1 = Keypair::generate();
+        let p2 = Keypair::generate();
+
+        let usd_amt = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let eur_amt = Amount::commit(80, &Blinding::random(&mut rand_core::OsRng));
+        let (m_usd, t_usd) = signed_pair(&me, &p1, 840, (1, 2), usd_amt);
+        let (m_eur, t_eur) = signed_pair(&me, &p2, 978, (1, 2), eur_amt);
+
+        let agg = reconcile_multi_peer(
+            &me.public,
+            [(&m_usd, &t_usd), (&m_eur, &t_eur)],
+        )
+        .expect("multi-currency reconciles");
+
+        assert_eq!(agg.len(), 2);
+        assert_eq!(*agg.get(&840).unwrap(), usd_amt);
+        assert_eq!(*agg.get(&978).unwrap(), eur_amt);
+    }
+
+    #[test]
+    fn reconcile_multi_peer_rejects_mismatched_window() {
+        let me = Keypair::generate();
+        let p1 = Keypair::generate();
+        let p2 = Keypair::generate();
+        let n1 = Amount::commit(10, &Blinding::random(&mut rand_core::OsRng));
+        let n2 = Amount::commit(20, &Blinding::random(&mut rand_core::OsRng));
+        let (m1, t1) = signed_pair(&me, &p1, 840, (1, 2), n1);
+        let (m2, t2) = signed_pair(&me, &p2, 840, (3, 4), n2); // different window
+        assert_eq!(
+            reconcile_multi_peer(&me.public, [(&m1, &t1), (&m2, &t2)]),
+            Err(SettlementError::WindowMismatch)
+        );
+    }
+
+    #[test]
+    fn reconcile_multi_peer_rejects_foreign_claimant() {
+        let me = Keypair::generate();
+        let stranger = Keypair::generate();
+        let p = Keypair::generate();
+        let n = Amount::commit(10, &Blinding::random(&mut rand_core::OsRng));
+        let (m_stranger, t_stranger) = signed_pair(&stranger, &p, 840, (1, 2), n);
+        // We pass `me.public` as the bundle claimant, but the pair was
+        // signed by `stranger`.
+        assert_eq!(
+            reconcile_multi_peer(&me.public, [(&m_stranger, &t_stranger)]),
+            Err(SettlementError::PeerMismatch)
+        );
+    }
+
+    #[test]
+    fn reconcile_multi_peer_propagates_pair_failure() {
+        let me = Keypair::generate();
+        let p1 = Keypair::generate();
+        let n1 = Amount::commit(10, &Blinding::random(&mut rand_core::OsRng));
+        // Both sides claim the same value (positive) — net flows don't cancel.
+        let m1 = SettlementClaim::sign(me.public, p1.public, 840, 1, 2, n1, &me.secret);
+        let t1 = SettlementClaim::sign(p1.public, me.public, 840, 1, 2, n1, &p1.secret);
+        assert_eq!(
+            reconcile_multi_peer(&me.public, [(&m1, &t1)]),
+            Err(SettlementError::NetFlowDoesNotCancel)
+        );
+    }
+
+    #[test]
+    fn reconcile_multi_peer_empty_is_ok() {
+        let me = Keypair::generate();
+        let agg = reconcile_multi_peer(&me.public, core::iter::empty())
+            .expect("empty bundle is trivially valid");
+        assert!(agg.is_empty());
     }
 
     #[test]
