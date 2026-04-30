@@ -119,13 +119,20 @@ versions.
 **Outcome:** L2 transfers are not just structurally correct but
 *actually private* (zkVM proofs land in v0.2, but L2 needs more).
 
-- [ ] **Persistent NotePool storage.** Replace the in-memory
-      `BTreeMap`-backed pool with a Merkle-mountain-range or
-      append-only Merkle tree variant. Inclusion proofs at
-      historical anchors, not just the current root.
-- [ ] **Wallet-side note scanning.** A `viewing_keys`-driven helper
-      that scans incoming `ShieldedVoucher`s and trial-decrypts —
-      today the CLI brute-forces against every local IVK.
+- [x] **Persistent NotePool storage.** ✅ Shipped: anchor history
+      via `NotePool::{anchor_at, prove_inclusion_at, version_count}`.
+      Every `insert_commitment` records the resulting root; callers
+      can produce inclusion witnesses against any past anchor. A note
+      created at version `v` carries a witness against `anchor_at(v)`
+      even after later inserts have moved the live root forward.
+      Memory cost: O(N) anchors. An MMR-backed variant for log-space
+      proofs is a future optimization, not a soundness blocker.
+- [x] **Wallet-side note scanning.** ✅ Shipped:
+      `ShieldedVoucher::scan(issuer, ivks, expected_root)` takes an
+      iterator of candidate `IncomingViewingKey`s and returns the
+      first match. Replaces the CLI's brute-force loop. AEAD failures
+      and commitment-binding failures are not distinguishable from
+      `PublicInputMismatch` — the scan is privacy-preserving.
 - [ ] **L3 FMD / stealth addresses.** Either Decaf377 import (for
       Penumbra-compatible FMD) or Ristretto-native FMD. Adds
       payee-anonymity. See `docs/privacy-levels.md`.

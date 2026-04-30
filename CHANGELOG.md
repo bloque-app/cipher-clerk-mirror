@@ -9,6 +9,25 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — v0.4 privacy-depth start
+
+- **`ShieldedVoucher::scan(issuer, ivks, expected_root)`** —
+  wallet-side trial-decrypt primitive. Takes an iterator of candidate
+  `IncomingViewingKey`s; returns the first match (signature-verifying
+  + AEAD-opening + commitment-binding) or `PublicInputMismatch` if
+  none fit. Privacy-preserving: AEAD failures and commitment
+  mismatches are indistinguishable to callers from "no match." CLI's
+  `shielded-receive` refactored to use this primitive (~30 LOC
+  removed). 5 unit tests.
+- **`NotePool` anchor history** — every `insert_commitment` records
+  the resulting Merkle root in a private `anchors` field. New
+  methods `anchor_at(version)`, `version_count()`, and
+  `prove_inclusion_at(commit_idx, anchor_version)` let callers
+  produce inclusion witnesses against any past anchor. A note
+  created at version `v` carries a witness against `anchor_at(v)`
+  even after later inserts have moved the live root forward — the
+  property a real shielded-spend circuit needs. 5 unit tests.
+
 ### Added — closing v0.2
 
 - **`tests/proof_signature_flow.rs`** — end-to-end test exercising
