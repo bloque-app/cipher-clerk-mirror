@@ -55,9 +55,8 @@ use alloc::vec::Vec;
 
 use crate::crypto::blake2b_256;
 use crate::error::EventResult;
-use crate::helpers::{MemLedger, MemOracle};
 use crate::refine::apply_batch_refine;
-use crate::state::LedgerState;
+use crate::state::{LedgerState, Oracle};
 use crate::types::Transfer;
 
 /// Domain-separation tag for kernel-proof public-input bytes.
@@ -74,17 +73,27 @@ pub struct Public {
 }
 
 /// What only the prover knows: the snapshot, the oracle, and the
-/// actual transfer batch. `Secret` does not derive `Debug` because
-/// `oracle` may carry blinding factors.
+/// actual transfer batch. Generic over `S: LedgerState + Clone` and
+/// `O: Oracle + Clone` so any user-provided storage backend slots in
+/// — not just `MemLedger`/`MemOracle`. `Secret` does not derive
+/// `Debug` because `oracle` may carry blinding factors.
 #[derive(Clone)]
-pub struct Secret {
-    pub snapshot: MemLedger,
-    pub oracle: MemOracle,
+pub struct Secret<S, O>
+where
+    S: LedgerState + Clone,
+    O: Oracle + Clone,
+{
+    pub snapshot: S,
+    pub oracle: O,
     pub events: Vec<Transfer>,
 }
 
 /// Run the kernel state-transition rules. Panics on any rule violation.
-pub fn check(public: &Public, secret: &Secret) {
+pub fn check<S, O>(public: &Public, secret: &Secret<S, O>)
+where
+    S: LedgerState + Clone,
+    O: Oracle + Clone,
+{
     assert_eq!(
         secret.snapshot.root(),
         public.root_before,
@@ -165,13 +174,14 @@ pub fn digest_event_results(results: &[EventResult]) -> [u8; 32] {
 }
 
 #[cfg(test)]
-#[cfg(feature = "signing")]
+#[cfg(all(feature = "signing", feature = "helpers"))]
 mod tests {
     use super::*;
     use crate::error::EventStatus;
+    use crate::helpers::{MemLedger, MemOracle};
     use crate::prelude::*;
 
-    fn build_sample() -> (Public, Secret) {
+    fn build_sample() -> (Public, Secret<MemLedger, MemOracle>) {
         let mut ledger = MemLedger::new();
         let mut oracle = MemOracle::new();
         let registrar = Keypair::generate();

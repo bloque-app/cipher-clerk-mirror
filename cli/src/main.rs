@@ -1071,7 +1071,6 @@ fn cross_send(
 ) -> Result<()> {
     use cipher_clerk::viewing_keys::EncryptedEnvelope;
     use cipher_clerk::voucher::Voucher;
-use cipher_clerk::proof::Proof;
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
@@ -1622,7 +1621,6 @@ fn shielded_send(
     use cipher_clerk::notes::Note;
     use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
     use cipher_clerk::voucher::ShieldedVoucher;
-use cipher_clerk::proof::Proof;
     use rand_core::RngCore;
 
     let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;

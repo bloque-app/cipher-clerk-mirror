@@ -13,7 +13,6 @@
 pub mod apply;
 pub mod create_account;
 pub mod invariants;
-#[cfg(feature = "helpers")]
 pub mod proof;
 pub(crate) mod staged;
 pub mod verify;

@@ -35,13 +35,16 @@ just signature presence.
       `transfer_existed`, `transfer_amount_equals`,
       `aggregate_in_window`).
 - [x] **Kernel state-transition module.** ✅ Shipped:
-      `kernel::proof::{Public, Secret, check, public_bytes}`. A
-      successful `check` is a proof that `apply_batch_refine` takes
-      the secret snapshot from `root_before` to `root_after`
-      producing the claimed event-results digest. The per-circuit
-      modules anchor against the same `(root_before, root_after)`
-      pair, so one kernel proof per batch discharges the state-root
-      half of every other proof in that batch.
+      `kernel::proof::{Public, Secret<S, O>, check, public_bytes}`.
+      A successful `check` is a proof that `apply_batch_refine`
+      takes the secret snapshot from `root_before` to `root_after`
+      producing the claimed event-results digest. `Secret` is
+      generic over `S: LedgerState + Clone` and `O: Oracle + Clone`,
+      so any user-provided storage backend (not just `MemLedger`)
+      slots in. The per-circuit modules anchor against the same
+      `(root_before, root_after)` pair, so one kernel proof per
+      batch discharges the state-root half of every other proof in
+      that batch.
 - [—] ~~**`LedgerStateRead` trait split.**~~ *Not needed:* borrow
       checker enforces refine read-only-ness via `&S: LedgerState`.
 - [x] **`apply_batch_refine` helper.** ✅ Shipped: returns
