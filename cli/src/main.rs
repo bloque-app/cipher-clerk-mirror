@@ -95,6 +95,21 @@ enum Cmd {
     /// Account-management subcommands.
     #[command(subcommand)]
     Account(AccountCmd),
+    /// Close an account by draining it via a final transfer.
+    ///
+    /// Issues a transfer that debits `account` and credits `to`,
+    /// with the kernel's `CLOSING_DEBIT` flag set so `account` is
+    /// atomically marked CLOSED at the end of the transfer.
+    /// Subsequent transfers touching `account` will be rejected by
+    /// the kernel.
+    Close {
+        /// Account to close (debited; gets CLOSED flag set).
+        account: String,
+        /// Recipient of the remaining balance.
+        to: String,
+        /// Amount to drain (typically the account's current balance).
+        amount: u64,
+    },
     /// Apply a transfer from one account to another.
     ///
     /// Semantics: debits `from`, credits `to`. For two customer-style
@@ -436,6 +451,10 @@ fn main() -> Result<()> {
             transfer(&mut state, &from, &to, amount)?;
             state.save(&args.path).context("save state")?;
         }
+        Cmd::Close { account, to, amount } => {
+            close_account(&mut state, &account, &to, amount)?;
+            state.save(&args.path).context("save state")?;
+        }
         Cmd::Deposit { account, amount } => {
             deposit(&mut state, &account, amount)?;
             state.save(&args.path).context("save state")?;
@@ -628,6 +647,40 @@ fn account_create(
     println!(
         "created {kind:?} `{name}` ({}, {currency_label}, code={code})",
         hex::encode(account.id.0),
+    );
+    Ok(())
+}
+
+fn close_account(state: &mut State, account: &str, to: &str, amount: u64) -> Result<()> {
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let from_acc = state.account_by_name(account)?.clone();
+    let to_acc = state.account_by_name(to)?.clone();
+    let from_secret = state
+        .secrets
+        .get(&from_acc.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{account}`"))?
+        .clone();
+
+    let amt = state.oracle.commit(amount);
+    let t = Transfer::builder(journal)
+        .flags(TransferFlags::CLOSING_DEBIT)
+        .debit(&from_acc, Layer::Settled, amt)
+        .credit(&to_acc, Layer::Settled, amt)
+        .signed_with(&[(&from_acc, &from_secret)]);
+    let transfer_id = t.id;
+
+    let results =
+        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let r = &results[0];
+    if r.status != EventStatus::Created {
+        bail!("kernel rejected close: {:?}", r.status);
+    }
+    println!(
+        "closed `{account}` (drained {amount} → `{to}`, transfer {}, ts {})",
+        hex::encode(transfer_id.0),
+        r.timestamp,
     );
     Ok(())
 }

@@ -9,6 +9,12 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — CLI
+
+- **`cipherclerk close <account> <to> <amount>`** — final transfer
+  with `CLOSING_DEBIT`; the account is atomically marked CLOSED on
+  apply, and subsequent debits get `DebitAccountAlreadyClosed`.
+
 ### Performance
 
 - **Incremental SMT-based `MemLedger::root()`.** Replaces the

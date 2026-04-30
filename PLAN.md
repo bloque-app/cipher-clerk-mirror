@@ -64,9 +64,12 @@ real money.
       Empty-subtree-hash chain memoized per call so root computation
       stays sub-millisecond at demo scale. `rebuild_smt_indexes()`
       for callers that bulk-load via direct `BTreeMap::insert`.
-- [ ] **Constant-time tag comparison hardening.** Audit
-      `EncryptedEnvelope::open` and the kernel's signature paths for
-      timing-channel sensitivity.
+- [x] **Constant-time tag comparison hardening.** ✅ Audited and
+      documented in STATUS — every secret-dependent comparison path
+      is CT via dalek (signatures, ECDH, secret key parsing) or
+      via RustCrypto's chacha20poly1305 (AEAD tag). Length
+      comparisons leak length only, which is fixed per envelope
+      kind.
 - [ ] **Wire-format determinism guarantees.** Pin rkyv archive
       layout via integration tests so a rkyv version bump can't
       silently change Merkle leaf hashes.
@@ -127,8 +130,10 @@ Items the audit surfaced or that are interesting but unscoped.
   signatures, not single-key.
 - **Multi-asset transfers (ZSA-style).** A single transfer touching
   several asset tags atomically, with per-asset zero-sum.
-- **Account closure flow with `CLOSING_*`.** Documented in flags.rs,
-  exercised in tests, but no CLI subcommand wraps it ergonomically.
+- ~~**Account closure flow with `CLOSING_*`.**~~ ✅ Shipped: CLI
+  `close <account> <to> <amount>` issues a final transfer with
+  `CLOSING_DEBIT` set; subsequent transfers touching the closed
+  account are rejected with `DebitAccountAlreadyClosed`.
 - **Settlement aggregation across multiple peers in one claim.**
   Today's `SettlementClaim` is bilateral; chain settlement aggregates
   N peers into one on-chain transition.

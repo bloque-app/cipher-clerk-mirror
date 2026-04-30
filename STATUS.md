@@ -76,6 +76,20 @@ swaps for zkVM-produced proofs at the same wire shapes.
 | `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`) | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; v0.2 adds a zk proof that the aggregate is correctly computed from the underlying transfers |
 | `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection + Merkle anchor; `seal` / `open` kernel bridges through a shielded-pool pseudo-account | `ShieldedTransfer.proof` opaque; without the v0.2 zk spend proof, on-chain observers can link `seal` to its eventual `open` by matching value/timing |
 
+## Constant-time properties
+
+| Path | Backed by | Constant-time? |
+|---|---|---|
+| Schnorr signature verification (`verify_signature`) | `curve25519-dalek::Scalar::from_canonical_bytes` + group equality | ✅ via dalek's CT-by-default operations |
+| AEAD MAC verification (`EncryptedEnvelope::open` / `EncryptedNoteEnvelope::open_note`) | RustCrypto `chacha20poly1305` | ✅ Poly1305 tag comparison is CT inside the crate |
+| ECDH (`ivk * ephemeral_pub` etc.) | `curve25519-dalek::Scalar` × `RistrettoPoint` | ✅ via dalek |
+| `SecretKey::from_bytes` (canonicality check) | dalek's `from_canonical_bytes` | ✅ |
+| Pedersen commit decompression | `CompressedRistretto::decompress` | ✅ |
+
+Length comparisons (e.g. envelope ciphertext length) leak length but
+not content; payload sizes are fixed for each envelope kind so an
+attacker observing length-mismatch timing learns nothing useful.
+
 ## Test coverage
 
 - 117 tests total. Includes:
