@@ -314,6 +314,35 @@ enum Cmd {
         /// One or more `.bin` shielded-voucher files to scan.
         files: Vec<PathBuf>,
     },
+    /// Wrap a shielded voucher with an FMD flag for delegated-
+    /// scanner prefiltering. Output is a `FlaggedShieldedVoucher`
+    /// file. EXPERIMENTAL — the FMD scheme is unaudited.
+    FmdFlag {
+        /// Path to the input `.bin` shielded-voucher file.
+        voucher: PathBuf,
+        /// Path to the recipient's clue key (from
+        /// `account fmd-clue-key`).
+        #[arg(long)]
+        clue_key: PathBuf,
+        /// FMD precision γ — false-positive rate is `2^-γ`. Default 8.
+        #[arg(long, default_value_t = 8)]
+        precision: u8,
+        /// Output file path.
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// FMD prefilter: test one or more flagged-voucher files against
+    /// a detection key and print the matches. Cannot decrypt the
+    /// underlying voucher — that requires the recipient's full key.
+    /// EXPERIMENTAL.
+    FmdPrefilter {
+        /// Path to a detection key file (from
+        /// `account fmd-detection-key`).
+        #[arg(long)]
+        detection_key: PathBuf,
+        /// One or more `.flagged.bin` files to test.
+        files: Vec<PathBuf>,
+    },
     /// Cross-clerk send: locally debit `from`, credit a peer-bound
     /// pseudo-account, and emit a signed voucher file the peer clerk
     /// can verify and post on its end. Sealed envelope is encrypted
@@ -542,6 +571,28 @@ enum AccountCmd {
     AuditExport {
         name: String,
     },
+    /// Write the account's FMD clue key to a file. Hand to senders
+    /// who want to attach an FMD flag to a shielded voucher targeted
+    /// at this account — see `flag` and `prefilter`.
+    ///
+    /// EXPERIMENTAL — the FMD scheme is unaudited.
+    FmdClueKey {
+        name: String,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Write the account's FMD detection key at the given precision
+    /// to a file. Hand to a delegated scanner so they can prefilter
+    /// flagged vouchers without seeing the bodies.
+    ///
+    /// EXPERIMENTAL.
+    FmdDetectionKey {
+        name: String,
+        #[arg(long, default_value_t = 8)]
+        precision: u8,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
     /// Create a new account in the journal.
     ///
     /// Defaults to `liability` — the standard bank-customer pattern,
@@ -584,6 +635,12 @@ fn main() -> Result<()> {
         }
         Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(&state, &name)?,
         Cmd::Account(AccountCmd::AuditExport { name }) => account_audit_export(&state, &name)?,
+        Cmd::Account(AccountCmd::FmdClueKey { name, out }) => {
+            account_fmd_clue_key(&state, &name, &out)?
+        }
+        Cmd::Account(AccountCmd::FmdDetectionKey { name, precision, out }) => {
+            account_fmd_detection_key(&state, &name, precision, &out)?
+        }
         Cmd::Transfer { from, to, amount } => {
             transfer(&mut state, &from, &to, amount)?;
             state.save(&args.path).context("save state")?;
@@ -614,6 +671,12 @@ fn main() -> Result<()> {
         }
         Cmd::ClerkPubkey => clerk_pubkey(&state)?,
         Cmd::AuditScan { fvk, issuer, files } => audit_scan(&fvk, &issuer, &files)?,
+        Cmd::FmdFlag { voucher, clue_key, precision, out } => {
+            fmd_flag(&voucher, &clue_key, precision, &out)?
+        }
+        Cmd::FmdPrefilter { detection_key, files } => {
+            fmd_prefilter(&detection_key, &files)?
+        }
         Cmd::CrossSend { from, amount, to_clerk, to_ivk_pk, out } => {
             cross_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
             state.save(&args.path).context("save state")?;
@@ -990,6 +1053,136 @@ fn account_audit_export(state: &State, name: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
     let fvk = spend.full_viewing_key();
     println!("{}", hex::encode(fvk.to_bytes()));
+    Ok(())
+}
+
+fn account_fmd_clue_key(state: &State, name: &str, out: &std::path::Path) -> Result<()> {
+    use cipher_clerk::viewing_keys::SpendKey;
+    let account = state.account_by_name(name)?;
+    let secret = state
+        .secrets
+        .get(&account.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{name}`"))?;
+    let spend = SpendKey::from_bytes(secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
+    let ck = spend.fmd_root_key().clue_key();
+    std::fs::write(out, ck.to_bytes())
+        .context(format!("write {}", out.display()))?;
+    println!(
+        "FMD clue key for `{name}` → {}\n  (EXPERIMENTAL — scheme unaudited)",
+        out.display()
+    );
+    Ok(())
+}
+
+fn account_fmd_detection_key(
+    state: &State,
+    name: &str,
+    precision: u8,
+    out: &std::path::Path,
+) -> Result<()> {
+    use cipher_clerk::fmd::Precision;
+    use cipher_clerk::viewing_keys::SpendKey;
+    let prec = Precision::new(precision)
+        .ok_or_else(|| anyhow!("precision must be 1..=14, got {precision}"))?;
+    let account = state.account_by_name(name)?;
+    let secret = state
+        .secrets
+        .get(&account.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{name}`"))?;
+    let spend = SpendKey::from_bytes(secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
+    let dk = spend.fmd_root_key().detection_key(prec);
+    std::fs::write(out, dk.to_bytes())
+        .context(format!("write {}", out.display()))?;
+    println!(
+        "FMD detection key for `{name}` (γ={precision}, FP rate ≈ 1/{}) → {}\n  (EXPERIMENTAL)",
+        1u32 << precision,
+        out.display()
+    );
+    Ok(())
+}
+
+fn fmd_flag(
+    voucher_path: &std::path::Path,
+    clue_key_path: &std::path::Path,
+    precision: u8,
+    out: &std::path::Path,
+) -> Result<()> {
+    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
+    use cipher_clerk::fmd::{ClueKey, Precision, CLUE_KEY_BYTES};
+    use cipher_clerk::voucher::ShieldedVoucher;
+
+    let prec = Precision::new(precision)
+        .ok_or_else(|| anyhow!("precision must be 1..=14, got {precision}"))?;
+    let voucher_bytes = std::fs::read(voucher_path)
+        .context(format!("read {}", voucher_path.display()))?;
+    let voucher = ShieldedVoucher::from_bytes(&voucher_bytes)
+        .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
+    let ck_bytes_v = std::fs::read(clue_key_path)
+        .context(format!("read {}", clue_key_path.display()))?;
+    if ck_bytes_v.len() != CLUE_KEY_BYTES {
+        bail!(
+            "clue key file: expected {CLUE_KEY_BYTES} bytes, got {}",
+            ck_bytes_v.len()
+        );
+    }
+    let mut ck_buf = [0u8; CLUE_KEY_BYTES];
+    ck_buf.copy_from_slice(&ck_bytes_v);
+    let ck = ClueKey::from_bytes(&ck_buf)
+        .ok_or_else(|| anyhow!("malformed clue key"))?;
+
+    let flagged = FlaggedShieldedVoucher::new(voucher, &ck, prec, &mut rand_core::OsRng);
+    std::fs::write(out, flagged.to_bytes())
+        .context(format!("write {}", out.display()))?;
+    println!(
+        "FMD-flagged voucher → {} (γ={precision})\n  scanners can prefilter; full scan still requires the recipient's IVK",
+        out.display()
+    );
+    Ok(())
+}
+
+fn fmd_prefilter(
+    detection_key_path: &std::path::Path,
+    files: &[PathBuf],
+) -> Result<()> {
+    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
+    use cipher_clerk::fmd::DetectionKey;
+
+    let dk_bytes = std::fs::read(detection_key_path)
+        .context(format!("read {}", detection_key_path.display()))?;
+    let dk = DetectionKey::from_bytes(&dk_bytes)
+        .ok_or_else(|| anyhow!("malformed detection key"))?;
+
+    if files.is_empty() {
+        bail!("no flagged-voucher files to prefilter");
+    }
+    let mut hits = 0usize;
+    let mut misses = 0usize;
+    let mut malformed = 0usize;
+    for path in files {
+        let bytes =
+            std::fs::read(path).context(format!("read {}", path.display()))?;
+        match FlaggedShieldedVoucher::from_bytes(&bytes) {
+            Some(flagged) => {
+                if flagged.matches(&dk) {
+                    println!("  match:    {}", path.display());
+                    hits += 1;
+                } else {
+                    misses += 1;
+                }
+            }
+            None => {
+                println!("  malformed: {}", path.display());
+                malformed += 1;
+            }
+        }
+    }
+    println!(
+        "fmd-prefilter: {hits} match, {misses} miss, {malformed} malformed (of {})\n  (FP rate at this precision ≈ 1/{}; some matches are false positives)",
+        files.len(),
+        1u32 << dk.precision().as_u8()
+    );
     Ok(())
 }
 
