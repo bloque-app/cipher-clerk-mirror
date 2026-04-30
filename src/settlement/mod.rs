@@ -40,6 +40,8 @@ use curve25519_dalek::traits::Identity;
 
 use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
 
+pub mod proof;
+
 /// Domain-separation tag for settlement-claim signatures. Distinct
 /// from voucher and transfer signing.
 pub const SETTLEMENT_DOMAIN: &[u8] = b"cipher-clerk/settlement/v1";
