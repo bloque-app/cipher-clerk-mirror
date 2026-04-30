@@ -413,6 +413,64 @@ impl ShieldedVoucher {
         })
     }
 
+    /// Wallet-side note scanning: verify a [`ShieldedVoucher`] against
+    /// a *set* of candidate incoming viewing keys, returning the
+    /// matching decrypted note (or `Err(VoucherError::PublicInputMismatch)`
+    /// if none match).
+    ///
+    /// Same semantics as [`Self::verify_with_envelope`] but parameterized
+    /// over an iterator of IVKs — the natural primitive a wallet uses
+    /// to ask "did this voucher belong to any of my accounts?" without
+    /// revealing which one matched on the wire (the iteration is local).
+    ///
+    /// First IVK that produces both a successful AEAD open and a
+    /// matching `note_commit` wins; later IVKs are not consulted.
+    /// AEAD failures are not distinguishable from `PublicInputMismatch`
+    /// by callers, by design.
+    #[cfg(feature = "notes")]
+    pub fn scan<'a, I>(
+        &self,
+        issuer_clerk_key: &AuthKey,
+        recipient_ivks: I,
+        expected_root_before: Option<[u8; 32]>,
+    ) -> Result<DecryptedShieldedVoucher, VoucherError>
+    where
+        I: IntoIterator<Item = &'a crate::viewing_keys::IncomingViewingKey>,
+    {
+        self.verify_signature(issuer_clerk_key)?;
+        if let Some(expected) = expected_root_before
+            && self.state_root_before != expected
+        {
+            return Err(VoucherError::StateRootMismatch);
+        }
+        for ivk in recipient_ivks {
+            let Some((asset_tag, value, owner, note_blinding, rho, transfer_blinding)) =
+                self.envelope.open_note(ivk)
+            else {
+                continue;
+            };
+            let candidate = crate::notes::Note {
+                asset_tag,
+                value,
+                owner,
+                blinding: note_blinding,
+                rho,
+            };
+            let Some(candidate_commit) = candidate.commitment() else {
+                continue;
+            };
+            if candidate_commit.0 != self.note_commit.0 {
+                continue;
+            }
+            return Ok(DecryptedShieldedVoucher {
+                note: candidate,
+                transfer_blinding,
+                value,
+            });
+        }
+        Err(VoucherError::PublicInputMismatch)
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.signing_payload();
         out.extend_from_slice(&self.signature.r);
@@ -581,5 +639,125 @@ mod tests {
         // Mutate the amount commit; signature must no longer verify.
         v.amount_commit = Amount::commit(101, &Blinding::random(&mut rand_core::OsRng));
         assert_eq!(v.verify_signature(&issuer.public), Err(VoucherError::BadSignature));
+    }
+
+    #[cfg(feature = "notes")]
+    mod scan_tests {
+        use super::*;
+        use crate::notes::Note;
+        use crate::viewing_keys::{EncryptedNoteEnvelope, IncomingViewingKey, SpendKey};
+
+        fn build_for_recipient(recipient_ivk_pk: &AuthKey, issuer: &Keypair)
+            -> (ShieldedVoucher, Note, Blinding)
+        {
+            // Construct a Note + matching ShieldedVoucher whose
+            // envelope is sealed to `recipient_ivk_pk`.
+            let owner_kp = Keypair::generate();
+            let note_blinding = Blinding::random(&mut rand_core::OsRng);
+            let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
+            let mut rho = [0u8; 32];
+            use rand_core::RngCore;
+            rand_core::OsRng.fill_bytes(&mut rho);
+            let note = Note {
+                asset_tag: 840,
+                value: 999,
+                owner: owner_kp.public,
+                blinding: note_blinding,
+                rho,
+            };
+            let note_commit = note.commitment().expect("canonical");
+            let envelope = EncryptedNoteEnvelope::seal_note(
+                note.asset_tag,
+                note.value,
+                &note.owner,
+                &note.blinding,
+                &note.rho,
+                &transfer_blinding,
+                recipient_ivk_pk,
+            ).expect("seal");
+            let amount_commit = Amount::commit(note.value, &transfer_blinding);
+            let v = ShieldedVoucher::sign(
+                amount_commit,
+                note_commit,
+                envelope,
+                [1u8; 32],
+                [2u8; 32],
+                ZkProof::default(),
+                &issuer.secret,
+            );
+            (v, note, transfer_blinding)
+        }
+
+        #[test]
+        fn scan_finds_matching_ivk() {
+            let issuer = Keypair::generate();
+            let sk_a = SpendKey::generate();
+            let sk_b = SpendKey::generate();
+            let sk_c = SpendKey::generate();
+            let ivk_a = sk_a.incoming_viewing_key();
+            let ivk_b = sk_b.incoming_viewing_key();
+            let ivk_c = sk_c.incoming_viewing_key();
+            // Voucher targets sk_b — scan should still find it among
+            // (a, b, c).
+            let (v, note, tb) = build_for_recipient(&ivk_b.public(), &issuer);
+
+            let ivks: alloc::vec::Vec<&IncomingViewingKey> = alloc::vec![&ivk_a, &ivk_b, &ivk_c];
+            let decrypted = v
+                .scan(&issuer.public, ivks.into_iter(), None)
+                .expect("scan must find sk_b's ivk");
+            assert_eq!(decrypted.note.asset_tag, note.asset_tag);
+            assert_eq!(decrypted.note.value, note.value);
+            assert_eq!(decrypted.transfer_blinding.0, tb.0);
+        }
+
+        #[test]
+        fn scan_returns_mismatch_when_no_ivk_matches() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let (v, _, _) = build_for_recipient(&target.incoming_viewing_key().public(), &issuer);
+            let stranger1 = SpendKey::generate().incoming_viewing_key();
+            let stranger2 = SpendKey::generate().incoming_viewing_key();
+            assert!(matches!(
+                v.scan(&issuer.public, alloc::vec![&stranger1, &stranger2].into_iter(), None),
+                Err(VoucherError::PublicInputMismatch)
+            ));
+        }
+
+        #[test]
+        fn scan_propagates_signature_failure() {
+            let issuer = Keypair::generate();
+            let other = Keypair::generate();
+            let target = SpendKey::generate();
+            let (v, _, _) = build_for_recipient(&target.incoming_viewing_key().public(), &issuer);
+            let ivk = target.incoming_viewing_key();
+            assert!(matches!(
+                v.scan(&other.public, alloc::vec![&ivk].into_iter(), None),
+                Err(VoucherError::BadSignature)
+            ));
+        }
+
+        #[test]
+        fn scan_propagates_state_root_mismatch() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let (v, _, _) = build_for_recipient(&target.incoming_viewing_key().public(), &issuer);
+            let ivk = target.incoming_viewing_key();
+            assert!(matches!(
+                v.scan(&issuer.public, alloc::vec![&ivk].into_iter(), Some([9u8; 32])),
+                Err(VoucherError::StateRootMismatch)
+            ));
+        }
+
+        #[test]
+        fn scan_with_empty_ivk_set_returns_mismatch() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let (v, _, _) = build_for_recipient(&target.incoming_viewing_key().public(), &issuer);
+            let empty: alloc::vec::Vec<&IncomingViewingKey> = alloc::vec![];
+            assert!(matches!(
+                v.scan(&issuer.public, empty.into_iter(), None),
+                Err(VoucherError::PublicInputMismatch)
+            ));
+        }
     }
 }

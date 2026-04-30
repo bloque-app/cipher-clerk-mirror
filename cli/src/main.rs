@@ -1484,8 +1484,7 @@ fn shielded_receive(
     voucher_path: &std::path::Path,
     from_clerk_hex: &str,
 ) -> Result<()> {
-    use cipher_clerk::notes::Note;
-    use cipher_clerk::viewing_keys::SpendKey;
+    use cipher_clerk::viewing_keys::{IncomingViewingKey, SpendKey};
     use cipher_clerk::voucher::ShieldedVoucher;
 
     let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
@@ -1494,33 +1493,30 @@ fn shielded_receive(
         .context(format!("read {}", voucher_path.display()))?;
     let voucher = ShieldedVoucher::from_bytes(&bytes)
         .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
-    voucher
-        .verify_signature(&from_clerk)
-        .map_err(|e| anyhow!("voucher signature failed: {e:?}"))?;
 
-    // Try each local account's IVK to decrypt.
-    let mut decrypted: Option<(Note, Blinding)> = None;
-    for (acct_id_bytes, secret) in &state.secrets {
-        let spend = match SpendKey::from_bytes(secret.to_bytes()) {
-            Some(s) => s,
-            None => continue,
-        };
-        let ivk = spend.incoming_viewing_key();
-        if let Some((asset_tag, value, owner, note_blinding, rho, transfer_blinding)) =
-            voucher.envelope.open_note(&ivk)
-        {
-            let candidate = Note { asset_tag, value, owner, blinding: note_blinding, rho };
-            let Some(candidate_commit) = candidate.commitment() else { continue };
-            if candidate_commit.0 != voucher.note_commit.0 {
-                continue;
+    // Wallet-side scan: collect every locally-derivable IVK and let
+    // ShieldedVoucher::scan find the one that decrypts. Returns
+    // BadSignature / StateRootMismatch / PublicInputMismatch (no
+    // matching IVK) on the first failure encountered.
+    let ivks: Vec<IncomingViewingKey> = state
+        .secrets
+        .values()
+        .filter_map(|s| SpendKey::from_bytes(s.to_bytes()))
+        .map(|sk| sk.incoming_viewing_key())
+        .collect();
+    let decrypted = voucher
+        .scan(&from_clerk, ivks.iter(), None)
+        .map_err(|e| match e {
+            cipher_clerk::voucher::VoucherError::BadSignature => {
+                anyhow!("voucher signature failed")
             }
-            decrypted = Some((candidate, transfer_blinding));
-            let _ = acct_id_bytes;
-            break;
-        }
-    }
-    let (note, transfer_blinding) = decrypted
-        .ok_or_else(|| anyhow!("no local IVK could decrypt the envelope (envelope MAC failed for every candidate)"))?;
+            cipher_clerk::voucher::VoucherError::PublicInputMismatch => anyhow!(
+                "no local IVK could decrypt the envelope (envelope MAC failed for every candidate)"
+            ),
+            other => anyhow!("voucher scan failed: {other:?}"),
+        })?;
+    let note = decrypted.note;
+    let transfer_blinding = decrypted.transfer_blinding;
 
     // Per-currency-pool credit + incoming-from-peer debit.
     let pool = ensure_pool(state, note.asset_tag)?;
