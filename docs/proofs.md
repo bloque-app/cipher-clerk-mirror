@@ -107,13 +107,14 @@ The library doesn't depend on it; it doesn't even know it exists.
 
 | Circuit | Module | Status |
 |---|---|---|
-| Voucher (cross-clerk debit transition) | [`voucher::proof`](../src/voucher/proof.rs) | Public/Secret/check/public_bytes shipped (v0.1.x) |
-| Disclosure (four claim shapes) | `disclosure::proof` | Planned |
-| Settlement (per-peer net flow aggregates outgoing/incoming pseudo-account state) | `settlement::proof` | Planned |
-| Shielded spend (note-pool input/output balance) | `notes::proof` | Planned |
+| Voucher (cross-clerk debit transition) | [`voucher::proof`](../src/voucher/proof.rs) | Public/Secret/check/public_bytes shipped |
+| Settlement (per-peer net flow ↔ Pedersen commit + sign) | [`settlement::proof`](../src/settlement/proof.rs) | Shipped |
+| Shielded spend (note-pool nullifier derivation + commitment binding + per-asset balance) | [`notes::proof`](../src/notes/proof.rs) | Shipped |
+| Disclosure (four claim shapes: balance-at-least, transfer-existed, transfer-amount-equals, aggregate-in-window) | [`disclosure::proof`](../src/disclosure/proof.rs) | Shipped |
 
-Voucher is the template; the rest follow the same `Public` / `Secret`
-/ `check` / `public_bytes` shape.
+All four follow the same `Public` / `Secret` / `check` / `public_bytes`
+shape. Disclosure has four sub-modules (one per claim shape); the
+others are single-shape.
 
 ## Domain separation
 

@@ -22,6 +22,8 @@ use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
 use crate::ids::{AccountId, JournalId, TransferId};
 use crate::types::{Direction, Layer};
 
+pub mod proof;
+
 const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
 const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
 const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
