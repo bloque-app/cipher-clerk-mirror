@@ -288,3 +288,136 @@ fn voucher_round_trips_pinned_layout() {
     assert_eq!(v.proof.bytes, v2.proof.bytes);
     assert_eq!(v.signature, v2.signature);
 }
+
+// ---------- proof-module domain tags (v0.2 trait-light proof API) ----------
+//
+// Each per-circuit `proof` submodule's `public_bytes` starts with a
+// domain tag. These pins catch silent rename / repurposing of the
+// tag — a bump should be a deliberate `vN → vN+1` with a CHANGELOG
+// entry, not a casual edit.
+
+#[test]
+fn voucher_proof_domain_tag_is_pinned() {
+    use cipher_clerk::voucher::proof as vp;
+    let p = vp::Public {
+        issuer: AuthKey([0u8; 32]),
+        amount_commit: Amount([0u8; 32]),
+        state_root_before: [0u8; 32],
+        state_root_after: [0u8; 32],
+    };
+    let bytes = vp::public_bytes(&p);
+    assert!(bytes.starts_with(b"cipher-clerk/voucher-proof/v1"));
+    assert_eq!(bytes.len(), b"cipher-clerk/voucher-proof/v1".len() + 32 * 4);
+}
+
+#[test]
+fn settlement_proof_domain_tag_is_pinned() {
+    use cipher_clerk::settlement::proof as sp;
+    let p = sp::Public {
+        claimant: AuthKey([0u8; 32]),
+        peer: AuthKey([0u8; 32]),
+        currency: 0,
+        window_start: 0,
+        window_end: 0,
+        net_flow_commit: Amount([0u8; 32]),
+    };
+    let bytes = sp::public_bytes(&p);
+    assert!(bytes.starts_with(b"cipher-clerk/settlement-proof/v1"));
+    assert_eq!(
+        bytes.len(),
+        b"cipher-clerk/settlement-proof/v1".len() + 32 + 32 + 4 + 8 + 8 + 32
+    );
+}
+
+#[test]
+fn notes_proof_domain_tag_is_pinned() {
+    use cipher_clerk::notes::proof as np;
+    let p = np::Public {
+        spent_nullifiers: vec![],
+        created_commitments: vec![],
+        anchor: [0u8; 32],
+    };
+    let bytes = np::public_bytes(&p);
+    assert!(bytes.starts_with(b"cipher-clerk/shielded-spend-proof/v1"));
+    // Empty-vector layout: domain || u32(0) spent || u32(0) created || anchor
+    assert_eq!(
+        bytes.len(),
+        b"cipher-clerk/shielded-spend-proof/v1".len() + 4 + 4 + 32
+    );
+}
+
+#[test]
+fn kernel_proof_domain_tag_is_pinned() {
+    use cipher_clerk::kernel::proof as kp;
+    let p = kp::Public {
+        root_before: [0u8; 32],
+        root_after: [0u8; 32],
+        events_digest: [0u8; 32],
+        event_results_digest: [0u8; 32],
+        batch_seed_timestamp: 0,
+    };
+    let bytes = kp::public_bytes(&p);
+    assert!(bytes.starts_with(b"cipher-clerk/kernel-proof/v1"));
+    assert_eq!(bytes.len(), b"cipher-clerk/kernel-proof/v1".len() + 32 * 4 + 8);
+}
+
+#[test]
+fn disclosure_proof_domain_tags_are_pinned() {
+    use cipher_clerk::disclosure::proof as dp;
+
+    // balance_at_least
+    let p_bal = dp::balance_at_least::Public {
+        account: AccountId([0u8; 16]),
+        layer: Layer::Settled,
+        threshold: 0,
+        state_root: [0u8; 32],
+    };
+    assert!(dp::balance_at_least::public_bytes(&p_bal)
+        .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1"));
+
+    // transfer_existed
+    let p_tx = dp::transfer_existed::Public {
+        transfer_id: TransferId([0u8; 16]),
+        state_root: [0u8; 32],
+    };
+    assert!(dp::transfer_existed::public_bytes(&p_tx)
+        .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1"));
+
+    // transfer_amount_equals
+    let p_amt = dp::transfer_amount_equals::Public {
+        transfer_id: TransferId([0u8; 16]),
+        value: 0,
+        amount_commit: Amount([0u8; 32]),
+        state_root: [0u8; 32],
+    };
+    assert!(dp::transfer_amount_equals::public_bytes(&p_amt)
+        .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v1"));
+
+    // aggregate_in_window
+    let p_agg = dp::aggregate_in_window::Public {
+        filter: dp::aggregate_in_window::Filter {
+            journal: None,
+            account: None,
+            direction: None,
+        },
+        t_lo: 0,
+        t_hi: 0,
+        claim: dp::aggregate_in_window::Claim::Equals(Amount([0u8; 32])),
+        state_root: [0u8; 32],
+    };
+    assert!(dp::aggregate_in_window::public_bytes(&p_agg)
+        .starts_with(b"cipher-clerk/disclosure/aggregate/v1"));
+}
+
+#[test]
+fn proof_envelope_mode_tags_are_pinned() {
+    use cipher_clerk::proof::Mode;
+    // Wire-stable u8 tags — receivers may dispatch on these byte
+    // values when carrying a Proof envelope across binaries.
+    assert_eq!(Mode::Signature.tag(), 1);
+    assert_eq!(Mode::External.tag(), 2);
+    assert_eq!(Mode::from_tag(1), Some(Mode::Signature));
+    assert_eq!(Mode::from_tag(2), Some(Mode::External));
+    assert_eq!(Mode::from_tag(0), None);
+    assert_eq!(Mode::from_tag(3), None);
+}
