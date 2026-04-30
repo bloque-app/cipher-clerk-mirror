@@ -26,43 +26,50 @@ Two concrete benefits over the existing `viewing_keys::scan` path:
    the regulator decrypts everything; with FMD, they get a metadata-
    only first pass.
 
-## What's in phase 1
+## What's in scope
 
-This release ships the **scheme primitive** only. No envelope
-integration yet. Users wiring it would add a `Flag` field to their
-own wire format alongside `EncryptedNoteEnvelope` and call
+This release ships the **scheme primitive** with **variable precision**.
+No envelope integration yet. Users wiring it would add a `Flag` field
+to their own wire format alongside `EncryptedNoteEnvelope` and call
 `DetectionKey::test` before AEAD-open.
 
-The phase-1 module (`cipher_clerk::fmd`) exposes:
+The module (`cipher_clerk::fmd`) exposes:
 
 | Type | Purpose |
 |---|---|
-| `RootKey` | Master FMD secret. γ scalars. |
-| `ClueKey` | Public side; senders use this to flag. γ Ristretto points. |
-| `DetectionKey` | Receiver/scanner side. γ scalars. |
-| `Flag` | The wire-format flag (`P, y, ciphertext`). 65 bytes. |
+| `Precision` | Bounded `1..=MAX_PRECISION` newtype. Picked at flag/extract time. |
+| `RootKey` | Master FMD secret. `MAX_PRECISION` scalars. |
+| `ClueKey` | Public side; senders use this to flag. `MAX_PRECISION` Ristretto points. |
+| `DetectionKey` | Receiver/scanner side at some precision γ ≤ MAX. γ scalars. |
+| `Flag` | Wire-format flag (`P, y, precision, ciphertext`). 67 bytes at MAX=14. |
 
 Operations:
 
 ```rust
+use cipher_clerk::fmd::{Precision, RootKey};
+
 let root = RootKey::generate(&mut rng);
-let clue_key = root.clue_key();      // public — distribute to senders
-let detection_key = root.detection_key(); // hand to a scanner
+let clue_key = root.clue_key();
 
-// Sender side:
-let flag = clue_key.flag(&mut rng);  // 65 bytes
-let wire = flag.to_bytes();
+// Receiver picks detection precision. Lower γ → higher FP rate
+// → lighter scanner load + more privacy on what the scanner can
+// flag for selective decryption.
+let detection_key = root.detection_key(Precision::new(8).unwrap());
 
-// Scanner / receiver side:
+// Sender picks flag precision (must be ≥ detector's precision for
+// the flag to be testable).
+let flag = clue_key.flag(Precision::new(8).unwrap(), &mut rng);
+let wire = flag.to_bytes();  // 67 bytes
+
+// Scanner / receiver:
 let received = Flag::from_bytes(&wire)?;
 if detection_key.test(&received) {
-    // Candidate. Could be real or false positive — proceed to
-    // AEAD-open the envelope to confirm.
+    // Candidate. AEAD-open to distinguish true positive from FP.
 }
 ```
 
-Phase 1 fixes γ = 8 (FP rate 2^-8 = 1/256 ≈ 0.39%). Variable precision
-lands in phase 2.
+`MAX_PRECISION = 14` (FP rate at full precision = `2^-14 ≈ 6e-5`).
+Detector / sender pick any γ in `1..=14`.
 
 ## The scheme: S-FMD2
 
@@ -205,22 +212,22 @@ into a novel scheme.
 Run: `cargo test --features fmd-experimental --release` (release mode
 is ~10× faster on scalar mults; debug-mode runtime is uncomfortable).
 
-## What's not in phase 1
+## What's not yet shipped
 
-- **Variable precision.** Senders and receivers fix γ = 8. Phase 2
-  parameterizes precision, with a wire layout `P || y || γ || ct[γ/8 bytes]`.
-- **Compact ClueKey.** Penumbra's `ClueKey` is 32 bytes that hashes
-  to γ subkeys. Phase 1 stores the γ points directly. Tradeoff:
-  smaller wire vs. extra derivation work.
-- **Behavioral oracle vs. Penumbra.** Phase 2 ships a curve-translated
-  test corpus.
-- **Envelope integration.** No `EncryptedNoteEnvelope.flag` field yet.
-  Wire-format v3 with FMD is phase 2.
+- **Behavioral oracle vs. Penumbra.** A curve-translated test corpus
+  generated from `decaf377-fmd` would assert our Ristretto port
+  produces the same accept/reject decisions on every (flag, dk) pair.
+  Most important next gate.
+- **Compact ClueKey.** Penumbra's `ClueKey` is 32 bytes that
+  deterministically expands to γ subkeys. Cipher-clerk stores the γ
+  points directly (γ_max × 32 = 448 bytes). Future compression is
+  cheap to add behind a separate constructor.
+- **Envelope integration.** No `EncryptedNoteEnvelope.flag` field
+  yet. Wire-format v3 with FMD is the next user-visible deliverable.
 - **CLI integration.** `cipherclerk audit-scan --detection-key`
-  lighter-weight alternative to the existing `--fvk` path is phase 3.
-- **Constant-time benchmark.** Phase 2 adds `criterion` benchmarks
-  asserting `test()` runtime variance is within bounds across
-  (true-pos, false-pos, decompression-fail) inputs.
+  lighter-weight alternative to the existing `--fvk` audit path.
+- **Constant-time benchmark.** `criterion` runtime-variance assertion
+  across (true-pos, false-pos, decompression-fail) inputs.
 
 ## References
 

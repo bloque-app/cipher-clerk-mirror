@@ -1,102 +1,34 @@
 //! Fuzzy Message Detection (FMD2 port to Ristretto255).
 //!
-//! **EXPERIMENTAL.** This module is gated behind the
-//! `fmd-experimental` feature. The construction is a direct port of
-//! the Beck/Len/Miers/Green S-FMD2 scheme (the variant Penumbra ships
-//! as `decaf377-fmd`) onto Ristretto255. The math is published; the
-//! curve substitution preserves the security argument because both
-//! groups are prime-order and the proof only uses the abstract group.
-//! That said: **the implementation has not been externally audited.**
-//! Do not deploy with real value until reviewed.
+//! **EXPERIMENTAL.** Gated behind the `fmd-experimental` feature. The
+//! construction is a direct port of the Beck/Len/Miers/Green S-FMD2
+//! scheme (the variant Penumbra ships as `decaf377-fmd`) onto
+//! Ristretto255. Both groups are prime-order, and the proof only
+//! uses prime-order properties. **The implementation has not been
+//! externally audited.** Do not deploy with real value until reviewed.
 //!
-//! ## What FMD does
+//! See `docs/fmd.md` for the full construction, line-by-line mapping
+//! to the paper, and the implementation-discipline rules.
 //!
-//! Lets a recipient hand a "detection key" to a remote scanner. The
-//! scanner can prefilter a stream of messages, identifying ~`2^-γ`
-//! that *might* belong to the recipient (some real, some random
-//! false positives). The scanner cannot tell true from false
-//! positives — that requires the full key. Bandwidth saving for
-//! mobile wallets, audit gradients ("did anything happen?" vs.
-//! "what happened?"), and outsourced scanning without revealing
-//! activity.
+//! ## Scheme: S-FMD2
 //!
-//! ## Scheme: S-FMD2 (γ-fixed phase-1 version)
+//! - **KeyGen** at maximum precision γ_max picks γ_max independent
+//!   secret scalars `(x_1, …, x_γ_max)`. The clue key is
+//!   `(X_1, …, X_γ_max)` with `X_i = x_i · B`.
+//! - **Detection-key extraction** at runtime precision γ ≤ γ_max
+//!   takes the first γ scalars `(x_1, …, x_γ)`.
+//! - **Flag** at precision γ ≤ γ_max:
+//!   - Pick random `r, z`; compute `P = r·B`, `Q = z·B`.
+//!   - For `i < γ`, derive `k_i = H_bit(P, r·X_i, Q)` and store
+//!     `ct_i = k_i ⊕ 1`.
+//!   - Compute `m = H_scalar(P, γ, ct)`, then `y = (z − m) · r⁻¹`.
+//! - **Test** with a detection key at precision γ_d ≤ flag's γ:
+//!   - Recover `Q = y·P + m·B`.
+//!   - For `i < γ_d`, derive `k_i = H_bit(P, x_i·P, Q)`; check that
+//!     `(ct_i ⊕ k_i) == 1`.
+//!   - Accept iff every checked bit lands on 1.
 //!
-//! Phase 1 fixes `γ = 8` (FP rate `2^-8 ≈ 0.39%`). Variable precision
-//! lands in phase 2.
-//!
-//! Spec source: <https://protocol.penumbra.zone/main/crypto/fmd/construction.html>
-//! Paper: Beck/Len/Miers/Green, "Fuzzy Message Detection", IACR 2021/089.
-//!
-//! ### KeyGen
-//!
-//! Pick `γ` independent secret scalars `x_1, …, x_γ`. The public clue
-//! key is `X_i = x_i · B` for each `i`.
-//!
-//! - [`RootKey`]: the secret half — the `γ` scalars.
-//! - [`ClueKey`]: the public half — the `γ` points. Senders use this.
-//! - [`DetectionKey`]: a copy of the `γ` scalars. Receivers (or their
-//!   delegated scanners) use this.
-//!
-//! ### Flag (sender; "CreateClue" in the paper)
-//!
-//! ```text
-//! 1. r ← random scalar
-//!    P ← r · B
-//! 2. z ← random scalar
-//!    Q ← z · B
-//! 3. for i in 0..γ:
-//!      k_i ← H_bit(P, r·X_i, Q)            // 0 or 1
-//!      ct_i ← k_i ⊕ 1                       // forces all-1 for legit
-//!      ciphertext_byte |= ct_i << i
-//! 4. m ← H_scalar(P, γ, ciphertext_byte)
-//! 5. y ← (z − m) · r⁻¹
-//! 6. emit Flag { P, y, ciphertext_byte }
-//! ```
-//!
-//! ### Test (receiver; "Examine" in the paper)
-//!
-//! ```text
-//! 1. m ← H_scalar(P, γ, ciphertext_byte)
-//! 2. Q ← y · P + m · B   // chameleon-hash recovery; Q matches sender's
-//! 3. for i in 0..γ:
-//!      k_i ← H_bit(P, x_i · P, Q)
-//!      decrypted_i ← (ciphertext_byte >> i & 1) ⊕ k_i
-//! 4. accept iff every decrypted_i == 1
-//! ```
-//!
-//! Why it works:
-//! - Sender's per-bit hash `H(P, r·X_i, Q)` and receiver's
-//!   `H(P, x_i·P, Q)` agree because `r·X_i = r·(x_i·B) = x_i·(r·B) =
-//!   x_i·P`. So a legitimate flag's ciphertext bits XOR with the
-//!   receiver's recomputed bits to all-1.
-//! - For a non-recipient, `x_i' · P` ≠ `r · X_i` (overwhelming
-//!   probability), and the per-bit hash output is uniform, so each
-//!   bit decrypts to 1 with probability 1/2 independently. A flag
-//!   passes only if all γ bits land on 1 — probability 2^-γ.
-//! - The `(z, Q, m, y)` chameleon-hash structure prevents a malicious
-//!   sender from constructing a flag that flags positive against
-//!   *every* detection key by independently choosing each ciphertext
-//!   bit. The Schnorr-like response `y = (z-m) · r⁻¹` ties everything
-//!   to a single witness `r`.
-//!
-//! ## Constant-time discipline
-//!
-//! [`DetectionKey::test`] never short-circuits: it always performs all
-//! `γ` scalar-mults and per-bit hashes regardless of how many bits
-//! pass. A delegated scanner's runtime is the same for true positives
-//! and false positives, so it can't distinguish via timing. Verified
-//! by an explicit fixed-work loop (no early `return false`).
-//!
-//! ## Domain separation
-//!
-//! All hash inputs are domain-separated by blake2b personalization
-//! tags distinct from every other tag in cipher-clerk:
-//!
-//! - `cipher-clerk/fmd/bit/v1` — per-bit derivation `H_bit`
-//! - `cipher-clerk/fmd/scalar/v1` — challenge derivation `H_scalar`
-//!
-//! Both are 16 bytes (within blake2b's `personal` field limit of 16).
+//! False-positive rate at detection precision γ_d is `2^-γ_d`.
 
 use alloc::vec::Vec;
 
@@ -108,34 +40,62 @@ use subtle::{Choice, ConstantTimeEq};
 
 use crate::crypto::{blake2b_256, blake2b_512};
 
-/// Fixed precision for phase 1 — every flag has 8 bits, every
-/// detection key has 8 scalars. False-positive rate is exactly
-/// `2^-8 = 1/256 ≈ 0.39%`.
-pub const GAMMA: usize = 8;
+/// Maximum supported precision (bits). FP rate at full precision is
+/// `2^-MAX_PRECISION`. Phase 2: 14 (FP ≈ 6e-5 ≈ 1/16384) — comfortable
+/// upper bound for delegated-scanning scenarios.
+pub const MAX_PRECISION: usize = 14;
 
-/// Wire size of a [`Flag`]: P (32) + y (32) + ciphertext (1).
-pub const FLAG_BYTES: usize = 32 + 32 + 1;
+/// Bytes needed to hold up to `MAX_PRECISION` ciphertext bits.
+pub const CIPHERTEXT_BYTES: usize = MAX_PRECISION.div_ceil(8);
 
-/// Domain tag for the per-bit hash `H_bit(P, R, Q) → {0,1}`.
+/// Wire size of a [`Flag`]: P (32) + y (32) + precision (1) + ciphertext.
+pub const FLAG_BYTES: usize = 32 + 32 + 1 + CIPHERTEXT_BYTES;
+
 const BIT_DOMAIN: &[u8] = b"cipher-clerk/fmd/bit/v1";
-
-/// Domain tag for the challenge hash `H_scalar(P, γ, ct) → Scalar`.
 const SCALAR_DOMAIN: &[u8] = b"cipher-clerk/fmd/scalar/v1";
 
-/// The FMD secret. Holds the γ scalars from which both the public
-/// clue key and the detection key derive.
+/// Precision parameter — number of bits to flag and verify. Bounded
+/// by [`MAX_PRECISION`]; the FP rate at this precision is `2^-γ`.
 ///
-/// Phase 1: 8 scalars. Phase 2 generalizes to variable precision.
+/// A flag at precision `γ_f` produces a `γ_f`-bit ciphertext. A
+/// detection key at precision `γ_d ≤ γ_f` checks the first `γ_d`
+/// bits. Mismatch (`γ_d > γ_f`) is rejected by [`DetectionKey::test`]
+/// — there's no way to verify bits the sender didn't generate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Precision(u8);
+
+impl Precision {
+    /// Construct from `bits`. Returns `None` if `bits == 0` (vacuous,
+    /// always accepts) or `bits > MAX_PRECISION`.
+    pub fn new(bits: u8) -> Option<Self> {
+        if bits == 0 || bits as usize > MAX_PRECISION {
+            None
+        } else {
+            Some(Self(bits))
+        }
+    }
+
+    pub fn bits(self) -> usize {
+        self.0 as usize
+    }
+
+    pub fn as_u8(self) -> u8 {
+        self.0
+    }
+}
+
+/// The FMD secret. γ_max independent scalars from which both clue
+/// keys and detection keys derive.
 #[derive(Clone)]
 pub struct RootKey {
-    scalars: [Scalar; GAMMA],
+    scalars: [Scalar; MAX_PRECISION],
 }
 
 impl RootKey {
     /// Draw a fresh root key from a CSPRNG. Each scalar is a uniform
     /// element of `Z_q` via `Scalar::from_bytes_mod_order_wide`.
     pub fn generate<R: RngCore>(rng: &mut R) -> Self {
-        let mut scalars = [Scalar::ZERO; GAMMA];
+        let mut scalars = [Scalar::ZERO; MAX_PRECISION];
         for s in scalars.iter_mut() {
             let mut buf = [0u8; 64];
             rng.fill_bytes(&mut buf);
@@ -144,40 +104,41 @@ impl RootKey {
         Self { scalars }
     }
 
-    /// Public clue key — what senders need to flag a message to this
-    /// recipient. Compact: γ Ristretto points.
+    /// Public clue key — γ_max Ristretto points. Senders pick a
+    /// per-flag precision `γ_f ≤ γ_max` at flag time.
     pub fn clue_key(&self) -> ClueKey {
-        let mut points = [RistrettoPoint::default(); GAMMA];
+        let mut points = [RistrettoPoint::default(); MAX_PRECISION];
         for (i, s) in self.scalars.iter().enumerate() {
             points[i] = s * RISTRETTO_BASEPOINT_TABLE;
         }
         ClueKey { points }
     }
 
-    /// Full-precision detection key — what receivers (or their
-    /// delegated scanners) use to test flags. Phase 1 always extracts
-    /// at full γ; phase 2 will support `γ' < γ` for higher false-
-    /// positive rates / more privacy on the detection key itself.
-    pub fn detection_key(&self) -> DetectionKey {
-        DetectionKey {
-            scalars: self.scalars,
-        }
+    /// Detection key at precision `γ ≤ MAX_PRECISION`. Lower γ → higher
+    /// FP rate → less work for the scanner per match, more privacy
+    /// on what the scanner can selectively decrypt.
+    pub fn detection_key(&self, precision: Precision) -> DetectionKey {
+        let n = precision.bits();
+        let mut scalars = Vec::with_capacity(n);
+        scalars.extend_from_slice(&self.scalars[..n]);
+        DetectionKey { scalars, precision }
     }
 }
 
-/// Sender-side public key. γ Ristretto points; flags target a
-/// specific clue key.
+/// Sender-side public key. `MAX_PRECISION` points; flags pick a
+/// precision at creation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClueKey {
-    points: [RistrettoPoint; GAMMA],
+    points: [RistrettoPoint; MAX_PRECISION],
 }
 
 impl ClueKey {
-    /// Build a flag (called "clue" in the paper) for this clue key.
-    /// Random `r` and `z` are drawn from `rng`. The resulting flag
-    /// matches the receiver's [`DetectionKey::test`] deterministically
-    /// (modulo the random nonces in this call).
-    pub fn flag<R: RngCore>(&self, rng: &mut R) -> Flag {
+    /// Create a flag at precision `γ`. The flag's wire format
+    /// reserves [`CIPHERTEXT_BYTES`] bytes for ciphertext bits;
+    /// only the first `γ` bits are meaningful (positions ≥ γ are 0).
+    pub fn flag<R: RngCore>(&self, precision: Precision, rng: &mut R) -> Flag {
+        let n = precision.bits();
+
         // Step 1: r ← Z_q; P ← r · B.
         let mut r_buf = [0u8; 64];
         rng.fill_bytes(&mut r_buf);
@@ -193,74 +154,72 @@ impl ClueKey {
         let q_enc = q_point.compress();
 
         // Step 3: per-bit ciphertext.
-        let mut ciphertext: u8 = 0;
-        for i in 0..GAMMA {
+        let mut ciphertext = [0u8; CIPHERTEXT_BYTES];
+        for i in 0..n {
             let r_xi = (r * self.points[i]).compress();
             let bit = h_bit(&p_enc, &r_xi, &q_enc);
             let ct_bit = bit ^ 1;
-            ciphertext |= ct_bit << i;
+            ciphertext[i / 8] |= ct_bit << (i % 8);
         }
 
         // Step 4: m ← H_scalar(P, γ, ciphertext).
-        let m = h_scalar(&p_enc, GAMMA as u8, ciphertext);
+        let m = h_scalar(&p_enc, precision.as_u8(), &ciphertext);
 
-        // Step 5: y ← (z − m) · r⁻¹. r is a uniform random scalar so
-        // `r.invert()` is defined except on the (zero-probability)
-        // r=0 case. CSPRNG output produces 0 with probability 2^-252,
-        // so we don't bother with retry logic.
+        // Step 5: y ← (z − m) · r⁻¹.
         let y = (z - m) * r.invert();
 
         Flag {
             p: p_enc,
             y,
+            precision,
             ciphertext,
         }
     }
 }
 
-/// Receiver-side scanning key. γ scalars. Hand to a delegated scanner
-/// to outsource the prefilter; the scanner can identify candidate
-/// flags but cannot decrypt their bodies.
+/// Receiver-side scanning key at some precision γ ≤ MAX_PRECISION.
 #[derive(Clone)]
 pub struct DetectionKey {
-    scalars: [Scalar; GAMMA],
+    scalars: Vec<Scalar>,
+    precision: Precision,
 }
 
 impl DetectionKey {
-    /// Test a flag against this detection key. Returns `true` for a
-    /// matching flag (the recipient's true positives) or for a random
-    /// false positive (probability `2^-γ`).
+    pub fn precision(&self) -> Precision {
+        self.precision
+    }
+
+    /// Test a flag at this detection key's precision. Returns:
+    /// - `true` for true positives (the recipient's matching flags).
+    /// - `true` with probability `2^-precision` for unrelated flags
+    ///   (false positives — the whole point of FMD).
+    /// - `false` if the flag's precision is less than this detection
+    ///   key's precision (we'd be checking bits the sender didn't
+    ///   generate).
+    /// - `false` if `flag.p` doesn't decompress to a Ristretto point.
     ///
-    /// Constant-time over the flag input: every call performs the
-    /// same γ scalar-mults and γ per-bit hashes regardless of which
-    /// bits match. A delegated scanner's per-flag runtime is
-    /// information-free.
-    ///
-    /// Returns `false` if `flag.p` doesn't decompress to a Ristretto
-    /// point. Decompression failure is not constant-time but happens
-    /// before any secret-dependent computation, so it leaks only
-    /// whether the wire was malformed.
+    /// Constant-time over the per-bit work: every call performs the
+    /// same `precision` scalar-mults and per-bit hashes regardless
+    /// of which bits match.
     pub fn test(&self, flag: &Flag) -> bool {
-        // Decompress P. If malformed → reject. This branch is
-        // public-input-dependent only.
+        // Detector requires the flag carries enough bits.
+        if flag.precision.bits() < self.precision.bits() {
+            return false;
+        }
+
         let Some(p_point) = flag.p.decompress() else {
             return false;
         };
 
-        // Recompute m and Q.
-        let m = h_scalar(&flag.p, GAMMA as u8, flag.ciphertext);
+        let m = h_scalar(&flag.p, flag.precision.as_u8(), &flag.ciphertext);
         let q_point = flag.y * p_point + (&m * RISTRETTO_BASEPOINT_TABLE);
         let q_enc = q_point.compress();
 
-        // Per-bit check, accumulated via Choice so the loop never
-        // short-circuits.
         let mut all_match = Choice::from(1u8);
-        for i in 0..GAMMA {
+        for i in 0..self.precision.bits() {
             let xi_p = (self.scalars[i] * p_point).compress();
             let derived_bit = h_bit(&flag.p, &xi_p, &q_enc);
-            let ct_bit = (flag.ciphertext >> i) & 1;
-            // Recipient sees decrypted_i = ct_i ⊕ k_i = (k_sender ⊕ 1) ⊕ k_recv.
-            // For a true positive k_sender == k_recv → decrypted = 1.
+            let ct_bit = (flag.ciphertext[i / 8] >> (i % 8)) & 1;
             let decrypted = ct_bit ^ derived_bit;
             all_match &= decrypted.ct_eq(&1u8);
         }
@@ -268,70 +227,61 @@ impl DetectionKey {
     }
 }
 
-/// A flag (called "clue" in the paper). Wire format: P || y || ct.
+/// A flag (called "clue" in the paper). Wire format:
+/// `P || y || precision || ciphertext_bits`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flag {
     /// Sender commitment `P = r · B`. Compressed.
     pub p: CompressedRistretto,
     /// Schnorr-like response binding `(P, m, z)`.
     pub y: Scalar,
-    /// γ-bit ciphertext, LSB-first. Bit `i` corresponds to
-    /// `clue_key.points[i]`.
-    pub ciphertext: u8,
+    /// Number of meaningful bits in `ciphertext`. Bits at positions
+    /// ≥ `precision` are zero-padded.
+    pub precision: Precision,
+    /// `MAX_PRECISION`-bit ciphertext, LSB-first within each byte.
+    pub ciphertext: [u8; CIPHERTEXT_BYTES],
 }
 
 impl Flag {
-    /// Canonical wire bytes: `P (32) || y (32) || ciphertext (1)`.
-    /// Total [`FLAG_BYTES`] (= 65) bytes.
     pub fn to_bytes(&self) -> [u8; FLAG_BYTES] {
         let mut out = [0u8; FLAG_BYTES];
         out[..32].copy_from_slice(self.p.as_bytes());
         out[32..64].copy_from_slice(&self.y.to_bytes());
-        out[64] = self.ciphertext;
+        out[64] = self.precision.as_u8();
+        out[65..65 + CIPHERTEXT_BYTES].copy_from_slice(&self.ciphertext);
         out
     }
 
-    /// Parse from canonical wire bytes. Returns `None` if `y` is
-    /// non-canonical (rejected by `Scalar::from_canonical_bytes`).
-    /// `P` is parsed as `CompressedRistretto`; decompression failure
-    /// surfaces later in [`DetectionKey::test`].
     pub fn from_bytes(bytes: &[u8; FLAG_BYTES]) -> Option<Self> {
         let mut p_bytes = [0u8; 32];
         p_bytes.copy_from_slice(&bytes[..32]);
         let mut y_bytes = [0u8; 32];
         y_bytes.copy_from_slice(&bytes[32..64]);
         let y = Scalar::from_canonical_bytes(y_bytes).into_option()?;
+        let precision = Precision::new(bytes[64])?;
+        let mut ciphertext = [0u8; CIPHERTEXT_BYTES];
+        ciphertext.copy_from_slice(&bytes[65..65 + CIPHERTEXT_BYTES]);
         Some(Self {
             p: CompressedRistretto(p_bytes),
             y,
-            ciphertext: bytes[64],
+            precision,
+            ciphertext,
         })
     }
 }
 
 // ---------- internal hash helpers ----------
 
-/// Per-bit hash: `H_bit(P, R, Q) → {0,1}`.
-///
-/// Inputs are 32-byte CompressedRistretto encodings. Output is the
-/// least-significant bit of `blake2b_256(BIT_DOMAIN, [P, R, Q])`.
-/// Uniform over `{0,1}` because blake2b's bit-strings are
-/// cryptographically uniform.
 fn h_bit(p: &CompressedRistretto, r: &CompressedRistretto, q: &CompressedRistretto) -> u8 {
     let h = blake2b_256(BIT_DOMAIN, &[p.as_bytes(), r.as_bytes(), q.as_bytes()]);
     h[0] & 1
 }
 
-/// Challenge hash: `H_scalar(P, γ, ct) → Z_q`.
-///
-/// Reduces a 64-byte blake2b output mod the Ristretto scalar order
-/// via `Scalar::from_bytes_mod_order_wide`. Uniform over `Z_q` modulo
-/// the negligible bias from non-power-of-two reduction.
-fn h_scalar(p: &CompressedRistretto, gamma: u8, ciphertext: u8) -> Scalar {
-    let mut buf: Vec<u8> = Vec::with_capacity(32 + 1 + 1);
+fn h_scalar(p: &CompressedRistretto, gamma: u8, ciphertext: &[u8; CIPHERTEXT_BYTES]) -> Scalar {
+    let mut buf: Vec<u8> = Vec::with_capacity(32 + 1 + CIPHERTEXT_BYTES);
     buf.extend_from_slice(p.as_bytes());
     buf.push(gamma);
-    buf.push(ciphertext);
+    buf.extend_from_slice(ciphertext);
     let wide = blake2b_512(SCALAR_DOMAIN, &[&buf]);
     Scalar::from_bytes_mod_order_wide(&wide)
 }
@@ -344,14 +294,97 @@ mod tests {
         rand_core::OsRng
     }
 
+    fn p(bits: u8) -> Precision {
+        Precision::new(bits).expect("valid precision")
+    }
+
     #[test]
-    fn honest_flag_passes_matching_detection_key() {
+    fn precision_bounds() {
+        assert!(Precision::new(0).is_none());
+        assert!(Precision::new(1).is_some());
+        assert!(Precision::new(MAX_PRECISION as u8).is_some());
+        assert!(Precision::new(MAX_PRECISION as u8 + 1).is_none());
+        assert!(Precision::new(255).is_none());
+    }
+
+    #[test]
+    fn honest_flag_passes_at_every_supported_precision() {
         let root = RootKey::generate(&mut rng());
         let ck = root.clue_key();
-        let dk = root.detection_key();
-        for _ in 0..50 {
-            let flag = ck.flag(&mut rng());
-            assert!(dk.test(&flag), "honest flag must pass own dk");
+        for gamma in 1..=MAX_PRECISION as u8 {
+            let prec = p(gamma);
+            let dk = root.detection_key(prec);
+            for _ in 0..20 {
+                let flag = ck.flag(prec, &mut rng());
+                assert!(dk.test(&flag), "γ={gamma}: legit flag must pass");
+            }
+        }
+    }
+
+    #[test]
+    fn detection_at_lower_precision_passes_higher_precision_flag() {
+        // Sender flags at γ=8; receiver detects at γ=4. The detector
+        // checks first 4 bits. They all match (since they're a prefix
+        // of the legit-recipient bits).
+        let root = RootKey::generate(&mut rng());
+        let ck = root.clue_key();
+        let dk_loose = root.detection_key(p(4));
+        let flag = ck.flag(p(8), &mut rng());
+        assert!(dk_loose.test(&flag));
+    }
+
+    #[test]
+    fn detection_at_higher_precision_rejects_lower_precision_flag() {
+        // Sender flags at γ=4 (only 4 meaningful bits). Receiver at
+        // γ=8 wants 8 bits — there's nothing to check beyond position
+        // 4. Reject deterministically.
+        let root = RootKey::generate(&mut rng());
+        let ck = root.clue_key();
+        let dk_strict = root.detection_key(p(8));
+        let flag = ck.flag(p(4), &mut rng());
+        assert!(!dk_strict.test(&flag));
+    }
+
+    #[test]
+    fn fp_rate_scales_with_precision() {
+        // For a fixed unrelated detection key, doubling γ should
+        // halve the false-positive count (on average). Sample 500
+        // flags from unrelated clue keys at γ=4 and γ=8, verify
+        // γ=4 has ~16x more hits than γ=8 (within noise).
+        const K: usize = 500;
+        let receiver_root = RootKey::generate(&mut rng());
+        let dk_4 = receiver_root.detection_key(p(4));
+        let dk_8 = receiver_root.detection_key(p(8));
+
+        let mut hits_4 = 0usize;
+        let mut hits_8 = 0usize;
+        for _ in 0..K {
+            let sender = RootKey::generate(&mut rng());
+            let ck = sender.clue_key();
+            // Flag at the higher precision so both detectors can test.
+            let flag = ck.flag(p(8), &mut rng());
+            if dk_4.test(&flag) {
+                hits_4 += 1;
+            }
+            if dk_8.test(&flag) {
+                hits_8 += 1;
+            }
+        }
+        // Expected: K/16 ≈ 31 at γ=4, K/256 ≈ 2 at γ=8.
+        // γ=4: allow [10, 80].
+        // γ=8: allow [0, 15].
+        assert!(
+            (10..=80).contains(&hits_4),
+            "γ=4 hits {hits_4} outside [10, 80] for K={K}"
+        );
+        assert!(hits_8 <= 15, "γ=8 hits {hits_8} > 15 for K={K}");
+        // The two should be in roughly the right ratio. Allow loose
+        // bounds — small samples are noisy.
+        if hits_8 > 0 {
+            assert!(
+                hits_4 > hits_8,
+                "γ=4 ({hits_4}) should exceed γ=8 ({hits_8})"
+            );
         }
     }
 
@@ -359,8 +392,8 @@ mod tests {
     fn flag_round_trips_through_bytes() {
         let root = RootKey::generate(&mut rng());
         let ck = root.clue_key();
-        let dk = root.detection_key();
-        let flag = ck.flag(&mut rng());
+        let dk = root.detection_key(p(8));
+        let flag = ck.flag(p(8), &mut rng());
         let bytes = flag.to_bytes();
         assert_eq!(bytes.len(), FLAG_BYTES);
         let parsed = Flag::from_bytes(&bytes).expect("round-trip");
@@ -371,19 +404,26 @@ mod tests {
     #[test]
     fn from_bytes_rejects_non_canonical_y() {
         let mut bytes = [0u8; FLAG_BYTES];
-        // y bytes set to all 0xff — outside curve order.
         for b in &mut bytes[32..64] {
             *b = 0xff;
         }
+        bytes[64] = 8;
         assert!(Flag::from_bytes(&bytes).is_none());
     }
 
-    // The three "tampered" tests below each have a `2^-γ ≈ 0.4%`
-    // per-trial false-pass rate (a tampered flag may, by luck, recover
-    // bits that all decrypt to 1). Multi-trial assertion: out of N=50
-    // tampers, expect ≤3 false passes; an unbroken implementation
-    // produces ~0.2 expected false passes. Failures > 3 suggest a real
-    // bug.
+    #[test]
+    fn from_bytes_rejects_zero_precision() {
+        let mut bytes = [0u8; FLAG_BYTES];
+        bytes[64] = 0;
+        assert!(Flag::from_bytes(&bytes).is_none());
+    }
+
+    #[test]
+    fn from_bytes_rejects_overlarge_precision() {
+        let mut bytes = [0u8; FLAG_BYTES];
+        bytes[64] = (MAX_PRECISION as u8) + 1;
+        assert!(Flag::from_bytes(&bytes).is_none());
+    }
 
     fn tampering_acceptance_rate<F>(mutate: F) -> usize
     where
@@ -391,10 +431,10 @@ mod tests {
     {
         let root = RootKey::generate(&mut rng());
         let ck = root.clue_key();
-        let dk = root.detection_key();
+        let dk = root.detection_key(p(8));
         let mut accepted = 0usize;
         for _ in 0..50 {
-            let flag = ck.flag(&mut rng());
+            let flag = ck.flag(p(8), &mut rng());
             let bad = mutate(flag);
             if dk.test(&bad) {
                 accepted += 1;
@@ -409,7 +449,7 @@ mod tests {
             f.p.0[0] ^= 1;
             f
         });
-        assert!(accepted <= 3, "{accepted}/50 tampered-P flags accepted");
+        assert!(accepted <= 3, "{accepted}/50 tampered-P accepted");
     }
 
     #[test]
@@ -422,102 +462,54 @@ mod tests {
                 ..f
             }
         });
-        assert!(accepted <= 3, "{accepted}/50 tampered-y flags accepted");
+        assert!(accepted <= 3, "{accepted}/50 tampered-y accepted");
     }
 
     #[test]
     fn tampered_ciphertext_is_rejected() {
-        let accepted = tampering_acceptance_rate(|f| Flag {
-            ciphertext: !f.ciphertext,
-            ..f
+        let accepted = tampering_acceptance_rate(|mut f| {
+            // Flip the first bit only — minimal but consequential.
+            f.ciphertext[0] ^= 1;
+            f
         });
-        assert!(accepted <= 3, "{accepted}/50 tampered-ct flags accepted");
-    }
-
-    #[test]
-    fn unrelated_detection_key_rejects_with_overwhelming_probability() {
-        // Statistical test: for K independent (clue_key, detection_key)
-        // pairs from DIFFERENT roots, count how many flags pass against
-        // the unrelated detection key. Expected ≈ K · 2^-γ.
-        //
-        // K is small to keep debug-build runtime under a few seconds.
-        // For tighter statistical bounds, bump K and rerun under
-        // --release. The published phase-1 commit ran K=2000 under
-        // release once and recorded ~8 hits, matching expected.
-        const K: usize = 500;
-        let mut hits = 0usize;
-        for _ in 0..K {
-            let sender_root = RootKey::generate(&mut rng());
-            let receiver_root = RootKey::generate(&mut rng());
-            let flag = sender_root.clue_key().flag(&mut rng());
-            if receiver_root.detection_key().test(&flag) {
-                hits += 1;
-            }
-        }
-        // K=500: expected ≈ 1.95. 99.7% upper bound ~7. Set to 15 to
-        // be generous against CI noise / RNG quirks.
-        assert!(
-            hits < 15,
-            "FP rate higher than expected: {} hits in {} trials (expected ~{}); \
-             scheme misimplemented or RNG broken",
-            hits,
-            K,
-            K / 256
-        );
-    }
-
-    #[test]
-    fn scheme_works_end_to_end_via_wire_round_trip() {
-        // Full lifecycle: generate root → derive ck → distribute as
-        // bytes → re-derive flag from bytes → verify against dk
-        // re-derived from a fresh DetectionKey held by the receiver.
-        let root = RootKey::generate(&mut rng());
-        let ck = root.clue_key();
-        let dk = root.detection_key();
-
-        let flag = ck.flag(&mut rng());
-        let wire = flag.to_bytes();
-
-        // Receiver: parse wire, verify.
-        let received = Flag::from_bytes(&wire).expect("parse");
-        assert!(dk.test(&received));
+        assert!(accepted <= 3, "{accepted}/50 tampered-ct accepted");
     }
 
     #[test]
     fn distinct_clue_keys_produce_distinct_flags() {
         let r1 = RootKey::generate(&mut rng());
         let r2 = RootKey::generate(&mut rng());
-        // Same RNG seed equivalent isn't easy here, but the
-        // probability that two flags from different clue keys collide
-        // bit-for-bit is astronomically low — 2^-(GAMMA + scalars +
-        // points) ≈ 2^-580. Just check they differ.
-        let f1 = r1.clue_key().flag(&mut rng());
-        let f2 = r2.clue_key().flag(&mut rng());
+        let f1 = r1.clue_key().flag(p(8), &mut rng());
+        let f2 = r2.clue_key().flag(p(8), &mut rng());
         assert_ne!(f1, f2);
     }
 
     #[test]
     fn h_bit_is_uniform_over_inputs() {
-        // The per-bit hash should produce roughly equal counts of 0
-        // and 1 over uniform inputs. Sanity check that
-        // `blake2b_256(...)[0] & 1` isn't biased.
         let mut zeros = 0usize;
         let mut ones = 0usize;
         for i in 0..1000 {
             let mut a = [0u8; 32];
             a[..8].copy_from_slice(&(i as u64).to_le_bytes());
-            let p = CompressedRistretto(a);
-            let bit = h_bit(&p, &p, &p);
+            let p_pt = CompressedRistretto(a);
+            let bit = h_bit(&p_pt, &p_pt, &p_pt);
             if bit == 0 {
                 zeros += 1;
             } else {
                 ones += 1;
             }
         }
-        // Expected ~500 each; allow generous slack.
         assert!(
             zeros > 400 && ones > 400,
-            "h_bit appears biased: {zeros} zeros, {ones} ones in 1000 trials"
+            "h_bit appears biased: {zeros} zeros, {ones} ones"
         );
+    }
+
+    #[test]
+    fn detection_key_inherits_precision() {
+        let root = RootKey::generate(&mut rng());
+        let dk = root.detection_key(p(7));
+        assert_eq!(dk.precision().bits(), 7);
+        assert_eq!(dk.scalars.len(), 7);
     }
 }
