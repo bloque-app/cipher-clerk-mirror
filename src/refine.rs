@@ -40,14 +40,20 @@ use crate::state::{LedgerState, Oracle, PendingStatus};
 use crate::types::{Account, Journal, Transfer};
 
 /// Result of a refine-phase apply: the per-event statuses, the
-/// proposed mutations, and the (root_before, root_after) anchor
-/// points that bind any subsequent zk proof to a specific snapshot.
+/// proposed mutations, and root anchors.
+///
+/// `root_after` is `Some(_)` only when the refine helper could derive
+/// it locally — today that means the snapshot's [`LedgerState`]
+/// implementation is `Clone`, so the helper applies the delta to a
+/// scratch copy and reads its root. For non-`Clone` snapshots
+/// `root_after` is `None`; the parent's accumulate phase derives the
+/// real post-state root after `delta.apply(&mut persistent_state)`.
 #[derive(Clone, Debug)]
 pub struct RefinedBatch {
     pub results: Vec<EventResult>,
     pub delta: StateDelta,
     pub root_before: [u8; 32],
-    pub root_after: [u8; 32],
+    pub root_after: Option<[u8; 32]>,
 }
 
 /// A buffered set of mutations the parent's accumulate phase iterates
@@ -218,24 +224,44 @@ pub fn apply_batch_refine<S: LedgerState, O: Oracle>(
     let mut staging = RefineStaging::new(snapshot);
     let results = crate::apply_batch(&mut staging, events, oracle, batch_seed_timestamp);
     let delta = staging.into_delta();
-    // Compute root_after by applying the delta to a fresh
-    // staging-on-snapshot whose root is the post-apply state. We
-    // can't mutate the snapshot itself; instead we ask the snapshot
-    // type's root impl to consider the overlay.
-    //
-    // Since `RefineStaging::root()` returns the snapshot's root
-    // (overlay isn't reflected), we approximate by re-creating a
-    // temporary writable copy via the parent's helpers if the
-    // snapshot supports it. For the v0.1 MemLedger this is a
-    // separate code path callers can opt into; for the generic
-    // `&S: LedgerState` case we return root_before == root_after as
-    // a placeholder, with a doc note.
-    //
-    // The proper post-apply root computation is the parent's job
-    // anyway: it iterates `delta.apply(&mut persistent_state)` in
-    // accumulate, then reads `persistent_state.root()` to confirm.
-    let root_after = root_before; // see doc above; parent re-derives.
-    RefinedBatch { results, delta, root_before, root_after }
+    // Generic `&S: LedgerState` doesn't give us a Clone bound, so we
+    // can't apply the delta to a scratch copy and read its root here.
+    // Surface this honestly: `None` means "the parent's accumulate
+    // phase is responsible for deriving root_after." Callers with a
+    // `Clone`-able snapshot use `apply_batch_refine_clone` instead,
+    // which fills in the real post-state root.
+    RefinedBatch {
+        results,
+        delta,
+        root_before,
+        root_after: None,
+    }
+}
+
+/// Like [`apply_batch_refine`], but additionally clones the snapshot,
+/// applies the resulting [`StateDelta`] to the clone, and returns
+/// `root_after = Some(applied.root())`. Use when the snapshot type
+/// implements `Clone` (e.g. [`crate::helpers::MemLedger`]) — saves
+/// the parent from having to re-derive the root after `delta.apply`.
+pub fn apply_batch_refine_clone<S, O>(
+    snapshot: &S,
+    events: &[Transfer],
+    oracle: &mut O,
+    batch_seed_timestamp: u64,
+) -> RefinedBatch
+where
+    S: LedgerState + Clone,
+    O: Oracle + Clone,
+{
+    let mut refined = apply_batch_refine(snapshot, events, oracle, batch_seed_timestamp);
+    let mut applied = snapshot.clone();
+    let mut accumulate_oracle = oracle.clone();
+    refined
+        .delta
+        .clone()
+        .apply(&mut applied, &mut accumulate_oracle);
+    refined.root_after = Some(applied.root());
+    refined
 }
 
 #[cfg(all(test, feature = "helpers"))]
@@ -302,12 +328,16 @@ mod tests {
         let mut refine_oracle = direct_oracle.clone();
         let refined = apply_batch_refine(
             &direct_ledger,
-            &[t],
+            &[t.clone()],
             &mut refine_oracle,
             600_000,
         );
         assert_eq!(refined.results[0].status, EventStatus::Created);
         assert!(!refined.delta.is_empty());
+        assert!(
+            refined.root_after.is_none(),
+            "non-Clone variant returns None; parent re-derives"
+        );
 
         let mut accumulated = direct_ledger.clone();
         let mut accumulate_oracle = direct_oracle.clone();
@@ -316,6 +346,13 @@ mod tests {
         // (Note: direct_oracle and accumulate_oracle have the same
         // pre-state; the entry-amount opening was recorded in both.)
         assert_eq!(accumulated.root(), direct_clone.root());
+
+        // Same scenario via the Clone-aware variant: root_after is
+        // populated and equals the direct-apply root.
+        let mut refine_oracle2 = direct_oracle.clone();
+        let refined_clone =
+            apply_batch_refine_clone(&direct_ledger, &[t], &mut refine_oracle2, 600_000);
+        assert_eq!(refined_clone.root_after, Some(direct_clone.root()));
     }
 
     #[test]
@@ -341,5 +378,15 @@ mod tests {
         let refined = apply_batch_refine(&snapshot, &[], &mut oracle, 500_000);
         assert!(refined.delta.is_empty());
         assert_eq!(refined.results.len(), 0);
+        assert!(refined.root_after.is_none());
+    }
+
+    #[test]
+    fn empty_batch_clone_variant_yields_root_after() {
+        let snapshot = MemLedger::new();
+        let mut oracle = MemOracle::new();
+        let refined = apply_batch_refine_clone(&snapshot, &[], &mut oracle, 500_000);
+        // Empty delta → root_after equals root_before.
+        assert_eq!(refined.root_after, Some(refined.root_before));
     }
 }
