@@ -10,33 +10,74 @@ For the underlying kernel architecture see
 [`zkvm-integration.md`](zkvm-integration.md) and
 [`privacy-flows.md`](privacy-flows.md).
 
-## Topology
+## Topology — unified ledger + sibling task actors
+
+The recommended default: **one ledger sub-actor holding all
+currencies for the clerk**, plus stateless sibling sub-actors for
+adjacent concerns (disclosure proofs, voucher bridge, settlement
+aggregation, optional L2 notes pool).
 
 ```
-                 ┌─────────────────────────────────┐
-                 │  Parent agent (PVM, persistent) │
-                 │   - holds the canonical state   │
-                 │   - assigns batches to sub-     │
-                 │     actors per currency         │
-                 │   - aggregates settlement       │
-                 │     across peer clerks          │
-                 └───────────────┬─────────────────┘
-                                 │
-              spawn (refine; stateless; one per concern)
-                                 │
-        ┌────────────┬────────────┴───────────┬────────────┐
-        │            │                        │            │
-   ┌────▼─────┐ ┌────▼──────┐         ┌──────▼────────┐ ┌──▼──────┐
-   │ USD     │ │ EUR       │   ...    │ Disclosure    │ │ Bridge  │
-   │ ledger  │ │ ledger    │          │  actor (zk)   │ │  actor  │
-   │ subact  │ │ subact    │          └───────────────┘ └─────────┘
-   └─────────┘ └───────────┘
+                  ┌──────────────────────────────┐
+                  │  Parent agent (PVM)          │
+                  │   - persistent storage        │
+                  │   - JAM block ts              │
+                  │   - settlement window timer   │
+                  └────────────┬─────────────────┘
+                               │
+        ┌──────────┬───────────┼───────────┬──────────┬──────────┐
+        │          │           │           │          │          │
+   ┌────▼──────┐ ┌─▼────────┐ ┌▼────────┐ ┌▼───────┐ ┌▼────────┐
+   │ Ledger    │ │Disclosure│ │ Bridge  │ │Settle  │ │ Notes   │
+   │ subactor  │ │ subactor │ │subactor │ │subactor│ │subactor │
+   │  (the     │ │ (proofs  │ │(voucher │ │(per-   │ │(L2 pool │
+   │  only     │ │  per     │ │  in/out,│ │ window │ │ ops;    │
+   │  stateful │ │  query)  │ │  cross- │ │ aggreg-│ │ optional)│
+   │  one — all│ │          │ │  clerk  │ │ ation) │ │         │
+   │  currs    │ │          │ │  flow)  │ │        │ │         │
+   │  + accts) │ │          │ │         │ │        │ │         │
+   └───────────┘ └──────────┘ └─────────┘ └────────┘ └─────────┘
 ```
 
 - **Parent** is the only actor that mutates persistent state. All
   state changes go through the accumulate phase.
-- **Sub-actors** are spawned per request, refine the batch, return
-  the proposed delta + proof, then exit. No long-lived state.
+- **Ledger subactor** is the canonical state machine. Receives a
+  read-only snapshot in refine, returns a delta + proof.
+- **Sibling subactors** are stateless workers — they read from the
+  parent's snapshot, compute, return results. Each has a different
+  concurrency profile (disclosure is on-demand, settlement runs on
+  a window timer, bridge handles inbound voucher streams).
+
+### Why unified, not per-currency
+
+The kernel's per-`(ledger, layer)` zero-sum invariant is a *kernel
+guarantee* in cipher-clerk: a single 4/5-entry exchange transfer
+balances per-currency natively. Splitting per currency moves that
+into a parent-level inter-actor 2PC protocol — strictly weaker, and
+compounding complexity on top of refine/accumulate's own atomicity
+model. Settlement is also per-peer (not per-currency), so cross-
+currency aggregation in a split topology requires the parent to pull
+from N per-currency subactors and stitch. The unified ledger
+naturally scopes one clerk identity, one registrar, one state-root.
+
+### When to split per-currency
+
+Three legitimate reasons:
+
+1. **Jurisdictional isolation.** A US-licensed entity holding USD
+   and an EU-licensed entity holding EUR are *separate clerks* —
+   not separate subactors of the same clerk. Cross-jurisdiction is
+   cross-clerk (vouchers), not cross-sub-actor.
+2. **Scale.** When one ledger's snapshot is too large to refine in
+   one PVM frame. cipher-clerk's SMT root + per-call empty-chain
+   memoization keeps `root()` sub-millisecond at demo scale; the
+   threshold is millions of accounts before this binds.
+3. **Per-currency finality.** If currencies have different
+   confirmation rules (e.g., chain-confirmed vs. clerk-only), the
+   slow-finality currency shouldn't block the fast one. Niche.
+
+For typical deployments — consumer banking, multi-asset wallets,
+FX — **stick with one unified ledger subactor**.
 
 ## Lifecycle of one batch
 
