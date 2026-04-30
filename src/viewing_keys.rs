@@ -122,6 +122,21 @@ impl SpendKey {
         }
     }
 
+    /// Derive an FMD root key from this spend key. Stretches the
+    /// spend scalar to `MAX_PRECISION` independent FMD scalars via
+    /// blake2b-512 with per-index domain separation, so the FMD
+    /// scalars are uniformly distributed and uncorrelated with the
+    /// spend authority.
+    ///
+    /// Pattern matches ovk/ivk/fvk derivation: one-way, deterministic,
+    /// no information leak from the FMD root back to the spend key.
+    /// An attacker who learns the FMD root cannot recover the spend
+    /// scalar (preimage resistance of blake2b).
+    #[cfg(feature = "fmd-experimental")]
+    pub fn fmd_root_key(&self) -> crate::fmd::RootKey {
+        crate::fmd::RootKey::derive_from_spend_scalar(&self.scalar.to_bytes())
+    }
+
     /// The matching public key — same value as the account's `auth_key`.
     pub fn public(&self) -> AuthKey {
         let p = (&self.scalar * RISTRETTO_BASEPOINT_TABLE).compress();
@@ -509,6 +524,51 @@ mod tests {
         // Canonical OVK half (any 32 bytes), non-canonical IVK half.
         bytes[32..].copy_from_slice(&[0xffu8; 32]);
         assert!(FullViewingKey::from_bytes(&bytes).is_none());
+    }
+
+    #[cfg(feature = "fmd-experimental")]
+    #[test]
+    fn fmd_root_key_derived_from_spend_works_end_to_end() {
+        use crate::fmd::Precision;
+        let sk = SpendKey::generate();
+        let root = sk.fmd_root_key();
+        let ck = root.clue_key();
+        let prec = Precision::new(8).unwrap();
+        let dk = root.detection_key(prec);
+        let flag = ck.flag(prec, &mut rand_core::OsRng);
+        assert!(dk.test(&flag), "derived FMD root must round-trip");
+
+        // Re-deriving from the same SpendKey produces the same root
+        // (same scalars → same clue key → same flag tests succeed).
+        let root2 = sk.fmd_root_key();
+        let dk2 = root2.detection_key(prec);
+        assert!(dk2.test(&flag), "derivation must be deterministic");
+    }
+
+    #[cfg(feature = "fmd-experimental")]
+    #[test]
+    fn fmd_root_key_diverges_per_account() {
+        use crate::fmd::Precision;
+        // Two SpendKeys yield two unrelated FMD roots — the FP rate
+        // between them should be the standard 2^-γ.
+        let sk_a = SpendKey::generate();
+        let sk_b = SpendKey::generate();
+        let prec = Precision::new(8).unwrap();
+        let dk_b = sk_b.fmd_root_key().detection_key(prec);
+        let flag_a = sk_a.fmd_root_key().clue_key().flag(prec, &mut rand_core::OsRng);
+        // sk_b's detection key tests sk_a's flag — should mostly
+        // reject. Single-trial test is flaky at 0.4%; just confirm
+        // it doesn't deterministically pass.
+        let mut accepts = 0;
+        for _ in 0..50 {
+            let f = sk_a.fmd_root_key().clue_key().flag(prec, &mut rand_core::OsRng);
+            if dk_b.test(&f) {
+                accepts += 1;
+            }
+        }
+        let _ = flag_a;
+        // Expected ~0.2 accepts; allow up to 5.
+        assert!(accepts <= 5, "{accepts}/50 cross-account flags wrongly accepted");
     }
 
     #[cfg(all(feature = "voucher", feature = "notes"))]

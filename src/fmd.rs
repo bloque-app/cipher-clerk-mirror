@@ -104,6 +104,30 @@ impl RootKey {
         Self { scalars }
     }
 
+    /// Deterministically derive a root key from a spend-scalar's
+    /// canonical 32-byte encoding. Used by
+    /// [`crate::viewing_keys::SpendKey::fmd_root_key`] to extend
+    /// spend authority into FMD without an extra randomness source.
+    ///
+    /// Each of the `MAX_PRECISION` scalars comes from
+    /// `blake2b_512(domain, [spend_bytes, i_le_bytes])` reduced mod
+    /// scalar order. The per-index byte ensures the scalars are
+    /// independent. Domain tag `cipher-clerk/fmd/root-derive/v1`
+    /// keeps this hash output disjoint from every other use of
+    /// blake2b in the crate.
+    pub fn derive_from_spend_scalar(spend_bytes: &[u8; 32]) -> Self {
+        let mut scalars = [Scalar::ZERO; MAX_PRECISION];
+        for (i, s) in scalars.iter_mut().enumerate() {
+            let idx = (i as u8).to_le_bytes();
+            let wide = blake2b_512(
+                b"cipher-clerk/fmd/root-derive/v1",
+                &[spend_bytes, &idx],
+            );
+            *s = Scalar::from_bytes_mod_order_wide(&wide);
+        }
+        Self { scalars }
+    }
+
     /// Public clue key — γ_max Ristretto points. Senders pick a
     /// per-flag precision `γ_f ≤ γ_max` at flag time.
     pub fn clue_key(&self) -> ClueKey {
@@ -511,5 +535,61 @@ mod tests {
         let dk = root.detection_key(p(7));
         assert_eq!(dk.precision().bits(), 7);
         assert_eq!(dk.scalars.len(), 7);
+    }
+
+    #[test]
+    fn derive_from_spend_scalar_is_deterministic() {
+        let seed = [0x42u8; 32];
+        let r1 = RootKey::derive_from_spend_scalar(&seed);
+        let r2 = RootKey::derive_from_spend_scalar(&seed);
+        // Same seed → identical scalars.
+        for i in 0..MAX_PRECISION {
+            assert_eq!(r1.scalars[i].to_bytes(), r2.scalars[i].to_bytes());
+        }
+    }
+
+    #[test]
+    fn derive_from_spend_scalar_diverges_for_different_seeds() {
+        let seed_a = [0x42u8; 32];
+        let seed_b = [0x43u8; 32];
+        let r_a = RootKey::derive_from_spend_scalar(&seed_a);
+        let r_b = RootKey::derive_from_spend_scalar(&seed_b);
+        let mut any_differ = false;
+        for i in 0..MAX_PRECISION {
+            if r_a.scalars[i].to_bytes() != r_b.scalars[i].to_bytes() {
+                any_differ = true;
+                break;
+            }
+        }
+        assert!(any_differ, "different seeds must produce different roots");
+    }
+
+    #[test]
+    fn derive_from_spend_scalar_produces_independent_scalars() {
+        // Each of the MAX_PRECISION scalars uses a distinct per-index
+        // domain byte. Verify they're not all equal (which would
+        // indicate the per-index byte was being ignored).
+        let seed = [0x77u8; 32];
+        let r = RootKey::derive_from_spend_scalar(&seed);
+        for i in 1..MAX_PRECISION {
+            assert_ne!(
+                r.scalars[0].to_bytes(),
+                r.scalars[i].to_bytes(),
+                "scalar 0 == scalar {i}: per-index domain absent or broken"
+            );
+        }
+    }
+
+    #[test]
+    fn derived_root_completes_full_round_trip() {
+        // End-to-end: derive a root from a spend-style seed, do the
+        // full flag/test cycle. Confirms the derivation produces
+        // canonical scalars that work in the scheme.
+        let seed = [0xA5u8; 32];
+        let root = RootKey::derive_from_spend_scalar(&seed);
+        let ck = root.clue_key();
+        let dk = root.detection_key(p(8));
+        let flag = ck.flag(p(8), &mut rng());
+        assert!(dk.test(&flag));
     }
 }
