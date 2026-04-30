@@ -11,6 +11,18 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ### Added — v0.4 privacy-depth start
 
+- **`notes::seal_many(notes)`** — multi-output L2 splits in one
+  kernel debit. Emits N notes (all asset_tag-equal) from one
+  `source → shielded_pool` transfer for `Σ values`. Existing `seal`
+  is now a thin wrapper. 4 integration tests including 3-note split
+  with anchor-history checks, empty-input rejection, mixed-asset
+  rejection, and seal_many ↔ seal equivalence on single-note input.
+- **CLI: crypto-symbol parsing.** `--currency` now accepts USDC /
+  USDT / DAI / PYUSD / EUROC (200_xxx peg namespace) plus BTC / ETH /
+  SOL / ADA / DOT / WETH (201_xxx native namespace) alongside the
+  fiat ISO 4217 set. New `currency_display` helper used across all
+  CLI label sites; account-name generators (vault, pool, outgoing/
+  incoming, fx_revenue) emit symbols for crypto too. 6 unit tests.
 - **Auditor flow.** `FullViewingKey::{to_bytes, from_bytes,
   scan_voucher}` give an audit-grade 64-byte handoff key + a
   one-call decrypt path. CLI gains `account audit-export <name>`

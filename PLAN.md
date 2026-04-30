@@ -136,9 +136,14 @@ versions.
 - [ ] **L3 FMD / stealth addresses.** Either Decaf377 import (for
       Penumbra-compatible FMD) or Ristretto-native FMD. Adds
       payee-anonymity. See `docs/privacy-levels.md`.
-- [ ] **Cross-clerk shielded with multi-output notes.** Today's
-      `shielded-send` mints exactly one note per voucher; richer
-      transactions need N-input M-output spends.
+- [—] **Cross-clerk shielded with multi-output notes.** *Local
+      multi-output ✅ shipped:* `notes::seal_many(notes)` mints N
+      notes from one transparent debit (single kernel transfer for
+      `Σ values`, all asset_tag-equal, ordered insertion into the
+      pool). The cross-clerk variant — emitting N `ShieldedVoucher`s
+      from one peer-bound debit — is the remaining piece. Today's
+      `shielded-send` works one voucher at a time; batching is a CLI
+      change plus optionally a multi-envelope wire variant.
 - [x] **Auditor disclosure flows.** ✅ Shipped:
       `FullViewingKey::{to_bytes, from_bytes, scan_voucher}` plus
       CLI `account audit-export` (prints fvk hex) and
@@ -162,9 +167,11 @@ Lower-priority polish that makes the library more pleasant to adopt.
       `pub` fields. Switch to `pub(crate)` + accessors so external
       mutation can't desync from kernel state. Cascades through
       ~30 sites; deferred until the API surface freezes.
-- [ ] **Currency-name parsing in CLI extends to crypto symbols.**
-      `--currency USDC` not just numeric. Requires either a builtin
-      registry or a runtime config file.
+- [x] **Currency-name parsing in CLI extends to crypto symbols.**
+      ✅ Shipped: `--currency USDC` (and USDT/DAI/PYUSD/EUROC/BTC/ETH/
+      SOL/ADA/DOT/WETH) parse to their built-in registry ids.
+      `currency_display` helper used everywhere a currency label
+      appears in CLI output or generated account names.
 - [ ] **`cipherclerk repl` — interactive shell.** Single process,
       held state, history. Useful for showcase + interactive
       auditing.
