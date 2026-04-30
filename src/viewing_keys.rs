@@ -146,12 +146,78 @@ impl IncomingViewingKey {
         let p = (&self.scalar * RISTRETTO_BASEPOINT_TABLE).compress();
         AuthKey(p.to_bytes())
     }
+
+    /// Canonical 32-byte encoding (the underlying scalar bytes).
+    /// Pair with [`Self::from_bytes`] for round-trips through wire
+    /// formats (e.g. an audit handoff).
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.scalar.to_bytes()
+    }
+
+    /// Reconstruct from canonical 32-byte form. Returns `None` if the
+    /// bytes don't decode to a canonical Ristretto scalar.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Option<Self> {
+        Scalar::from_canonical_bytes(*bytes)
+            .into_option()
+            .map(|scalar| Self { scalar })
+    }
+}
+
+impl OutgoingViewingKey {
+    /// Canonical 32-byte encoding.
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.0.0
+    }
+
+    /// Reconstruct from canonical 32 bytes.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
+        Self(SecretMaterial(*bytes))
+    }
 }
 
 /// Combined incoming + outgoing viewing key. Audit-grade.
 pub struct FullViewingKey {
     pub ovk: OutgoingViewingKey,
     pub ivk: IncomingViewingKey,
+}
+
+impl FullViewingKey {
+    /// Canonical 64-byte encoding: `ovk_bytes || ivk_bytes`. The
+    /// shape an account holder hands to a regulator for audit
+    /// purposes — sufficient to scan all incoming notes and (with
+    /// outgoing-tagged envelopes, when added) outgoing notes, but
+    /// NOT to sign anything.
+    pub fn to_bytes(&self) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        out[..32].copy_from_slice(&self.ovk.to_bytes());
+        out[32..].copy_from_slice(&self.ivk.to_bytes());
+        out
+    }
+
+    /// Reconstruct from canonical 64-byte form. Returns `None` if the
+    /// `ivk` half doesn't decode to a canonical scalar.
+    pub fn from_bytes(bytes: &[u8; 64]) -> Option<Self> {
+        let mut ovk_bytes = [0u8; 32];
+        let mut ivk_bytes = [0u8; 32];
+        ovk_bytes.copy_from_slice(&bytes[..32]);
+        ivk_bytes.copy_from_slice(&bytes[32..]);
+        Some(Self {
+            ovk: OutgoingViewingKey::from_bytes(&ovk_bytes),
+            ivk: IncomingViewingKey::from_bytes(&ivk_bytes)?,
+        })
+    }
+
+    /// Scan a [`crate::voucher::ShieldedVoucher`] using this fvk's
+    /// incoming half. Convenience for audit callers; equivalent to
+    /// `voucher.scan(issuer, [&self.ivk], None)`.
+    #[cfg(all(feature = "voucher", feature = "notes"))]
+    pub fn scan_voucher(
+        &self,
+        voucher: &crate::voucher::ShieldedVoucher,
+        issuer: &AuthKey,
+    ) -> Result<crate::voucher::DecryptedShieldedVoucher, crate::voucher::VoucherError> {
+        voucher.scan(issuer, [&self.ivk], None)
+    }
 }
 
 /// An ephemeral payload accompanying a transfer that carries its
@@ -396,5 +462,114 @@ mod tests {
         let mut env = EncryptedEnvelope::seal(7, &blinding, &ivk.public()).unwrap();
         env.ciphertext[0] ^= 1;
         assert!(env.open(&ivk).is_none());
+    }
+
+    #[test]
+    fn ivk_round_trips_through_bytes() {
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let bytes = ivk.to_bytes();
+        let recovered = IncomingViewingKey::from_bytes(&bytes).expect("canonical");
+        // Same scalar → same public point.
+        assert_eq!(recovered.public().0, ivk.public().0);
+    }
+
+    #[test]
+    fn ivk_from_bytes_rejects_non_canonical() {
+        // Largest u8 array → larger than the curve order → not canonical.
+        let bad = [0xffu8; 32];
+        assert!(IncomingViewingKey::from_bytes(&bad).is_none());
+    }
+
+    #[test]
+    fn ovk_round_trips_through_bytes() {
+        let sk = SpendKey::generate();
+        let ovk = sk.outgoing_viewing_key();
+        let bytes = ovk.to_bytes();
+        let recovered = OutgoingViewingKey::from_bytes(&bytes);
+        assert_eq!(recovered.to_bytes(), bytes);
+    }
+
+    #[test]
+    fn fvk_round_trips_through_64_bytes() {
+        let sk = SpendKey::generate();
+        let fvk = sk.full_viewing_key();
+        let bytes = fvk.to_bytes();
+        assert_eq!(bytes.len(), 64);
+        let recovered = FullViewingKey::from_bytes(&bytes).expect("canonical");
+        // Re-serialized bytes are stable.
+        assert_eq!(recovered.to_bytes(), bytes);
+        // The recovered ivk produces the same pubkey.
+        assert_eq!(recovered.ivk.public().0, fvk.ivk.public().0);
+    }
+
+    #[test]
+    fn fvk_from_bytes_rejects_non_canonical_ivk_half() {
+        let mut bytes = [0u8; 64];
+        // Canonical OVK half (any 32 bytes), non-canonical IVK half.
+        bytes[32..].copy_from_slice(&[0xffu8; 32]);
+        assert!(FullViewingKey::from_bytes(&bytes).is_none());
+    }
+
+    #[cfg(all(feature = "voucher", feature = "notes"))]
+    #[test]
+    fn fvk_scan_voucher_finds_recipient() {
+        use crate::crypto::{Amount, Keypair};
+        use crate::notes::Note;
+        use crate::voucher::{ShieldedVoucher, ZkProof};
+
+        let issuer = Keypair::generate();
+        let target_sk = SpendKey::generate();
+        let fvk = target_sk.full_viewing_key();
+
+        // Build a voucher sealed to target_sk's ivk.
+        let owner_kp = Keypair::generate();
+        let note_blinding = Blinding::random(&mut rand_core::OsRng);
+        let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
+        use rand_core::RngCore;
+        let mut rho = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut rho);
+        let note = Note {
+            asset_tag: 840,
+            value: 777,
+            owner: owner_kp.public,
+            blinding: note_blinding,
+            rho,
+        };
+        let note_commit = note.commitment().expect("canonical");
+        let envelope = EncryptedNoteEnvelope::seal_note(
+            note.asset_tag,
+            note.value,
+            &note.owner,
+            &note.blinding,
+            &note.rho,
+            &transfer_blinding,
+            &fvk.ivk.public(),
+        )
+        .unwrap();
+        let amount_commit = Amount::commit(note.value, &transfer_blinding);
+        let voucher = ShieldedVoucher::sign(
+            amount_commit,
+            note_commit,
+            envelope,
+            [1u8; 32],
+            [2u8; 32],
+            ZkProof::default(),
+            &issuer.secret,
+        );
+
+        // Audit-grade scan via fvk.
+        let decrypted = fvk
+            .scan_voucher(&voucher, &issuer.public)
+            .expect("fvk should decrypt");
+        assert_eq!(decrypted.note.value, 777);
+
+        // Round-trip the fvk through bytes — same scan result.
+        let bytes = fvk.to_bytes();
+        let recovered = FullViewingKey::from_bytes(&bytes).unwrap();
+        let decrypted2 = recovered
+            .scan_voucher(&voucher, &issuer.public)
+            .expect("recovered fvk also decrypts");
+        assert_eq!(decrypted2.note.value, 777);
     }
 }
