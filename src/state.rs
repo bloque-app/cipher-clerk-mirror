@@ -94,3 +94,131 @@ pub trait LedgerState {
         o: &mut dyn Oracle,
     );
 }
+
+/// Read-only adapter over any `LedgerState`. Wraps a borrowed
+/// reference to the underlying state and panics on every write
+/// method.
+///
+/// Use when you need to hand a `LedgerState` to code that should not
+/// mutate it — VOS-style refine-phase sub-actors are the canonical
+/// case (only the parent's accumulate phase persists). The adapter
+/// implements `LedgerState` so it slots into existing kernel APIs;
+/// any accidental `put_*` / `mark_*` call panics with a clear
+/// message, surfacing the host bug loudly instead of silently
+/// dropping the write.
+///
+/// ```rust,ignore
+/// use cipher_clerk::state::{LedgerState, SnapshotLedger};
+///
+/// fn refine_phase<S: LedgerState>(persistent: &S) {
+///     let snapshot = SnapshotLedger::new(persistent);
+///     // hand `snapshot` to a stateless sub-actor — any write panics.
+///     // Reads pass through to the underlying state.
+///     let _root = snapshot.root();
+/// }
+/// ```
+///
+/// Note: the kernel's `apply_batch` does call write methods, so a
+/// `SnapshotLedger` cannot be used as the kernel's state during
+/// refine. The intended use is for *queries* (balance reads, history
+/// reads, root recomputation) inside refine. The refine path that
+/// produces a state-delta to ship back to the parent's accumulate
+/// will land in v0.2 alongside the zkVM integration — see
+/// [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/master/docs/vos-integration.md).
+pub struct SnapshotLedger<'a, L: LedgerState + ?Sized> {
+    inner: &'a L,
+}
+
+impl<'a, L: LedgerState + ?Sized> SnapshotLedger<'a, L> {
+    pub fn new(inner: &'a L) -> Self {
+        Self { inner }
+    }
+}
+
+impl<L: LedgerState + ?Sized> LedgerState for SnapshotLedger<'_, L> {
+    fn root(&self) -> [u8; 32] {
+        self.inner.root()
+    }
+    fn get_account(&self, id: &AccountId, o: &mut dyn Oracle) -> Option<Account> {
+        self.inner.get_account(id, o)
+    }
+    fn put_account(&mut self, _a: Account, _o: &mut dyn Oracle) {
+        panic!("SnapshotLedger: put_account called — refine phase must not mutate state");
+    }
+    fn get_transfer(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<Transfer> {
+        self.inner.get_transfer(id, o)
+    }
+    fn put_transfer(&mut self, _t: Transfer, _o: &mut dyn Oracle) {
+        panic!("SnapshotLedger: put_transfer called — refine phase must not mutate state");
+    }
+    fn external_id_seen(&self, eid: &ExternalId, o: &mut dyn Oracle) -> bool {
+        self.inner.external_id_seen(eid, o)
+    }
+    fn mark_external_id(&mut self, _eid: &ExternalId, _o: &mut dyn Oracle) {
+        panic!("SnapshotLedger: mark_external_id called — refine phase must not mutate state");
+    }
+    fn transfer_voided(&self, id: &TransferId, o: &mut dyn Oracle) -> bool {
+        self.inner.transfer_voided(id, o)
+    }
+    fn mark_transfer_voided(&mut self, _id: &TransferId, _o: &mut dyn Oracle) {
+        panic!("SnapshotLedger: mark_transfer_voided called — refine phase must not mutate state");
+    }
+    fn get_journal(&self, id: &JournalId, o: &mut dyn Oracle) -> Option<Journal> {
+        self.inner.get_journal(id, o)
+    }
+    fn put_journal(&mut self, _j: Journal, _o: &mut dyn Oracle) {
+        panic!("SnapshotLedger: put_journal called — refine phase must not mutate state");
+    }
+    fn pending_status(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<PendingStatus> {
+        self.inner.pending_status(id, o)
+    }
+    fn mark_pending_status(
+        &mut self,
+        _id: &TransferId,
+        _status: PendingStatus,
+        _o: &mut dyn Oracle,
+    ) {
+        panic!("SnapshotLedger: mark_pending_status called — refine phase must not mutate state");
+    }
+}
+
+#[cfg(all(test, feature = "helpers"))]
+mod snapshot_tests {
+    use super::*;
+    use crate::helpers::{MemLedger, MemOracle};
+
+    #[test]
+    fn snapshot_reads_pass_through() {
+        let mut inner = MemLedger::new();
+        let mut oracle = MemOracle::new();
+        // bootstrap_journal is on MemLedger directly, not LedgerState.
+        let pk = crate::crypto::AuthKey([1u8; 32]);
+        let jid = inner.bootstrap_journal(pk, 1);
+        let snap = SnapshotLedger::new(&inner);
+        // Read passes through.
+        assert!(snap.get_journal(&jid, &mut oracle).is_some());
+        assert_eq!(snap.root(), inner.root());
+    }
+
+    #[test]
+    #[should_panic(expected = "refine phase must not mutate")]
+    fn snapshot_put_account_panics() {
+        let inner = MemLedger::new();
+        let mut snap = SnapshotLedger::new(&inner);
+        let mut oracle = MemOracle::new();
+        snap.put_account(crate::types::Account::default(), &mut oracle);
+    }
+
+    #[test]
+    #[should_panic(expected = "refine phase must not mutate")]
+    fn snapshot_mark_pending_status_panics() {
+        let inner = MemLedger::new();
+        let mut snap = SnapshotLedger::new(&inner);
+        let mut oracle = MemOracle::new();
+        snap.mark_pending_status(
+            &TransferId::ZERO,
+            PendingStatus::Pending,
+            &mut oracle,
+        );
+    }
+}

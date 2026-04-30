@@ -21,7 +21,7 @@ pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Iso42
 pub use crate::proof_system::{HasProofBackend, ProofBackend, ProofError};
 pub use crate::error::{EventResult, EventStatus};
 pub use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-pub use crate::state::{LedgerState, Oracle};
+pub use crate::state::{LedgerState, Oracle, SnapshotLedger};
 pub use crate::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };

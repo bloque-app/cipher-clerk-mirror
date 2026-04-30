@@ -6,7 +6,12 @@ Done* (concrete bar). For shipped work see
 [CHANGELOG](CHANGELOG.md); for the current capability matrix see
 [STATUS](STATUS.md).
 
-## Milestone v0.2 — zkVM proof integration
+## Milestone v0.2 — zkVM proof integration & VOS host wiring
+
+The single biggest piece, plus the VOS-side hooks that pair with it.
+See [`docs/vos-integration.md`](docs/vos-integration.md) for the
+parent-agent / sub-actor lifecycle and what cipher-clerk expects from
+the host.
 
 The single biggest piece. Today's signed-assertion bodies in
 `voucher` / `disclosure` / `settlement` / `notes` get replaced by
@@ -38,6 +43,16 @@ verification, not just signature presence.
       proof types.
 - [ ] At least one end-to-end test that produces a real proof,
       ships it across a CLI boundary, and verifies it.
+- [ ] **`LedgerStateRead` trait split.** Refine APIs take
+      `&dyn LedgerStateRead`; `LedgerState: LedgerStateRead`
+      adds the write methods. Today's `SnapshotLedger` adapter
+      panics-on-write as a stop-gap; the trait split makes
+      "read-only" type-system-enforced.
+- [ ] **`apply_batch_refine` helper.** Returns
+      `RefinedBatch { results, state_delta, root_before, root_after }`
+      — the parent's accumulate phase iterates the delta against
+      persistent storage instead of re-running the kernel. See
+      docs/vos-integration.md for the proposed shape.
 
 This milestone enables every later one.
 

@@ -9,6 +9,22 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — VOS integration scaffolding
+
+- **`SnapshotLedger`** read-only `LedgerState` adapter. Wraps an
+  existing state, passes reads through, panics on every write.
+  Catches host bugs in VOS-style refine-phase sub-actors that
+  should not mutate shared state. Re-exported from prelude. 3
+  unit tests.
+- **`docs/vos-integration.md`** — parent-agent / sub-actor
+  lifecycle, what VOS must guarantee (read-only snapshots,
+  deterministic timestamps, witness replay, cross-actor
+  atomicity, state-root binding, per-actor keys, settlement
+  aggregation), what VOS must NOT do (clock reads, fresh
+  randomness, async in refine, cross-actor messages mid-refine,
+  post-construction record mutation), and what cipher-clerk
+  provides.
+
 ### Added — CLI
 
 - **`cipherclerk close <account> <to> <amount>`** — final transfer

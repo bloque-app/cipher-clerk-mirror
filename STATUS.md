@@ -35,6 +35,12 @@ breaking release.
 - **Conventions** — `AccountKind` (5-way), `Currency` trait + `Iso4217`,
   `AccountCode` trait + `BankCode`. Bring-your-own currency enums
   via blanket `impl Currency for u32`.
+- **VOS integration scaffolding** — `SnapshotLedger` read-only
+  adapter (panics on write, useful for refine-phase sub-actors);
+  `docs/vos-integration.md` captures the parent / sub-actor
+  lifecycle, what VOS must guarantee, and what cipher-clerk
+  provides. The `LedgerStateRead` trait split + `apply_batch_refine`
+  helper land in v0.2 alongside the zkpvm wiring.
 - **Helpers** (feature: `helpers`) — `MemLedger`, `MemOracle`
   (with optional `strict()` mode), `bootstrap_journal`,
   `apply_batch_with_openings` (incremental precompute + LINKED
