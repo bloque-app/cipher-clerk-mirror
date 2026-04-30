@@ -246,6 +246,11 @@ impl State {
             state.note_pool.spend(Nullifier(nf)).ok();
         }
 
+        // CSV bulk-load wrote directly into the ledger's BTreeMaps,
+        // bypassing the SMT-aware `put_*` methods. Rebuild the
+        // sub-SMTs so `state.ledger.root()` reflects the loaded data.
+        state.ledger.rebuild_smt_indexes();
+
         Ok(state)
     }
 

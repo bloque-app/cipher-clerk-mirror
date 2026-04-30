@@ -234,6 +234,7 @@ fn derive_aead_nonce(e_pk: &[u8; 32]) -> [u8; 12] {
     n
 }
 
+#[cfg(feature = "signing")]
 fn aead_seal(shared: &[u8; 32], e_pk: &[u8; 32], plaintext: &[u8]) -> Option<Vec<u8>> {
     let key = derive_aead_key(shared, e_pk);
     let nonce = derive_aead_nonce(e_pk);

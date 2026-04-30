@@ -58,9 +58,12 @@ real money.
       Append-only, recovery semantics, snapshot-able. CLI either
       gets a `--backend` flag or a separate `cipherclerk-cli-prod`
       binary.
-- [ ] **Incremental Merkle root on `MemLedger`.** Maintain the SMT
-      root as transfers/accounts are inserted, not on `root()` call.
-      Indexed updates mean `root()` is O(1) lookup.
+- [x] **Incremental Merkle root on `MemLedger`.** ✅ Shipped: three
+      sub-SMTs (accounts / transfers / journals) updated on every
+      `put_*` call; `root()` combines them via `smt_node_hash`.
+      Empty-subtree-hash chain memoized per call so root computation
+      stays sub-millisecond at demo scale. `rebuild_smt_indexes()`
+      for callers that bulk-load via direct `BTreeMap::insert`.
 - [ ] **Constant-time tag comparison hardening.** Audit
       `EncryptedEnvelope::open` and the kernel's signature paths for
       timing-channel sensitivity.

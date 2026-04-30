@@ -83,15 +83,28 @@ pub fn smt_node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
 /// Pre-computed hash of an all-empty subtree at a given depth from the
 /// leaves. `empty_subtree_hash(0) == SMT_EMPTY_LEAF`, then each level
 /// up doubles the empty-subtree hash with itself.
+///
+/// Convenience wrapper that builds the empty-chain on every call —
+/// fine for one-off use. Hot-path callers (root computation,
+/// inclusion-proof verification) should call [`build_empty_chain`]
+/// once and reuse the resulting cache.
 pub fn empty_subtree_hash(depth_from_leaf: usize) -> [u8; 32] {
-    if depth_from_leaf == 0 {
-        return SMT_EMPTY_LEAF;
+    build_empty_chain()[depth_from_leaf.min(SMT_DEPTH)]
+}
+
+/// Build a stack-allocated cache of empty-subtree hashes for depths
+/// `0..=SMT_DEPTH`. Threading this through recursive root computation
+/// turns the per-empty-subtree cost from O(SMT_DEPTH × blake2b) to
+/// O(1).
+pub fn build_empty_chain() -> [[u8; 32]; SMT_DEPTH + 1] {
+    let mut cache = [[0u8; 32]; SMT_DEPTH + 1];
+    cache[0] = SMT_EMPTY_LEAF;
+    let mut d = 1;
+    while d <= SMT_DEPTH {
+        cache[d] = smt_node_hash(&cache[d - 1], &cache[d - 1]);
+        d += 1;
     }
-    let mut h = SMT_EMPTY_LEAF;
-    for _ in 0..depth_from_leaf {
-        h = smt_node_hash(&h, &h);
-    }
-    h
+    cache
 }
 
 /// Sparse Merkle Tree keyed by 16-byte ids (`SMT_DEPTH = 128`). The
@@ -127,7 +140,8 @@ impl SparseMerkleTree {
 
     /// Compute the SMT root by recursing from the highest bit down.
     pub fn root(&self) -> [u8; 32] {
-        compute_subtree_root(&self.leaves, 0, SMT_DEPTH)
+        let cache = build_empty_chain();
+        compute_subtree_root(&self.leaves, 0, SMT_DEPTH, &cache)
     }
 
     /// Produce a proof for `key`. The proof has exactly [`SMT_DEPTH`]
@@ -135,6 +149,7 @@ impl SparseMerkleTree {
     /// (depth SMT_DEPTH-1). For an empty leaf, the leaf hash is
     /// [`SMT_EMPTY_LEAF`].
     pub fn prove(&self, key: [u8; 16]) -> SmtProof {
+        let cache = build_empty_chain();
         let mut siblings = Vec::with_capacity(SMT_DEPTH);
         for depth in (0..SMT_DEPTH).rev() {
             let bit = bit_at(&key, depth);
@@ -151,8 +166,12 @@ impl SparseMerkleTree {
                 sibling_prefix_len,
                 bit ^ true,
             );
-            let sibling_hash =
-                compute_subtree_root(&sibling_subtree, sibling_prefix_len + 1, level_from_leaf);
+            let sibling_hash = compute_subtree_root(
+                &sibling_subtree,
+                sibling_prefix_len + 1,
+                level_from_leaf,
+                &cache,
+            );
             siblings.push(sibling_hash);
         }
         // Reverse so siblings[0] = sibling at leaf level.
@@ -270,9 +289,10 @@ fn compute_subtree_root(
     leaves: &BTreeMap<[u8; 16], [u8; 32]>,
     prefix_len_from_root: usize,
     depth_from_leaf: usize,
+    empty_cache: &[[u8; 32]; SMT_DEPTH + 1],
 ) -> [u8; 32] {
     if leaves.is_empty() {
-        return empty_subtree_hash(depth_from_leaf);
+        return empty_cache[depth_from_leaf];
     }
     if depth_from_leaf == 0 {
         // Single leaf at this position.
@@ -292,8 +312,8 @@ fn compute_subtree_root(
             left.insert(*k, *v);
         }
     }
-    let l = compute_subtree_root(&left, prefix_len_from_root + 1, depth_from_leaf - 1);
-    let r = compute_subtree_root(&right, prefix_len_from_root + 1, depth_from_leaf - 1);
+    let l = compute_subtree_root(&left, prefix_len_from_root + 1, depth_from_leaf - 1, empty_cache);
+    let r = compute_subtree_root(&right, prefix_len_from_root + 1, depth_from_leaf - 1, empty_cache);
     smt_node_hash(&l, &r)
 }
 

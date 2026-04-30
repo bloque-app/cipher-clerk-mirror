@@ -9,6 +9,17 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Performance
+
+- **Incremental SMT-based `MemLedger::root()`.** Replaces the
+  walk-and-rebuild root with three sub-SMTs (one per record kind)
+  maintained on `put_*`. `root()` is O(1) given an O(log N)
+  per-write update; `rebuild_smt_indexes()` is the matching helper
+  for bulk-load paths (CLI's CSV state loader uses it). The empty-
+  subtree-hash chain is memoized per `root()` call, eliminating the
+  per-empty-subtree blake2b chain that would otherwise dominate at
+  depth 128.
+
 ### Added — wire-format and crate metadata
 
 - **`cipher_clerk::proof_system`** — `ProofBackend` (Signing /

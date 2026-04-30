@@ -96,10 +96,10 @@ swaps for zkVM-produced proofs at the same wire shapes.
 - **No real zkVM proofs.** Voucher / disclosure / settlement / notes
   proof fields are stubbed. The user's `zkpvm` crate (Stwo on PVM)
   hasn't been wired yet — see [PLAN](PLAN.md).
-- **`MemLedger::root` is recomputed lazily** — fine for demo scale,
-  but at 100K+ records the snapshot rebuild is the hot path.
-  Production storage backends should maintain incremental Merkle
-  state.
+- **`MemLedger` is in-memory only.** Per-kind SMTs (accounts /
+  transfers / journals) are updated incrementally on every `put_*`
+  so `root()` is sub-millisecond, but the underlying maps live in
+  RAM. Persistence is the CLI's CSV layer, not a real DB.
 - **CSV persistence is snapshot-style.** `cipherclerk-cli` rewrites
   every CSV on each command. Fine for the showcase; a real deployment
   needs append-only storage.
