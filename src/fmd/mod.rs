@@ -56,6 +56,12 @@ pub const FLAG_BYTES: usize = 32 + 32 + 1 + CIPHERTEXT_BYTES;
 
 const BIT_DOMAIN: &[u8] = b"cipher-clerk/fmd/bit/v1";
 const SCALAR_DOMAIN: &[u8] = b"cipher-clerk/fmd/scalar/v1";
+const CLUE_KEY_DOMAIN: &[u8] = b"cipher-clerk/fmd/clue-key/v1";
+const DETECTION_KEY_DOMAIN: &[u8] = b"cipher-clerk/fmd/detection-key/v1";
+
+/// Wire size of a serialized [`ClueKey`]: domain tag + γ_max compressed
+/// points.
+pub const CLUE_KEY_BYTES: usize = 28 /* domain */ + MAX_PRECISION * 32;
 
 /// Precision parameter — number of bits to flag and verify. Bounded
 /// by [`MAX_PRECISION`]; the FP rate at this precision is `2^-γ`.
@@ -202,6 +208,38 @@ impl ClueKey {
             ciphertext,
         }
     }
+
+    /// Canonical wire bytes: domain tag || γ_max × 32-byte compressed
+    /// Ristretto points. Always [`CLUE_KEY_BYTES`] = 28 + 14·32 = 476
+    /// at MAX_PRECISION = 14.
+    pub fn to_bytes(&self) -> [u8; CLUE_KEY_BYTES] {
+        let mut out = [0u8; CLUE_KEY_BYTES];
+        out[..CLUE_KEY_DOMAIN.len()].copy_from_slice(CLUE_KEY_DOMAIN);
+        let mut p = CLUE_KEY_DOMAIN.len();
+        for point in self.points.iter() {
+            let comp = point.compress();
+            out[p..p + 32].copy_from_slice(comp.as_bytes());
+            p += 32;
+        }
+        out
+    }
+
+    /// Parse from canonical wire bytes. Returns `None` on domain
+    /// mismatch or any point that doesn't decompress.
+    pub fn from_bytes(bytes: &[u8; CLUE_KEY_BYTES]) -> Option<Self> {
+        if &bytes[..CLUE_KEY_DOMAIN.len()] != CLUE_KEY_DOMAIN {
+            return None;
+        }
+        let mut p = CLUE_KEY_DOMAIN.len();
+        let mut points = [RistrettoPoint::default(); MAX_PRECISION];
+        for slot in points.iter_mut() {
+            let mut buf = [0u8; 32];
+            buf.copy_from_slice(&bytes[p..p + 32]);
+            *slot = CompressedRistretto(buf).decompress()?;
+            p += 32;
+        }
+        Some(Self { points })
+    }
 }
 
 /// Receiver-side scanning key at some precision γ ≤ MAX_PRECISION.
@@ -251,6 +289,47 @@ impl DetectionKey {
             all_match &= decrypted.ct_eq(&1u8);
         }
         bool::from(all_match)
+    }
+
+    /// Canonical wire bytes: domain tag || precision (1) || precision
+    /// × 32-byte canonical scalar bytes. Variable size depending on
+    /// precision.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let n = self.precision.bits();
+        let mut out = Vec::with_capacity(DETECTION_KEY_DOMAIN.len() + 1 + n * 32);
+        out.extend_from_slice(DETECTION_KEY_DOMAIN);
+        out.push(self.precision.as_u8());
+        for s in &self.scalars {
+            out.extend_from_slice(&s.to_bytes());
+        }
+        out
+    }
+
+    /// Parse from canonical wire bytes. Returns `None` on domain
+    /// mismatch, invalid precision, length mismatch, or any
+    /// non-canonical scalar.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < DETECTION_KEY_DOMAIN.len() + 1 {
+            return None;
+        }
+        if &bytes[..DETECTION_KEY_DOMAIN.len()] != DETECTION_KEY_DOMAIN {
+            return None;
+        }
+        let mut p = DETECTION_KEY_DOMAIN.len();
+        let precision = Precision::new(bytes[p])?;
+        p += 1;
+        let n = precision.bits();
+        if bytes.len() != p + n * 32 {
+            return None;
+        }
+        let mut scalars = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut buf = [0u8; 32];
+            buf.copy_from_slice(&bytes[p..p + 32]);
+            scalars.push(Scalar::from_canonical_bytes(buf).into_option()?);
+            p += 32;
+        }
+        Some(Self { scalars, precision })
     }
 }
 
@@ -581,6 +660,71 @@ mod tests {
                 "scalar 0 == scalar {i}: per-index domain absent or broken"
             );
         }
+    }
+
+    #[test]
+    fn clue_key_round_trips_through_bytes() {
+        let root = RootKey::generate(&mut rng());
+        let ck = root.clue_key();
+        let bytes = ck.to_bytes();
+        assert_eq!(bytes.len(), CLUE_KEY_BYTES);
+        let parsed = ClueKey::from_bytes(&bytes).expect("round-trip");
+        assert_eq!(parsed, ck);
+        // Recovered ck flags successfully through the matching dk.
+        let dk = root.detection_key(p(8));
+        let flag = parsed.flag(p(8), &mut rng());
+        assert!(dk.test(&flag));
+    }
+
+    #[test]
+    fn clue_key_from_bytes_rejects_wrong_domain() {
+        let mut bytes = [0u8; CLUE_KEY_BYTES];
+        bytes[..28].copy_from_slice(b"cipher-clerk/wrong-domain/v1");
+        assert!(ClueKey::from_bytes(&bytes).is_none());
+    }
+
+    #[test]
+    fn detection_key_round_trips_through_bytes() {
+        let root = RootKey::generate(&mut rng());
+        for gamma in [1, 4, 8, MAX_PRECISION as u8] {
+            let prec = p(gamma);
+            let dk = root.detection_key(prec);
+            let bytes = dk.to_bytes();
+            let parsed = DetectionKey::from_bytes(&bytes).expect("round-trip");
+            assert_eq!(parsed.precision().bits(), gamma as usize);
+            // Recovered dk tests positively against the matching flag.
+            let flag = root.clue_key().flag(prec, &mut rng());
+            assert!(parsed.test(&flag));
+        }
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_wrong_domain() {
+        let bad = b"cipher-clerk/wrong/v1\x00\x08".to_vec();
+        assert!(DetectionKey::from_bytes(&bad).is_none());
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_invalid_precision() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(DETECTION_KEY_DOMAIN);
+        buf.push(0); // precision 0 disallowed
+        assert!(DetectionKey::from_bytes(&buf).is_none());
+
+        let mut buf2 = Vec::new();
+        buf2.extend_from_slice(DETECTION_KEY_DOMAIN);
+        buf2.push((MAX_PRECISION + 1) as u8);
+        buf2.extend_from_slice(&[0u8; 32 * MAX_PRECISION]);
+        assert!(DetectionKey::from_bytes(&buf2).is_none());
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_length_mismatch() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(DETECTION_KEY_DOMAIN);
+        buf.push(8); // claims 8 scalars
+        buf.extend_from_slice(&[0u8; 32 * 7]); // but only 7 supplied
+        assert!(DetectionKey::from_bytes(&buf).is_none());
     }
 
     #[test]
