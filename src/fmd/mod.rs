@@ -30,6 +30,9 @@
 //!
 //! False-positive rate at detection precision γ_d is `2^-γ_d`.
 
+#[cfg(feature = "voucher")]
+pub mod voucher;
+
 use alloc::vec::Vec;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
