@@ -187,6 +187,23 @@ enum Cmd {
     /// Print the local clerk's signing pubkey (the registrar key).
     /// Hand this to a peer clerk so they can verify vouchers we emit.
     ClerkPubkey,
+    /// Audit-grade scan: given a full viewing key (hex), trial-decrypt
+    /// each shielded voucher file. Prints decrypted notes' value /
+    /// asset / state-root. Skips vouchers the fvk can't open.
+    ///
+    /// Pair with `account audit-export` on the holder's side to
+    /// obtain the fvk.
+    AuditScan {
+        /// 64-byte hex full viewing key.
+        #[arg(long)]
+        fvk: String,
+        /// Issuer (sending clerk's) signing pubkey, used to verify
+        /// each voucher's signature before decryption.
+        #[arg(long)]
+        issuer: String,
+        /// One or more `.bin` shielded-voucher files to scan.
+        files: Vec<PathBuf>,
+    },
     /// Cross-clerk send: locally debit `from`, credit a peer-bound
     /// pseudo-account, and emit a signed voucher file the peer clerk
     /// can verify and post on its end. Sealed envelope is encrypted
@@ -406,6 +423,15 @@ enum AccountCmd {
     IvkPk {
         name: String,
     },
+    /// Print the account's full viewing key (64 bytes, hex).
+    ///
+    /// Audit-grade: lets a regulator scan + decrypt all incoming
+    /// shielded vouchers targeted at this account, but cannot sign
+    /// transfers. Hand to the auditor; pair with `audit-scan` on
+    /// their side.
+    AuditExport {
+        name: String,
+    },
     /// Create a new account in the journal.
     ///
     /// Defaults to `liability` — the standard bank-customer pattern,
@@ -447,6 +473,7 @@ fn main() -> Result<()> {
             state.save(&args.path).context("save state")?;
         }
         Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(&state, &name)?,
+        Cmd::Account(AccountCmd::AuditExport { name }) => account_audit_export(&state, &name)?,
         Cmd::Transfer { from, to, amount } => {
             transfer(&mut state, &from, &to, amount)?;
             state.save(&args.path).context("save state")?;
@@ -476,6 +503,7 @@ fn main() -> Result<()> {
             state.save(&args.path).context("save state")?;
         }
         Cmd::ClerkPubkey => clerk_pubkey(&state)?,
+        Cmd::AuditScan { fvk, issuer, files } => audit_scan(&fvk, &issuer, &files)?,
         Cmd::CrossSend { from, amount, to_clerk, to_ivk_pk, out } => {
             cross_send(&mut state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
             state.save(&args.path).context("save state")?;
@@ -849,6 +877,80 @@ fn account_ivk_pk(state: &State, name: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
     let ivk_pk = spend.incoming_viewing_key().public();
     println!("{}", hex::encode(ivk_pk.0));
+    Ok(())
+}
+
+fn account_audit_export(state: &State, name: &str) -> Result<()> {
+    use cipher_clerk::viewing_keys::SpendKey;
+    let account = state.account_by_name(name)?;
+    let secret = state
+        .secrets
+        .get(&account.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{name}`"))?;
+    let spend = SpendKey::from_bytes(secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
+    let fvk = spend.full_viewing_key();
+    println!("{}", hex::encode(fvk.to_bytes()));
+    Ok(())
+}
+
+fn audit_scan(fvk_hex: &str, issuer_hex: &str, files: &[PathBuf]) -> Result<()> {
+    use cipher_clerk::viewing_keys::FullViewingKey;
+    use cipher_clerk::voucher::{ShieldedVoucher, VoucherError};
+
+    let fvk_bytes_v = hex::decode(fvk_hex.trim()).context("hex decode fvk")?;
+    if fvk_bytes_v.len() != 64 {
+        bail!("fvk: expected 64-byte hex, got {} bytes", fvk_bytes_v.len());
+    }
+    let mut fvk_bytes = [0u8; 64];
+    fvk_bytes.copy_from_slice(&fvk_bytes_v);
+    let fvk = FullViewingKey::from_bytes(&fvk_bytes)
+        .ok_or_else(|| anyhow!("non-canonical fvk bytes"))?;
+    let issuer = parse_pubkey("issuer", issuer_hex)?;
+
+    if files.is_empty() {
+        bail!("no voucher files to scan");
+    }
+    let mut hits = 0usize;
+    let mut misses = 0usize;
+    for path in files {
+        let bytes =
+            std::fs::read(path).context(format!("read {}", path.display()))?;
+        let voucher = match ShieldedVoucher::from_bytes(&bytes) {
+            Some(v) => v,
+            None => {
+                println!("  {}: malformed (skipped)", path.display());
+                misses += 1;
+                continue;
+            }
+        };
+        match fvk.scan_voucher(&voucher, &issuer) {
+            Ok(decrypted) => {
+                let cur_label = Iso4217::from_ledger_id(decrypted.note.asset_tag)
+                    .map(|c| format!("{c:?}"))
+                    .unwrap_or_else(|| decrypted.note.asset_tag.to_string());
+                println!(
+                    "  {}: {} {cur_label}\n      note_commit: {}\n      state_root: {}",
+                    path.display(),
+                    decrypted.note.value,
+                    hex::encode(voucher.note_commit.0),
+                    hex::encode(voucher.state_root_after),
+                );
+                hits += 1;
+            }
+            Err(VoucherError::PublicInputMismatch) => {
+                misses += 1;
+            }
+            Err(e) => {
+                println!("  {}: voucher error: {e:?}", path.display());
+                misses += 1;
+            }
+        }
+    }
+    println!(
+        "audit-scan: {hits} decrypted, {misses} skipped (out of {})",
+        files.len()
+    );
     Ok(())
 }
 
