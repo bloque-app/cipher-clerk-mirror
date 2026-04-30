@@ -1940,6 +1940,7 @@ fn prove_transfer_amount_equals_cli(
     // match the claim. (For multi-entry transfers, all entries on the
     // settled layer should share the same value.)
     let mut found = false;
+    let mut amount_commit: Option<cipher_clerk::crypto::Amount> = None;
     for entry in &transfer.entries {
         if let Some((v, _)) = state.oracle.openings.get(&entry.amount.0).copied() {
             if v != value {
@@ -1949,11 +1950,13 @@ fn prove_transfer_amount_equals_cli(
                 );
             }
             found = true;
+            amount_commit.get_or_insert(entry.amount);
         }
     }
     if !found {
         bail!("refusing to attest: no openings found for transfer entries");
     }
+    let amount_commit = amount_commit.expect("found implies at least one entry");
     let secret = state
         .registrar_secret
         .as_ref()
@@ -1962,6 +1965,7 @@ fn prove_transfer_amount_equals_cli(
     let proof = cipher_clerk::disclosure::prove_transfer_amount_equals(
         transfer.id,
         value,
+        amount_commit,
         state_root,
         secret,
     );
@@ -2055,24 +2059,26 @@ fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()
             );
         }
         Some(DisclosureKind::TransferAmountEquals) => {
-            let (tid, value, state_root) = proof_record
+            // Wire v2: legacy public bytes now match the new module's
+            // `transfer_amount_equals::public_bytes` exactly, so the
+            // verify path goes through the typed Public struct just
+            // like the other claim shapes.
+            let (tid, value, amount_commit, state_root) = proof_record
                 .parse_transfer_amount_equals()
                 .ok_or_else(|| anyhow!("malformed transfer-amount-equals proof"))?;
-            // The legacy file's public_bytes do not carry an
-            // amount_commit — the new module's
-            // transfer_amount_equals::public_bytes does. To stay
-            // wire-compatible with files produced by today's
-            // prove_transfer_amount_equals (which signs the legacy
-            // 4-tuple), we recover the legacy public bytes directly
-            // from the file rather than rebuilding them through the
-            // new module's struct. External-mode files can use the
-            // new (5-tuple incl. amount_commit) shape.
-            let header = &proof_record.bytes[..sig_start];
-            signature::verify(header, &clerk, &envelope)
+            let public = dp::transfer_amount_equals::Public {
+                transfer_id: tid,
+                value,
+                amount_commit,
+                state_root,
+            };
+            let public_bytes = dp::transfer_amount_equals::public_bytes(&public);
+            signature::verify(&public_bytes, &clerk, &envelope)
                 .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
             println!(
-                "verified transfer-amount-equals:\n  transfer:   {}\n  value:      {value}\n  state_root: {}\n  clerk:      {}",
+                "verified transfer-amount-equals:\n  transfer:   {}\n  value:      {value}\n  amount_commit: {}\n  state_root: {}\n  clerk:      {}",
                 hex::encode(tid.0),
+                hex::encode(amount_commit.0),
                 hex::encode(state_root),
                 hex::encode(clerk.0),
             );

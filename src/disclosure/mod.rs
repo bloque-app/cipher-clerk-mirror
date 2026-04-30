@@ -27,7 +27,7 @@ pub mod proof;
 const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
 const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
 const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
-const DOMAIN_TX_AMT: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v1";
+const DOMAIN_TX_AMT: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v2";
 
 /// Opaque handle to a disclosure proof. Stable wire shape: domain tag
 /// + serialized claim public inputs + 64-byte signature (today) or
@@ -140,17 +140,24 @@ pub fn verify_transfer_existed(
 /// Prove that a specific transfer's underlying value equals a public
 /// `value`. Useful when a payee wants attestation of a specific amount
 /// changing hands without revealing other transfer details.
+///
+/// Wire-format v2: includes the on-chain `amount_commit` Pedersen
+/// point in the public-input bytes so the verifier can check the
+/// `Pedersen(value, blinding) == amount_commit` binding without
+/// needing chain-state lookups. v1 files are not accepted.
 #[cfg(feature = "signing")]
 pub fn prove_transfer_amount_equals(
     transfer_id: TransferId,
     value: u64,
+    amount_commit: Amount,
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let mut header = Vec::with_capacity(DOMAIN_TX_AMT.len() + 16 + 8 + 32);
+    let mut header = Vec::with_capacity(DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32);
     header.extend_from_slice(DOMAIN_TX_AMT);
     header.extend_from_slice(&transfer_id.0);
     header.extend_from_slice(&value.to_le_bytes());
+    header.extend_from_slice(&amount_commit.0);
     header.extend_from_slice(&state_root);
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
@@ -164,10 +171,11 @@ pub fn verify_transfer_amount_equals(
     proof: &DisclosureProof,
     transfer_id: TransferId,
     value: u64,
+    amount_commit: Amount,
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32;
+    let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32;
     if proof.bytes.len() != header_len + 64 {
         return false;
     }
@@ -175,6 +183,7 @@ pub fn verify_transfer_amount_equals(
     header.extend_from_slice(DOMAIN_TX_AMT);
     header.extend_from_slice(&transfer_id.0);
     header.extend_from_slice(&value.to_le_bytes());
+    header.extend_from_slice(&amount_commit.0);
     header.extend_from_slice(&state_root);
     if proof.bytes[..header_len] != header[..] {
         return false;
@@ -265,9 +274,12 @@ impl DisclosureProof {
         None
     }
 
-    /// Extract the public inputs of a transfer-amount-equals proof.
-    pub fn parse_transfer_amount_equals(&self) -> Option<(TransferId, u64, [u8; 32])> {
-        let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32;
+    /// Extract the public inputs of a transfer-amount-equals proof
+    /// (v2: returns `(transfer_id, value, amount_commit, state_root)`).
+    pub fn parse_transfer_amount_equals(
+        &self,
+    ) -> Option<(TransferId, u64, Amount, [u8; 32])> {
+        let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32;
         if self.bytes.len() != header_len + 64 {
             return None;
         }
@@ -282,9 +294,12 @@ impl DisclosureProof {
         vbytes.copy_from_slice(&self.bytes[p..p + 8]);
         let value = u64::from_le_bytes(vbytes);
         p += 8;
+        let mut commit = [0u8; 32];
+        commit.copy_from_slice(&self.bytes[p..p + 32]);
+        p += 32;
         let mut root = [0u8; 32];
         root.copy_from_slice(&self.bytes[p..p + 32]);
-        Some((TransferId(tid), value, root))
+        Some((TransferId(tid), value, Amount(commit), root))
     }
 
     /// Extract the public inputs of a balance-at-least proof. Returns
@@ -459,17 +474,24 @@ mod tests {
     fn transfer_amount_equals_round_trips() {
         let clerk = Keypair::generate();
         let tid = TransferId::random();
-        let proof = prove_transfer_amount_equals(tid, 250, [11u8; 32], &clerk.secret);
-        assert!(verify_transfer_amount_equals(&proof, tid, 250, [11u8; 32], &clerk.public));
+        let blinding = crate::crypto::Blinding::random(&mut rand_core::OsRng);
+        let amt = Amount::commit(250, &blinding);
+        let other_amt = Amount::commit(250, &crate::crypto::Blinding::random(&mut rand_core::OsRng));
+        let proof = prove_transfer_amount_equals(tid, 250, amt, [11u8; 32], &clerk.secret);
+        assert!(verify_transfer_amount_equals(&proof, tid, 250, amt, [11u8; 32], &clerk.public));
         // Different value rejects.
-        assert!(!verify_transfer_amount_equals(&proof, tid, 251, [11u8; 32], &clerk.public));
+        assert!(!verify_transfer_amount_equals(&proof, tid, 251, amt, [11u8; 32], &clerk.public));
+        // Different amount_commit rejects (different blinding).
+        assert!(!verify_transfer_amount_equals(&proof, tid, 250, other_amt, [11u8; 32], &clerk.public));
         // Different transfer rejects.
-        assert!(!verify_transfer_amount_equals(&proof, TransferId::random(), 250, [11u8; 32], &clerk.public));
+        assert!(!verify_transfer_amount_equals(&proof, TransferId::random(), 250, amt, [11u8; 32], &clerk.public));
         // kind() identifies it.
         assert_eq!(proof.kind(), Some(DisclosureKind::TransferAmountEquals));
-        let (parsed_tid, parsed_v, parsed_root) = proof.parse_transfer_amount_equals().unwrap();
+        let (parsed_tid, parsed_v, parsed_amt, parsed_root) =
+            proof.parse_transfer_amount_equals().unwrap();
         assert_eq!(parsed_tid.0, tid.0);
         assert_eq!(parsed_v, 250);
+        assert_eq!(parsed_amt.0, amt.0);
         assert_eq!(parsed_root, [11u8; 32]);
     }
 
