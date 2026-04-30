@@ -77,6 +77,7 @@ impl Drop for SecretMaterial {
 
 /// Master key for an account. Authorizes signing transfers that debit it,
 /// and is the root from which all viewing keys are derived.
+#[derive(Clone)]
 pub struct SpendKey {
     /// The Ristretto scalar that signs and is the parent of all
     /// derived keys.

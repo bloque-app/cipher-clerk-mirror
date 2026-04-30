@@ -58,6 +58,8 @@ use curve25519_dalek::scalar::Scalar;
 use crate::crypto::{blake2b_256, blake2b_512, pedersen_h, Amount, AuthKey, Blinding};
 use crate::viewing_keys::SpendKey;
 
+pub mod proof;
+
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
 const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v1";
 
