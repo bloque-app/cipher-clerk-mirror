@@ -54,7 +54,7 @@ fmd-experimental = ["signing", "dep:subtle"]
 # diversifier scheme). EXPERIMENTAL: implementation has not been
 # externally audited; see docs/stealth.md for the construction and
 # the discipline rules. Do NOT deploy with real value until reviewed.
-stealth-experimental = ["signing", "viewing-keys"]
+stealth-experimental = ["signing", "viewing-keys", "dep:bech32"]
 # Umbrella turning on every roadmap module at once.
 roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
 
@@ -72,6 +72,9 @@ chacha20poly1305 = { version = "0.10", default-features = false, features = ["al
 # transitive dep through curve25519-dalek; named here so we can use it
 # directly under the fmd-experimental feature.
 subtle = { version = "2", default-features = false, optional = true }
+# Bech32m human-readable address encoding for stealth addresses.
+# no_std-friendly, alloc-only.
+bech32 = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 proptest = "1"

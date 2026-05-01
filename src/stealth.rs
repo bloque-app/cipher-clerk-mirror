@@ -208,7 +208,41 @@ impl Address {
     pub fn basepoint(&self) -> RistrettoPoint {
         self.d.basepoint()
     }
+
+    /// Human-readable address encoding via Bech32m. The HRP (human-
+    /// readable prefix) is `cclerk1` so encoded strings always start
+    /// with `cclerk1...`. Wraps the 48 raw bytes — same data, just
+    /// a checksummed string for human handoff.
+    ///
+    /// Bech32m's checksum catches single-character typos with
+    /// ~99.97% probability and any 2-character substitution.
+    pub fn to_bech32(&self) -> alloc::string::String {
+        use bech32::{Bech32m, Hrp};
+        let hrp = Hrp::parse(ADDRESS_HRP).expect("static HRP is valid");
+        bech32::encode::<Bech32m>(hrp, &self.to_bytes())
+            .expect("48-byte payload always encodes")
+    }
+
+    /// Decode a Bech32m-encoded address string. Returns `None` on
+    /// HRP mismatch, checksum failure, or wrong payload length.
+    pub fn from_bech32(s: &str) -> Option<Self> {
+        let (hrp, data) = bech32::decode(s).ok()?;
+        if hrp.as_str() != ADDRESS_HRP {
+            return None;
+        }
+        if data.len() != ADDRESS_BYTES {
+            return None;
+        }
+        let mut buf = [0u8; ADDRESS_BYTES];
+        buf.copy_from_slice(&data);
+        Some(Self::from_bytes(&buf))
+    }
 }
+
+/// Human-readable prefix for Bech32m-encoded stealth addresses.
+/// Encoded addresses always start with `cclerk1...` (Bech32m
+/// separates HRP from data with `1`).
+pub const ADDRESS_HRP: &str = "cclerk";
 
 /// Sender's ECDH preparation for a stealth address. Picks a random
 /// ephemeral scalar `r`, computes:
@@ -364,6 +398,52 @@ mod tests {
         let recv_shared = (ivk.scalar * epk_point).compress().to_bytes();
 
         assert_eq!(sender_shared, recv_shared);
+    }
+
+    #[test]
+    fn address_round_trips_through_bech32() {
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 17);
+        let s = addr.to_bech32();
+        // Always starts with the HRP + Bech32m separator.
+        assert!(s.starts_with("cclerk1"), "got {s}");
+        let parsed = Address::from_bech32(&s).expect("round-trip");
+        assert_eq!(parsed, addr);
+    }
+
+    #[test]
+    fn from_bech32_rejects_wrong_hrp() {
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 0);
+        let s = addr.to_bech32();
+        // Mutate the HRP — should fail.
+        let mangled = s.replacen("cclerk1", "wrong1", 1);
+        assert!(Address::from_bech32(&mangled).is_none());
+    }
+
+    #[test]
+    fn from_bech32_rejects_typo() {
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 0);
+        let s = addr.to_bech32();
+        // Flip one character in the data section. Bech32m checksum
+        // catches single-character typos with high probability.
+        let mut chars: alloc::vec::Vec<char> = s.chars().collect();
+        // Bech32 alphabet doesn't include 'b', '1', 'i', 'o' to avoid
+        // ambiguity. Use a definitely-wrong char.
+        let target_idx = chars.len() / 2;
+        chars[target_idx] = match chars[target_idx] {
+            'q' => 'p',
+            _ => 'q',
+        };
+        let mangled: alloc::string::String = chars.iter().collect();
+        assert!(Address::from_bech32(&mangled).is_none());
     }
 
     #[test]

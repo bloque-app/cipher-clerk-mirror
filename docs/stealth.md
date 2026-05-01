@@ -190,9 +190,10 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
 - **CLI integration.** `cipherclerk account stealth-address
   --index <i>` and `cipherclerk shielded-send --to-address
   <addr-bech>` land in phase 3 alongside envelope integration.
-- **Bech32m encoding.** Penumbra wraps the 80-byte raw form in
-  Bech32m for human display. Phase 1 ships raw 48-byte. Bech32m
-  comes when address strings appear in CLI output.
+- ~~**Bech32m encoding.**~~ ✅ Shipped: `Address::to_bech32` /
+  `from_bech32` with HRP `cclerk` (encoded strings start with
+  `cclerk1...`). Bech32m's checksum catches single-character
+  typos.
 - **`ck_d` (clue-key-per-address).** Each address could carry its
   own FMD clue key, letting the holder hand out per-address detection
   keys. Phase 2 extends `Address` to include it.

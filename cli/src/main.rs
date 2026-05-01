@@ -598,6 +598,20 @@ enum AccountCmd {
         #[arg(long, short = 'o')]
         out: PathBuf,
     },
+    /// Print a fresh stealth payment address for this account at
+    /// the given diversifier index. Bech32m-encoded (`cclerk1...`);
+    /// senders use this as the destination. Two addresses with
+    /// different indices from the same account are unlinkable to
+    /// anyone without the FVK.
+    ///
+    /// EXPERIMENTAL — the stealth scheme is unaudited.
+    StealthAddress {
+        name: String,
+        /// Diversifier index. Pick any u32; reusing the same index
+        /// with the same account always produces the same address.
+        #[arg(long, default_value_t = 0)]
+        index: u32,
+    },
     /// Create a new account in the journal.
     ///
     /// Defaults to `liability` — the standard bank-customer pattern,
@@ -668,6 +682,9 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         }
         Cmd::Account(AccountCmd::FmdDetectionKey { name, precision, out }) => {
             account_fmd_detection_key(state, &name, precision, &out)?
+        }
+        Cmd::Account(AccountCmd::StealthAddress { name, index }) => {
+            account_stealth_address(state, &name, index)?
         }
         Cmd::Transfer { from, to, amount } => {
             transfer(state, &from, &to, amount)?;
@@ -886,6 +903,7 @@ fn command_mutates_state(cmd: &Cmd) -> bool {
             | Cmd::Account(AccountCmd::AuditExport { .. })
             | Cmd::Account(AccountCmd::FmdClueKey { .. })
             | Cmd::Account(AccountCmd::FmdDetectionKey { .. })
+            | Cmd::Account(AccountCmd::StealthAddress { .. })
             | Cmd::ClerkPubkey
             | Cmd::AuditScan { .. }
             | Cmd::FmdFlag { .. }
@@ -1272,6 +1290,26 @@ fn account_fmd_detection_key(
         "FMD detection key for `{name}` (γ={precision}, FP rate ≈ 1/{}) → {}\n  (EXPERIMENTAL)",
         1u32 << precision,
         out.display()
+    );
+    Ok(())
+}
+
+fn account_stealth_address(state: &State, name: &str, index: u32) -> Result<()> {
+    use cipher_clerk::stealth::{Address, DiversifierKey};
+    use cipher_clerk::viewing_keys::SpendKey;
+    let account = state.account_by_name(name)?;
+    let secret = state
+        .secrets
+        .get(&account.id.0)
+        .ok_or_else(|| anyhow!("no secret on file for `{name}`"))?;
+    let spend = SpendKey::from_bytes(secret.to_bytes())
+        .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
+    let ivk = spend.incoming_viewing_key();
+    let dk = DiversifierKey::derive_from_ivk(&ivk);
+    let addr = Address::new(&ivk, &dk, index);
+    println!(
+        "{}\n  account: {name}\n  index:   {index}\n  (EXPERIMENTAL — scheme unaudited)",
+        addr.to_bech32()
     );
     Ok(())
 }

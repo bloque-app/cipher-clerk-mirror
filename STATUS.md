@@ -69,6 +69,7 @@ state under `--path`. Subcommands:
 | L2 notes | `seal`, `open`, `notes-list` |
 | Audit | `account audit-export` (fvk hex), `audit-scan --fvk <hex> --issuer <hex>` |
 | FMD (experimental) | `account fmd-clue-key`, `account fmd-detection-key`, `fmd-flag`, `fmd-prefilter` |
+| Stealth (experimental) | `account stealth-address --index <i>` (Bech32m `cclerk1...` output) |
 | Diagnostics | `voucher-inspect`, `state-root`, `balance`, `history`, `list` |
 | Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
 
