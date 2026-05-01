@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **286 passing** (lib + integration + property; workspace-wide) |
+| Tests | **289 passing** (lib + integration + property; workspace-wide) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -63,7 +63,7 @@ state under `--path`. Subcommands:
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
 | Same-clerk | `deposit`, `transfer`, `close`, `pending` / `post` / `void`, `exchange [--fee]` |
-| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send` / `shielded-receive` |
+| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send [--to-ivk-pk <hex>` \| `--to-address <bech>]` / `shielded-receive` |
 | Settlement | `settle`, `settle-verify`, `settle-reconcile` |
 | Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
 | L2 notes | `seal`, `open`, `notes-list` |
@@ -153,7 +153,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 286 tests total (workspace-wide, `--all-features`). Includes:
+- 289 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
@@ -190,11 +190,10 @@ attacker observing length-mismatch timing learns nothing useful.
   `LedgerState` against their preferred KV (sled, rkyv-files, sqlite,
   parent-VOS-actor-memory, …). The CLI's CSV layer is reload-on-every-
   command demo glue, not a deployment target.
-- **L3 stealth addresses.** Not started — only L3 component still
-  open. FMD (the metadata-privacy half) is shipped experimental.
-  Stealth addresses (the payee-anonymity half) layer atop FMD.
-- **`fmd-experimental` is unaudited.** Self-audit pending; flag
-  stays as a structural reminder until a security review concludes.
+- **`fmd-experimental` and `stealth-experimental` are unaudited.**
+  Internal self-audit found nothing structural in either; flags stay
+  on as structural reminders until external review or first-real-
+  deployment self-validation concludes.
 - **No published crate yet.** Library is publication-ready (LICENSE
   files, dry-run clean), but kept off crates.io until first real
   consumer (a VOS actor in a sibling repo) validates the API surface.

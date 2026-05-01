@@ -108,13 +108,28 @@ can't accidentally enable FMD without explicitly opting in.
   automatically. Same wire format as `seal_note`; difference is
   sender-side: ephemeral on diversified basepoint instead of the
   standard Ristretto generator.
-- 13 tests across `stealth::tests` and `viewing_keys::tests`
-  covering diversifier round-trip, basepoint determinism, address
-  derivation, ECDH round-trip, end-to-end seal-to-address →
-  open-with-ivk, and cross-holder rejection.
+- **Bech32m encoding.** `Address::{to_bech32, from_bech32}` with
+  HRP `cclerk` — encoded strings start with `cclerk1...`. Bech32m's
+  checksum catches single-character typos. New optional `bech32`
+  dep gated under the same `stealth-experimental` feature.
+- **CLI.** `cipherclerk account stealth-address <name>
+  --index <i>` publishes a Bech32m address from the holder's spend
+  authority; `cipherclerk shielded-send --to-address <cclerk1...>`
+  spends toward one. `--to-address` and `--to-ivk-pk` are mutually
+  exclusive flags on `shielded-send`. End-to-end smoke-tested
+  across two clerks: alice pays bob's stealth address, bob's
+  receive path (`shielded-receive`) is unchanged because ECDH
+  collapses to `r * pk_d` regardless of basepoint.
+- 16 tests across `stealth::tests` and `viewing_keys::tests`
+  (including Bech32m round-trips and HRP-mismatch rejection).
 - `docs/stealth.md` walks the construction line-by-line against
   the published Penumbra spec, the unlinkability argument, and the
   same implementation discipline as FMD.
+
+Only deferred extension is per-address `ck_d` (FMD-clue bundling
+into a Penumbra-shape 80-byte `Address`), gated on a compact
+32-byte `ClueKey` design first — today's `ClueKey` at 448 bytes
+would bloat the address past usefulness.
 
 EXPERIMENTAL — implementation is unaudited. The
 `stealth-experimental` feature flag stays as a structural reminder

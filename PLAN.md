@@ -15,9 +15,11 @@ load-bearing items:
    14 findings logged: 1 🔴 fixed, 4 🟡 (3 fixed, 1 deferred),
    9 🟢 documented as design choices or future-caller recommendations.
 2. ✅ **L3 stealth addresses (Ristretto-native).** Done —
-   `cipher_clerk::stealth` module behind `stealth-experimental`.
-   See `docs/stealth.md`. Phase-3 polish (Bech32m, per-address `ck_d`,
-   CLI) is incremental.
+   `cipher_clerk::stealth` module behind `stealth-experimental`,
+   Bech32m address encoding (`cclerk1...`), and end-to-end CLI flow
+   (`account stealth-address` + `shielded-send --to-address`). See
+   `docs/stealth.md`. Per-address `ck_d` (FMD-clue bundling for
+   80-byte Penumbra-shape addresses) is the only deferred extension.
 3. **First real-world consumer.** A VOS actor in a sibling repo will
    exercise the API. Crates.io publication waits until that consumer
    has validated the surface — no churn after publishing.
@@ -174,18 +176,21 @@ versions.
       at fixed precision. **Unaudited** — `fmd-experimental` feature
       flag stays as a structural reminder until external review. See
       `docs/fmd.md` for the full construction and discipline rules.
-- [x] **L3 stealth addresses (Ristretto-native).** ✅ Phases 1+2
+- [x] **L3 stealth addresses (Ristretto-native).** ✅ Phases 1+2+3
       shipped behind `stealth-experimental`: `Diversifier`,
       `DiversifierKey`, `Address` types + derivation following
       Penumbra's diversifier scheme line-by-line on Ristretto255.
       `EncryptedNoteEnvelope::seal_note_to_address(addr, ...)` uses
       the diversified basepoint `B_d` for the ephemeral keypair;
       receiver's `open_note(ivk)` is unchanged because ECDH collapses
-      to `r * pk_d` regardless of basepoint. 13 tests across module
-      and viewing_keys integration. EXPERIMENTAL — see
-      `docs/stealth.md`. Phase 3 deferred items: per-address
-      `ck_d` (FMD-clue bundling into 80-byte Penumbra-shape Address),
-      Bech32m human encoding, CLI subcommands.
+      to `r * pk_d` regardless of basepoint. Phase 3 added Bech32m
+      encoding (HRP `cclerk`, addresses look like `cclerk1...`) and
+      the CLI surface: `account stealth-address --index <i>` to
+      publish, `shielded-send --to-address <bech>` to spend toward.
+      End-to-end smoke-tested across two clerks. EXPERIMENTAL — see
+      `docs/stealth.md`. Only deferred extension: per-address `ck_d`
+      (FMD-clue bundling for 80-byte Penumbra-shape Address), which
+      requires a compact 32-byte ClueKey design first.
 - [—] **Cross-clerk shielded with multi-output notes.** *Local
       multi-output ✅ shipped:* `notes::seal_many(notes)` mints N
       notes from one transparent debit (single kernel transfer for
@@ -239,12 +244,13 @@ Lower-priority polish that makes the library more pleasant to adopt.
 
 **v0.5 status:** every item shipped or explicitly held back.
 
-## Self-audit (active)
+## Self-audit (closed)
 
-No external auditor engaged; doing a thorough internal review
-instead. Scope: every module that makes a privacy or soundness
-claim — kernel, crypto, viewing_keys, voucher, disclosure,
-settlement, notes, fmd, proof. For each, the audit asks:
+No external auditor engaged; ran a thorough internal review instead
+(see `docs/self-audit.md` for findings). Scope was every module that
+makes a privacy or soundness claim — kernel, crypto, viewing_keys,
+voucher, disclosure, settlement, notes, fmd, proof. For each, the
+audit asked:
 
 1. **Soundness invariants** — does every accept path require what it
    claims to require? Are there witness-shape bugs (length, range,
@@ -262,11 +268,13 @@ settlement, notes, fmd, proof. For each, the audit asks:
 
 Output: `docs/self-audit.md` with one section per module, findings
 ranked by severity (🔴 fix-before-deploy, 🟡 worth-fixing,
-🟢 informational), and any commits closing the 🔴/🟡 items.
+🟢 informational). 14 findings total: 1 🔴 fixed, 4 🟡 (3 fixed,
+1 deferred), 9 🟢 documented. No structural soundness flaws.
 
-Lift `fmd-experimental` only if the audit finds nothing structural
-in the FMD module. Strike the experimental marker on stealth
-addresses on the same condition once that ships.
+`fmd-experimental` and `stealth-experimental` flags stay on as
+structural reminders until external review or first-real-deployment
+self-validation concludes — internal audit was a precondition, not
+a substitute.
 
 ## Wishlist / deferred
 

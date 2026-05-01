@@ -1,11 +1,11 @@
 # Stealth addresses
 
-> **EXPERIMENTAL.** Phase 1. Behind the `stealth-experimental` cargo
-> feature. The scheme is a port of Penumbra's diversifier-based
-> stealth-address construction onto Ristretto255. The math is
-> published; the curve substitution preserves the security argument
-> because both groups are prime-order. The Rust port has **not** been
-> externally audited. Do not deploy with real value until reviewed.
+> **EXPERIMENTAL.** Behind the `stealth-experimental` cargo feature.
+> The scheme is a port of Penumbra's diversifier-based stealth-address
+> construction onto Ristretto255. The math is published; the curve
+> substitution preserves the security argument because both groups are
+> prime-order. The Rust port has **not** been externally audited. Do
+> not deploy with real value until reviewed.
 
 ## What stealth addresses give you
 
@@ -24,9 +24,11 @@ this completes the L3 privacy ladder:
 
 ## What's in scope
 
-Phase 1 ships **types and derivation only**. No envelope integration
-yet. Phase 2 wires `Address` into a stealth-tagged variant of
-`EncryptedNoteEnvelope` that uses `B_d` as the ephemeral basepoint.
+The full payee-anonymity surface is shipped: types, derivation,
+envelope integration via `seal_note_to_address`, Bech32m encoding,
+and CLI subcommands. The only deferred extension is per-address
+`ck_d` (FMD-clue bundling into a Penumbra-shape 80-byte address),
+which is gated on a compact 32-byte `ClueKey` design first.
 
 The module (`cipher_clerk::stealth`) exposes:
 
@@ -34,7 +36,7 @@ The module (`cipher_clerk::stealth`) exposes:
 |---|---|
 | `Diversifier` | Public 16-byte handle that distinguishes one stealth address from another. |
 | `DiversifierKey` | 32-byte symmetric secret. Holder uses this to deterministically derive diversifiers from indices. Drop zeroizes. |
-| `Address` | `(d, pk_d)` payment address. 48-byte wire encoding. |
+| `Address` | `(d, pk_d)` payment address. 48-byte wire encoding; Bech32m human form `cclerk1...` via `to_bech32` / `from_bech32`. |
 
 Operations:
 
@@ -108,8 +110,11 @@ random to anyone without `ivk`.
 Address = d (16 bytes) || pk_d (32 bytes) = 48 bytes
 ```
 
-Phase 2 extends to `(d, pk_d, ck_d)` where `ck_d` is an FMD clue
-key bound to the same diversifier (80 bytes total, matching Penumbra).
+Bech32m HRP is `cclerk` — encoded strings start with `cclerk1...`.
+Future extension: `(d, pk_d, ck_d)` where `ck_d` is an FMD clue key
+bound to the same diversifier (80 bytes total, matching Penumbra).
+Gated on a compact 32-byte `ClueKey` design — today's `ClueKey` is
+448 bytes (γ_max × 32 compressed Ristretto points).
 
 ### Sender ECDH
 
@@ -178,25 +183,30 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
    `stealth-experimental` feature flag stays as a structural
    reminder until reviewed.
 
-## What's not in phase 1
+## What's shipped (phases 1, 2, 3)
 
-- **Envelope integration.** No stealth-tagged
-  `EncryptedNoteEnvelope` yet. Phase 2 adds:
-  - `seal_to_address(address, value, blinding) -> envelope` using
-    `B_d` as the ephemeral basepoint.
-  - The recipient's `open_note(ivk)` already works for stealth-
-    sealed envelopes (decryption is diversifier-independent), so the
-    receive path doesn't change.
-- **CLI integration.** `cipherclerk account stealth-address
-  --index <i>` and `cipherclerk shielded-send --to-address
-  <addr-bech>` land in phase 3 alongside envelope integration.
-- ~~**Bech32m encoding.**~~ ✅ Shipped: `Address::to_bech32` /
-  `from_bech32` with HRP `cclerk` (encoded strings start with
-  `cclerk1...`). Bech32m's checksum catches single-character
-  typos.
+- ✅ **Phase 1: types and derivation.** `Diversifier`,
+  `DiversifierKey`, `Address`, `dk` derivation from `ivk`,
+  `diversify(index)`, `Diversifier::basepoint()`, `Address::new`.
+- ✅ **Phase 2: envelope integration.**
+  `EncryptedNoteEnvelope::seal_note_to_address` uses `B_d` as the
+  ephemeral basepoint; recipient's `open_note(ivk)` is unchanged
+  because ECDH collapses to `r * pk_d` regardless of basepoint
+  (one scan per recipient regardless of address count).
+- ✅ **Phase 3: human encoding + CLI.**
+  `Address::{to_bech32, from_bech32}` with HRP `cclerk` (encoded
+  strings start with `cclerk1...`). Bech32m's checksum catches
+  single-character typos. CLI: `cipherclerk account stealth-address
+  <name> --index <i>` to publish; `cipherclerk shielded-send
+  --to-address <cclerk1...>` to spend toward.
+
+## Deferred extensions
+
 - **`ck_d` (clue-key-per-address).** Each address could carry its
   own FMD clue key, letting the holder hand out per-address detection
-  keys. Phase 2 extends `Address` to include it.
+  keys for an 80-byte Penumbra-shape `Address`. Gated on a compact
+  32-byte `ClueKey` design first — today's `ClueKey` at 448 bytes
+  would bloat the address past usefulness.
 
 ## References
 
