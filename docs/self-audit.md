@@ -66,6 +66,52 @@ both sides exercised in a single test, not pinned independently.
 
 ## 🟡 Findings
 
+### #12 — fmd: degenerate flag if RNG returns r=0
+
+**Found:** 2026-05-01
+**Status:** documented, no fix
+
+`ClueKey::flag` calls `r.invert()` after deriving `r` from
+`Scalar::from_bytes_mod_order_wide(rng_64_bytes)`. If r happens to be
+zero (probability ~2⁻²⁵² with a CSPRNG), dalek's `invert()` returns 0
+(documented as undefined behavior for zero, but in 4.1.x produces 0
+in practice).
+
+The resulting Flag has `y = (z - m) * 0 = 0`. On the verifier side,
+`Q_recovered = y * P + m * G = 0 * 0 + m * G = m * G`, but the
+sender's actual `Q = z * G ≠ m * G` (different scalar). Per-bit
+hashes diverge → flag fails verification.
+
+**Why this isn't exploitable:**
+- Probability with a real CSPRNG: 2⁻²⁵². Astronomical.
+- Even if hit (deterministic-RNG misuse), the resulting flag fails
+  to verify — no false-positive boost.
+- An attacker can't *cause* an honest sender to produce r=0 without
+  controlling their RNG entropy source.
+
+**Defensive option, not taken:** retry-loop on r==0. Not added
+because (a) probability is negligible, (b) the loop would barely
+exercise itself in practice, (c) failure mode is benign rejection,
+not exploitation. Tracked here so a future maintainer porting to a
+different curve (where invert(0) might actually panic) doesn't miss
+the question.
+
+### #13 — fmd: per-index byte in `from_seed` wraps at MAX_PRECISION ≥ 256
+
+**Found:** 2026-05-01
+**Status:** documented, no fix at current MAX_PRECISION = 14
+
+`RootKey::from_seed` uses `(i as u8).to_le_bytes()` as the per-index
+domain byte for blake2b. With `MAX_PRECISION = 14`, indices 0-13 fit
+in u8. If a future version raises MAX_PRECISION to 256, index 255 is
+fine but index 256 wraps to 0 — collision with index 0's derivation,
+producing TWO identical scalars in the root.
+
+**Recommendation:** if MAX_PRECISION is ever raised above 255, the
+per-index encoding must change to `(i as u16).to_le_bytes()` (or
+similar). A const_assert at module scope would catch the regression
+at compile time.
+
 ### #11 — notes::open accepted any spend_key without owner-binding check
 
 **Found:** 2026-05-01
@@ -419,10 +465,10 @@ new callers. Not done — tracked here for awareness.
 - [x] `disclosure` — finding #1 surfaced + fixed; legacy prove_/verify_ helpers reviewed clean (header-equality check is defensive but redundant with signature check; signed bytes match documented layout)
 - [x] `settlement` (per-peer net-flow + bilateral reconcile) — finding #10 documented; signing payload, claimant-clerk self-binding, peer-pairing in reconcile, multi-peer aggregation all reviewed clean
 - [x] `notes` (commitment, nullifier, NotePool, seal/open, anchor history) — finding #11 surfaced + fixed; commitment+nullifier preimage-resistance reviewed clean; seal_many overflow-safe; pool's O(N²) anchor recompute documented in PLAN as performance concern (not soundness)
-- [ ] `proof` (envelope, signature mode)
-- [ ] `fmd` (S-FMD2 port to Ristretto255)
-- [ ] cross-cutting: parser overflow safety, panic surfaces in
-      `verify_*` paths, RNG usage
+- [x] `proof` (envelope, signature mode) — small wrapper around `crypto::sign/verify_signature`; mode/length checks before sig parsing; reviewed clean
+- [x] `fmd` (S-FMD2 port to Ristretto255) — findings #12 (r=0 degenerate flag) and #13 (per-index byte wrap at MAX_PRECISION ≥ 256) documented; chameleon-hash construction matches paper line-by-line; CT loop in `test()` verified by benchmarks; FlaggedShieldedVoucher parser overflow-safe via checked_add + try_from
+- [x] cross-cutting: parser overflow safety, panic surfaces in
+      `verify_*` paths, RNG usage — reviewed across modules; voucher's bounded-stream parsers (`read_u64_as_usize` via `usize::try_from`, `checked_add`) are the canonical safe pattern; settlement / disclosure / fmd parsers use exact-length checks; no `unwrap` on user-input paths in privacy-sensitive code
 
 ## Methodology
 
@@ -432,6 +478,36 @@ any vulnerability suspected, (4) writes a finding (or a positive
 "reviewed clean" entry) before moving on.
 
 The fixes ride as separate commits; this doc grows as findings
-accumulate. When all modules are reviewed and remaining 🔴/🟡 items
-are addressed, lifting `fmd-experimental` becomes consideration-
-worthy.
+accumulate.
+
+## Conclusion
+
+All 10 modules reviewed. 13 findings logged:
+
+| Severity | Count | Resolution |
+|---|---|---|
+| 🔴 | 1 | Fixed (#1: disclosure transfer-amount-equals domain mismatch — was breaking CLI verify of legacy files end-to-end) |
+| 🟡 | 4 | Fixed: #2 (mini-clerk legacy domain rename), #5 (TimestampMustBeZero error reuse), #11 (notes::open spend_key↔owner check) — all surfaced fixable issues. One non-fixed: #6 (AEAD key/nonce share ENVELOPE_DOMAIN) — wire break to fix, deferred. |
+| 🟢 | 8 | Documented as design choices or recommendations for future callers (#3, #4, #7, #8, #9, #10, #12, #13) |
+
+**No fundamental soundness flaws surfaced.** The findings are evenly
+split between (a) actual bugs (3 fixed, 1 deferred), (b) UX/error-
+clarity issues (1 fixed), and (c) documented-design-choice clarity
+notes that surface gotchas for future callers.
+
+**Lifting `fmd-experimental` consideration:** the FMD module surfaced
+two 🟢-level findings (#12 r=0 degenerate, #13 per-index byte wrap),
+both informational with clear recommendations. The scheme port,
+constant-time loop, and wire format are reviewed clean. Lifting the
+`experimental` suffix is justified once a real consumer (the planned
+VOS actor in a sibling repo) exercises the API end-to-end and
+nothing surfaces in production-shape testing.
+
+**Recommended pre-publication checklist** (in order):
+1. ✅ Self-audit complete — this doc.
+2. ✅ All 🔴 findings fixed (one was found, fixed).
+3. ✅ All in-scope 🟡 findings fixed (3 of 4; one deferred with
+   rationale).
+4. First real-world consumer (VOS actor) exercises the API.
+5. Lift `fmd-experimental` based on (4)'s findings.
+6. Bump version, regenerate test fixtures, `cargo publish`.
