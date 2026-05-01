@@ -344,7 +344,7 @@ and skip the inner-proof verify are accepting the outer signature as
 the entire trust check — fine when issuer is trusted, weaker than
 the inner-proof construction's intent.
 
-Documented in `docs/proofs.md`. Worth re-emphasizing in
+Documented in `docs/src/reference/proofs.md`. Worth re-emphasizing in
 `docs/voucher` if/when a `voucher` doc lands.
 
 ### #6 — viewing_keys: AEAD key/nonce derivation share the ENVELOPE_DOMAIN tag
@@ -453,8 +453,8 @@ matching every other tag in the codebase.
 existing signature byte and every existing Pedersen commit byte
 changes. Acceptable because cipher-clerk hasn't published yet.
 
-**Bonus sweep:** the docs (`docs/privacy-levels.md`,
-`docs/privacy-flows.md`, `docs/zkvm-integration.md`) had 19+ prose
+**Bonus sweep:** the docs
+`docs/src/reference/privacy-flows.md`, `docs/src/reference/zkvm-integration.md`) had 19+ prose
 references to "mini-clerk." Renamed to "cipher-clerk" via sed.
 
 **Discovery method:** enumerated every `b"cipher-clerk/..."` and

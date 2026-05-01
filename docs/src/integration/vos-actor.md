@@ -6,7 +6,7 @@ immutable snapshot of state, processes a batch of events, and
 returns a delta the parent applies in its accumulate phase.
 
 > The wire-level integration spec lives in
-> [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/vos-integration.md).
+> [`docs/src/reference/vos-integration.md`](../reference/vos-integration.md).
 > This chapter is the conceptual overview.
 
 ## The two phases

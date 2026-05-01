@@ -49,8 +49,8 @@ library compiles cleanly with any subset of features enabled.
 - A cryptography reference. We point at published constructions
   (Pedersen commitments, Schnorr-on-Ristretto, FMD2, Penumbra's
   diversifier scheme) and rely on them. The detailed math lives in
-  [`docs/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/fmd.md)
-  and [`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md).
+  [`docs/src/reference/fmd.md`](../reference/fmd.md)
+  and [`docs/src/reference/stealth.md`](../reference/stealth.md).
 - A deployment guide. Production deployments need their own
   threat-model review, audited storage layer, and host integration
   decisions that fall outside the library's scope.

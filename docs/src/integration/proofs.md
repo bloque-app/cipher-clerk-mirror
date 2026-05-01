@@ -6,7 +6,7 @@ verifiers route the proof bytes through whichever backend the
 deployment picked.
 
 > The full pattern lives in
-> [`docs/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/proofs.md).
+> [`docs/src/reference/proofs.md`](../reference/proofs.md).
 > This chapter is the integrator-facing summary.
 
 ## The proof envelope

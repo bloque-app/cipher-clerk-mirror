@@ -8,7 +8,7 @@
 //! beyond that, so the curve substitution is a parameterization. The
 //! implementation has **not** been externally audited.
 //!
-//! See `docs/stealth.md` for the full construction with line-by-line
+//! See `docs/src/reference/stealth.md` for the full construction with line-by-line
 //! mapping to the published Penumbra spec.
 //!
 //! ## What stealth addresses give you

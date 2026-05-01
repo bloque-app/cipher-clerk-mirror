@@ -7,7 +7,7 @@
 //! snapshot is passed as `&S: LedgerState` (immutable reference;
 //! `put_*` methods take `&mut self`, so they're unreachable).
 //!
-//! See `docs/vos-integration.md` for the full lifecycle.
+//! See `docs/src/reference/vos-integration.md` for the full lifecycle.
 //!
 //! ## Usage shape
 //!

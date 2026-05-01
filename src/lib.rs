@@ -72,16 +72,16 @@
 //!
 //! ## Documentation
 //!
-//! - [`docs/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/proofs.md)
+//! - [`docs/src/reference/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/proofs.md)
 //!   — proof envelope and per-circuit `Public`/`Secret`/`check`
 //!   pattern.
-//! - [`docs/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/fmd.md)
+//! - [`docs/src/reference/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/fmd.md)
 //!   — FMD construction (standard + compact).
-//! - [`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md)
+//! - [`docs/src/reference/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/stealth.md)
 //!   — stealth-address construction.
-//! - [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/vos-integration.md)
+//! - [`docs/src/reference/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/vos-integration.md)
 //!   — host bridge / VOS-actor integration.
-//! - [`docs/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/self-audit.md)
+//! - [`docs/src/reference/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/self-audit.md)
 //!   — internal-audit findings (no external auditor engaged yet).
 
 #![no_std]

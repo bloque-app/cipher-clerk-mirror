@@ -65,9 +65,8 @@ Every privacy module ships a `proof` submodule with the trait-light
 
 These live outside the book at `docs/`:
 
-- [`docs/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/proofs.md) — proof envelope and per-circuit shape.
-- [`docs/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/fmd.md) — FMD construction (standard + compact).
-- [`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md) — stealth-address construction.
-- [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/vos-integration.md) — VOS actor wire-level spec.
-- [`docs/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/self-audit.md) — internal audit findings.
-- [`docs/privacy-flows.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/privacy-flows.md), [`docs/privacy-levels.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/privacy-levels.md), [`docs/zkvm-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/zkvm-integration.md) — design notes.
+- [`docs/src/reference/proofs.md`](../reference/proofs.md) — proof envelope and per-circuit shape.
+- [`docs/src/reference/fmd.md`](../reference/fmd.md) — FMD construction (standard + compact).
+- [`docs/src/reference/stealth.md`](../reference/stealth.md) — stealth-address construction.
+- [`docs/src/reference/vos-integration.md`](../reference/vos-integration.md) — VOS actor wire-level spec.
+- [`docs/src/reference/self-audit.md`](../reference/self-audit.md) — internal audit findings.

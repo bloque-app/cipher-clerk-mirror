@@ -124,7 +124,7 @@ pub trait LedgerState {
 /// reads, root recomputation) inside refine. The refine path that
 /// produces a state-delta to ship back to the parent's accumulate
 /// will land in v0.2 alongside the zkVM integration — see
-/// [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/master/docs/vos-integration.md).
+/// [`docs/src/reference/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/master/docs/src/reference/vos-integration.md).
 pub struct SnapshotLedger<'a, L: LedgerState + ?Sized> {
     inner: &'a L,
 }

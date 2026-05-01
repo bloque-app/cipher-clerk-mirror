@@ -182,7 +182,7 @@ giving out specific `(d, index)` pairs without revealing `dk`.
 
 ## Implementation discipline
 
-Same rules as the FMD port (recorded in `docs/fmd.md`):
+Same rules as the FMD port (recorded in `docs/src/reference/fmd.md`):
 
 1. **Match the published spec line by line.** Every step in this
    doc corresponds to a specific block in `src/stealth.rs`.

@@ -7,7 +7,7 @@
 //! uses prime-order properties. **The implementation has not been
 //! externally audited.** Do not deploy with real value until reviewed.
 //!
-//! See `docs/fmd.md` for the full construction, line-by-line mapping
+//! See `docs/src/reference/fmd.md` for the full construction, line-by-line mapping
 //! to the paper, and the implementation-discipline rules.
 //!
 //! ## Scheme: S-FMD2

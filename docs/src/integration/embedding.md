@@ -96,7 +96,7 @@ parent VOS actor then calls `delta.apply(&mut state, &mut oracle)`
 to fold the changes into shared state during the accumulate phase.
 
 See [VOS actor pattern](vos-actor.md) for the full lifecycle and
-[`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/vos-integration.md)
+[`docs/src/reference/vos-integration.md`](../reference/vos-integration.md)
 for the wire-level integration spec.
 
 ## Feature flags recap

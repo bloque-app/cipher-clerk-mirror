@@ -5,7 +5,7 @@ the recipient (or a delegated scanner the recipient explicitly
 authorizes).
 
 **Feature:** `fmd-experimental`. **Unaudited port** — see
-[`docs/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/fmd.md)
+[`docs/src/reference/fmd.md`](../reference/fmd.md)
 for the construction and audit notes.
 
 ## The problem L3 metadata solves
@@ -127,7 +127,7 @@ key learning anything beyond the per-precision FP rate.
 
 **Unaudited.** The implementation is a Ristretto-port of
 `penumbra-zone/decaf377-fmd`. Construction matches line-by-line
-([`docs/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/self-audit.md)
+([`docs/src/reference/self-audit.md`](../reference/self-audit.md)
 findings #15–#17 cover the deltas). The `fmd-experimental` flag
 stays on until external review.
 

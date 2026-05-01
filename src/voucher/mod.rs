@@ -43,7 +43,7 @@
 //! between privacy levels is *what produces the proof inside C1*; the
 //! wire shape stays put.
 //!
-//! See `docs/privacy-flows.md` for the full cross-clerk sequence.
+//! See `docs/src/reference/privacy-flows.md` for the full cross-clerk sequence.
 
 use alloc::vec::Vec;
 

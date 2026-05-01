@@ -11,11 +11,11 @@ Done* (concrete bar). For shipped work see
 The library is in a coherent shippable state. The remaining
 load-bearing items:
 
-1. ✅ **Self-audit.** Done — `docs/self-audit.md` covers every module.
+1. ✅ **Self-audit.** Done — `docs/src/reference/self-audit.md` covers every module.
    14 findings logged: 1 🔴 fixed, 4 🟡 (3 fixed, 1 deferred),
    9 🟢 documented as design choices or future-caller recommendations.
 2. ✅ **L3 stealth addresses (Ristretto-native).** Phases 1+2+3 shipped
-   behind `stealth-experimental`. See `docs/stealth.md`.
+   behind `stealth-experimental`. See `docs/src/reference/stealth.md`.
 3. ✅ **Compact 32-byte ClueKey + 80-byte Penumbra-shape Address.**
    Done — see milestone v0.6 below. `fmd::compact` ships the
    BIP32-HKD construction; `stealth::Address` carries `ck_d`.
@@ -36,8 +36,8 @@ signing baseline. The choice of *prover* is the user's — they wire
 their preferred privacy-preserving runtime (Stwo, Risc0, SP1, …) by
 calling each circuit's `check(public, secret)` inside the runtime
 and sealing the resulting bytes into a `Proof { mode: External, ...
-}`. See [`docs/proofs.md`](docs/proofs.md) and
-[`docs/vos-integration.md`](docs/vos-integration.md).
+}`. See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) and
+[`docs/src/reference/vos-integration.md`](docs/src/reference/vos-integration.md).
 
 **Outcome:** every wire-format record has a typed proof shape and a
 ready-to-extend `check`. An honest clerk runs it through any backend;
@@ -49,7 +49,7 @@ just signature presence.
 - [x] **Trait-light proof API.** ✅ Shipped: `cipher_clerk::proof`
       with `Proof { mode, bytes }`, `Mode { Signature, External }`,
       `ProofError`, and `proof::signature::{sign, verify}` baseline.
-      `HasProofBackend` removed. See `docs/proofs.md`.
+      `HasProofBackend` removed. See `docs/src/reference/proofs.md`.
 - [x] **Per-circuit `Public`/`Secret`/`check`/`public_bytes` modules.**
       ✅ Shipped: `voucher::proof`, `settlement::proof`, `notes::proof`,
       `disclosure::proof` (with four sub-modules — `balance_at_least`,
@@ -174,7 +174,7 @@ versions.
       validation, criterion timing benchmarks confirming CT property
       at fixed precision. **Unaudited** — `fmd-experimental` feature
       flag stays as a structural reminder until external review. See
-      `docs/fmd.md` for the full construction and discipline rules.
+      `docs/src/reference/fmd.md` for the full construction and discipline rules.
 - [x] **L3 stealth addresses (Ristretto-native).** ✅ Phases 1+2+3
       shipped behind `stealth-experimental`: `Diversifier`,
       `DiversifierKey`, `Address` types + derivation following
@@ -187,7 +187,7 @@ versions.
       the CLI surface: `account stealth-address --index <i>` to
       publish, `shielded-send --to-address <bech>` to spend toward.
       End-to-end smoke-tested across two clerks. EXPERIMENTAL — see
-      `docs/stealth.md`. Only deferred extension: per-address `ck_d`
+      `docs/src/reference/stealth.md`. Only deferred extension: per-address `ck_d`
       (FMD-clue bundling for 80-byte Penumbra-shape Address), which
       requires a compact 32-byte ClueKey design first.
 - [—] **Cross-clerk shielded with multi-output notes.** *Local
@@ -291,7 +291,7 @@ for the full L3 ladder — payment target (`pk_d`) AND FMD clue
       divergence, end-to-end flag/detect, malformed-ck_d rejection),
       2 in `fmd::voucher::tests` (compact constructor + wire).
 - [x] **Docs.** Module docs in `src/fmd/compact.rs` carry the
-      construction; `docs/fmd.md` and `docs/stealth.md` updated to
+      construction; `docs/src/reference/fmd.md` and `docs/src/reference/stealth.md` updated to
       reflect the 80-byte Address and ck_d bundling.
 
 **v0.6 closed.** Internal-audit-equivalent test surface in place,
@@ -316,7 +316,7 @@ follow-up `--fmd-precision` flag on `shielded-send`.
 ## Self-audit (closed)
 
 No external auditor engaged; ran a thorough internal review instead
-(see `docs/self-audit.md` for findings). Scope was every module that
+(see `docs/src/reference/self-audit.md` for findings). Scope was every module that
 makes a privacy or soundness claim — kernel, crypto, viewing_keys,
 voucher, disclosure, settlement, notes, fmd, proof. For each, the
 audit asked:
@@ -335,7 +335,7 @@ audit asked:
 5. **Trusting trust** — what does each `verify_*` actually verify?
    Where does signature presence stand in for cryptographic check?
 
-Output: `docs/self-audit.md` with one section per module, findings
+Output: `docs/src/reference/self-audit.md` with one section per module, findings
 ranked by severity (🔴 fix-before-deploy, 🟡 worth-fixing,
 🟢 informational). 14 findings total: 1 🔴 fixed, 4 🟡 (3 fixed,
 1 deferred), 9 🟢 documented. No structural soundness flaws.

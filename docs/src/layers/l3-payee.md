@@ -7,7 +7,7 @@ without the FVK.
 **Feature:** `stealth-experimental` (depends on `viewing-keys`).
 Bundles `fmd-experimental` for the per-address clue key.
 **Unaudited port** — see
-[`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md).
+[`docs/src/reference/stealth.md`](../reference/stealth.md).
 
 ## What stealth addresses give you
 
@@ -144,9 +144,9 @@ addresses learning anything about Bob's other addresses.
 
 **Unaudited.** Construction is a Ristretto-port of Penumbra's
 diversifier scheme + their `decaf377-fmd2` compact form. See
-[`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md)
+[`docs/src/reference/stealth.md`](../reference/stealth.md)
 for the line-by-line spec mapping and
-[`docs/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/self-audit.md)
+[`docs/src/reference/self-audit.md`](../reference/self-audit.md)
 for findings.
 
 The `stealth-experimental` flag stays on until external review or a

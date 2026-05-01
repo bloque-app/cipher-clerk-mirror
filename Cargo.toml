@@ -29,7 +29,6 @@ shadow = []
 # upcoming API surface is visible in `cargo doc` and so consumers can wire
 # them into their feature graph today.
 #
-# See docs/privacy-levels.md for the full ladder.
 
 # Per-account viewing keys (cross-cutting; needed at L1+). Pulls
 # in chacha20poly1305 for the envelope AEAD.
@@ -45,14 +44,14 @@ settlement = ["voucher"]
 notes = ["viewing-keys"]
 # Fuzzy Message Detection (Phase 1, scheme port of Beck/Len/Miers/Green
 # FMD2 to Ristretto255). EXPERIMENTAL: implementation has not been
-# externally audited; see docs/fmd.md for the construction and the
+# externally audited; see docs/src/reference/fmd.md for the construction and the
 # discipline rules. Do NOT deploy with real value until reviewed.
 # Behind a separate feature flag from `viewing-keys` so it can't be
 # accidentally enabled.
 fmd-experimental = ["signing", "dep:subtle"]
 # L3 stealth addresses (Phase 1, Ristretto-native port of Penumbra's
 # diversifier scheme). EXPERIMENTAL: implementation has not been
-# externally audited; see docs/stealth.md for the construction and
+# externally audited; see docs/src/reference/stealth.md for the construction and
 # the discipline rules. Do NOT deploy with real value until reviewed.
 stealth-experimental = ["signing", "viewing-keys", "dep:bech32"]
 # Umbrella turning on every roadmap module at once.

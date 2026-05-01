@@ -200,7 +200,7 @@ The `fmd-experimental` feature gates a complete Ristretto port of the
 Beck/Len/Miers/Green Fuzzy Message Detection scheme (the variant
 Penumbra ships as `decaf377-fmd`). Lets a recipient hand a detection
 key to a remote scanner, who prefilters at FP rate `2^-γ` without
-seeing message bodies. See `docs/fmd.md` for the full construction,
+seeing message bodies. See `docs/src/reference/fmd.md` for the full construction,
 paper-line-by-code-line mapping, and discipline rules.
 
 Module: `cipher_clerk::fmd`.
@@ -260,7 +260,7 @@ gated on external review.
   test loop via `subtle::Choice` accumulation.
 - 10 unit tests including statistical FP-rate validation
   (K=500 unrelated keys, ≤15 hits accepted).
-- **`docs/fmd.md`** — full construction with a paper-line-by-code-line
+- **`docs/src/reference/fmd.md`** — full construction with a paper-line-by-code-line
   mapping, security argument, implementation discipline, and a
   ledger of what's deferred to phase 2 (variable precision, behavioral
   oracle vs. Penumbra, envelope integration, CLI).
@@ -307,7 +307,7 @@ can't accidentally enable FMD without explicitly opting in.
   collapses to `r * pk_d` regardless of basepoint.
 - 16 tests across `stealth::tests` and `viewing_keys::tests`
   (including Bech32m round-trips and HRP-mismatch rejection).
-- `docs/stealth.md` walks the construction line-by-line against
+- `docs/src/reference/stealth.md` walks the construction line-by-line against
   the published Penumbra spec, the unlinkability argument, and the
   same implementation discipline as FMD.
 
@@ -322,7 +322,7 @@ until external review or first-real-deployment self-validation.
 
 ### Added — self-audit pass
 
-- **`docs/self-audit.md`** — internal review of every privacy- or
+- **`docs/src/reference/self-audit.md`** — internal review of every privacy- or
   soundness-claiming module. 14 findings logged: 1 🔴 fixed, 4 🟡
   (3 fixed, 1 deferred), 9 🟢 documented as design choices or
   future-caller recommendations. No fundamental soundness flaws
@@ -519,7 +519,7 @@ longer round-trip through `from_bytes`.
   formats unchanged.
 - **`viewing_keys::SpendKey: Clone`** — minor side-effect of moving
   `SpendKey` by value into `notes::proof::SpentInput`.
-- **`docs/proofs.md`** — accessible (no zk vocabulary) walkthrough of
+- **`docs/src/reference/proofs.md`** — accessible (no zk vocabulary) walkthrough of
   the public/secret/check/mode model with adapter snippets for both
   signature and external modes; lists all four circuits as shipped.
 
@@ -547,7 +547,7 @@ longer round-trip through `from_bytes`.
   Catches host bugs in VOS-style refine-phase sub-actors that
   should not mutate shared state. Re-exported from prelude. 3
   unit tests.
-- **`docs/vos-integration.md`** — parent-agent / sub-actor
+- **`docs/src/reference/vos-integration.md`** — parent-agent / sub-actor
   lifecycle, what VOS must guarantee (read-only snapshots,
   deterministic timestamps, witness replay, cross-actor
   atomicity, state-root binding, per-actor keys, settlement

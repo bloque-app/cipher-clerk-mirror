@@ -31,7 +31,7 @@
 //!    those bytes against [`public_bytes`](crate::voucher::proof::public_bytes).
 //!    The secret stays private.
 //!
-//! See `docs/proofs.md` for an integration walkthrough.
+//! See `docs/src/reference/proofs.md` for an integration walkthrough.
 
 use alloc::vec::Vec;
 
