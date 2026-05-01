@@ -33,8 +33,11 @@
 //!   with `d` can compute `B_d`.
 //! - **Transmission key** `pk_d = ivk * B_d`. Bound to the holder's
 //!   `IncomingViewingKey` and the diversifier.
-//! - **Address** = `(d, pk_d)` (48 bytes). Phase 2 extends to
-//!   `(d, pk_d, ck_d)` for FMD-clue-key bundling.
+//! - **Per-address FMD secret** `dtk_d` derived as
+//!   `scalar_from_wide(blake2b_512(domain, [ivk_bytes, d]))`. Public
+//!   form `ck_d = [dtk_d] · B`.
+//! - **Address** = `(d, pk_d, ck_d)` (80 bytes, matching Penumbra's
+//!   payment-address shape).
 //!
 //! ## Why decryption is diversifier-independent
 //!
@@ -52,17 +55,22 @@
 //! stealth addresses scale (one scan per recipient regardless of
 //! address count).
 //!
-//! ## What's in phase 1
+//! ## What ships
 //!
-//! Types, derivation, wire format. No envelope integration — that's
-//! phase 2 (a stealth-tagged variant of `EncryptedNoteEnvelope`
-//! using `B_d` as the ephemeral basepoint).
+//! Phases 1+2+3 + ck_d bundling. Types, derivation, 80-byte wire
+//! format, Bech32m human encoding (HRP `cclerk`), full envelope
+//! integration via [`crate::viewing_keys::EncryptedNoteEnvelope::seal_note_to_address`],
+//! per-address FMD detection via
+//! [`crate::viewing_keys::IncomingViewingKey::compact_fmd_secret`],
+//! and CLI flow (`account stealth-address`, `shielded-send
+//! --to-address`).
 
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::RngCore;
 
 use crate::crypto::{blake2b_256, blake2b_512, AuthKey};
+use crate::fmd::CompactClueKey;
 use crate::viewing_keys::{IncomingViewingKey, SecretMaterial};
 
 /// Domain tag for diversifier derivation (`(dk, i) → d`).
@@ -76,8 +84,9 @@ const BASEPOINT_DOMAIN: &[u8] = b"cipher-clerk/stealth/basepoint/v1";
 const DK_FROM_FVK_DOMAIN: &[u8] = b"cipher-clerk/stealth/dk-derive/v1";
 
 /// Wire size of [`Address`]: 16-byte diversifier + 32-byte
-/// transmission key.
-pub const ADDRESS_BYTES: usize = 16 + 32;
+/// transmission key + 32-byte compact clue key. Matches Penumbra's
+/// 80-byte payment-address shape.
+pub const ADDRESS_BYTES: usize = 16 + 32 + 32;
 
 /// 16-byte diversifier — the public handle that distinguishes one
 /// stealth address from another. Two addresses with different
@@ -156,16 +165,25 @@ impl DiversifierKey {
     }
 }
 
-/// A stealth payment address: `(d, pk_d)`. 48 bytes on the wire.
+/// A stealth payment address: `(d, pk_d, ck_d)`. 80 bytes on the wire,
+/// matching Penumbra's payment-address shape.
 ///
-/// `pk_d = ivk * B_d` binds the address to the holder's
-/// [`IncomingViewingKey`] and the diversifier. An observer with neither
-/// `ivk` nor `dk` cannot tell which addresses belong to the same
-/// holder.
+/// - `pk_d = ivk * B_d` binds the address to the holder's
+///   [`IncomingViewingKey`] and the diversifier (payment target).
+/// - `ck_d = [dtk_d] * B` is the per-address compact FMD clue key
+///   (metadata-privacy target). `dtk_d` is derived as
+///   `scalar_from_wide(blake2b_512(domain, [ivk_bytes, d]))` — bound
+///   to both ivk and the diversifier.
+///
+/// An observer with neither `ivk` nor `dk` cannot tell which addresses
+/// belong to the same holder. The bundled `ck_d` lets a sender flag
+/// the message for FMD prefiltering in one shot, without any
+/// out-of-band coordination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
     pub d: Diversifier,
     pub pk_d: AuthKey,
+    pub ck_d: CompactClueKey,
 }
 
 impl Address {
@@ -175,32 +193,41 @@ impl Address {
     /// 1. `d = dk.diversify(index)`.
     /// 2. `B_d = d.basepoint()`.
     /// 3. `pk_d = (ivk.scalar * B_d).compress()`.
+    /// 4. `dtk_d = scalar_from_wide(blake2b_512(dtk-d-domain,
+    ///    [ivk.to_bytes(), d.0]))`; `ck_d = [dtk_d] * B`.
     pub fn new(ivk: &IncomingViewingKey, dk: &DiversifierKey, index: u32) -> Self {
         let d = dk.diversify(index);
         let b_d = d.basepoint();
         let pk_d_point = ivk.scalar * b_d;
         let pk_d = AuthKey(pk_d_point.compress().to_bytes());
-        Self { d, pk_d }
+        let ck_d = ivk.compact_fmd_secret(&d).clue_key();
+        Self { d, pk_d, ck_d }
     }
 
-    /// Canonical wire bytes: `d (16) || pk_d (32)`.
+    /// Canonical wire bytes: `d (16) || pk_d (32) || ck_d (32)`.
     pub fn to_bytes(&self) -> [u8; ADDRESS_BYTES] {
         let mut out = [0u8; ADDRESS_BYTES];
         out[..16].copy_from_slice(&self.d.0);
-        out[16..].copy_from_slice(&self.pk_d.0);
+        out[16..48].copy_from_slice(&self.pk_d.0);
+        out[48..80].copy_from_slice(&self.ck_d.to_bytes());
         out
     }
 
-    /// Parse from canonical wire bytes.
-    pub fn from_bytes(bytes: &[u8; ADDRESS_BYTES]) -> Self {
+    /// Parse from canonical wire bytes. Returns `None` if `ck_d` does
+    /// not decompress (the `pk_d` field is checked at use-time).
+    pub fn from_bytes(bytes: &[u8; ADDRESS_BYTES]) -> Option<Self> {
         let mut d = [0u8; 16];
         d.copy_from_slice(&bytes[..16]);
         let mut pk = [0u8; 32];
-        pk.copy_from_slice(&bytes[16..]);
-        Self {
+        pk.copy_from_slice(&bytes[16..48]);
+        let mut ck = [0u8; 32];
+        ck.copy_from_slice(&bytes[48..80]);
+        let ck_d = CompactClueKey::from_bytes(&ck)?;
+        Some(Self {
             d: Diversifier(d),
             pk_d: AuthKey(pk),
-        }
+            ck_d,
+        })
     }
 
     /// Recover the diversified basepoint `B_d` (convenience for
@@ -211,7 +238,7 @@ impl Address {
 
     /// Human-readable address encoding via Bech32m. The HRP (human-
     /// readable prefix) is `cclerk1` so encoded strings always start
-    /// with `cclerk1...`. Wraps the 48 raw bytes — same data, just
+    /// with `cclerk1...`. Wraps the 80 raw bytes — same data, just
     /// a checksummed string for human handoff.
     ///
     /// Bech32m's checksum catches single-character typos with
@@ -220,11 +247,12 @@ impl Address {
         use bech32::{Bech32m, Hrp};
         let hrp = Hrp::parse(ADDRESS_HRP).expect("static HRP is valid");
         bech32::encode::<Bech32m>(hrp, &self.to_bytes())
-            .expect("48-byte payload always encodes")
+            .expect("80-byte payload always encodes")
     }
 
     /// Decode a Bech32m-encoded address string. Returns `None` on
-    /// HRP mismatch, checksum failure, or wrong payload length.
+    /// HRP mismatch, checksum failure, wrong payload length, or
+    /// non-canonical `ck_d`.
     pub fn from_bech32(s: &str) -> Option<Self> {
         let (hrp, data) = bech32::decode(s).ok()?;
         if hrp.as_str() != ADDRESS_HRP {
@@ -235,7 +263,7 @@ impl Address {
         }
         let mut buf = [0u8; ADDRESS_BYTES];
         buf.copy_from_slice(&data);
-        Some(Self::from_bytes(&buf))
+        Self::from_bytes(&buf)
     }
 }
 
@@ -344,8 +372,84 @@ mod tests {
         let addr = Address::new(&ivk, &dk, 42);
         let bytes = addr.to_bytes();
         assert_eq!(bytes.len(), ADDRESS_BYTES);
-        let parsed = Address::from_bytes(&bytes);
+        let parsed = Address::from_bytes(&bytes).expect("round-trip");
         assert_eq!(parsed, addr);
+    }
+
+    #[test]
+    fn from_bytes_rejects_non_canonical_ck_d() {
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 0);
+        let mut bytes = addr.to_bytes();
+        // Smash ck_d into a non-canonical Ristretto encoding.
+        for b in &mut bytes[48..80] {
+            *b = 0xff;
+        }
+        assert!(Address::from_bytes(&bytes).is_none());
+    }
+
+    #[test]
+    fn ck_d_matches_compact_fmd_secret() {
+        // Address bundles ck_d = [dtk_d] · B; the holder, given ivk + d,
+        // can independently recompute the matching compact secret. The
+        // address's ck_d must equal that secret's clue_key().
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        for index in [0u32, 1, 42, u32::MAX] {
+            let addr = Address::new(&ivk, &dk, index);
+            let secret = ivk.compact_fmd_secret(&addr.d);
+            assert_eq!(addr.ck_d, secret.clue_key(), "mismatch at index {index}");
+        }
+    }
+
+    #[test]
+    fn ck_d_diverges_per_address() {
+        // Two addresses from the same holder MUST have different ck_d
+        // (otherwise FMD detection would link them).
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let a = Address::new(&ivk, &dk, 0);
+        let b = Address::new(&ivk, &dk, 1);
+        assert_ne!(a.ck_d, b.ck_d);
+    }
+
+    #[test]
+    fn end_to_end_flag_and_detect_via_address() {
+        // Sender flags using the address's bundled ck_d; receiver
+        // tests using the holder-derived dtk_d at chosen precision.
+        use crate::fmd::Precision;
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 7);
+
+        let sender_ck = addr.ck_d;
+        let prec = Precision::new(8).unwrap();
+        let flag = sender_ck.flag(prec, &mut rng()).expect("ck_d decompresses");
+
+        // Holder recovers the matching detection capability.
+        let secret = ivk.compact_fmd_secret(&addr.d);
+        let dk_compact = secret.detection_key(prec);
+        assert!(dk_compact.test(&flag));
+
+        // A different holder's detection key does NOT match (modulo FP).
+        let sk_other = SpendKey::generate();
+        let ivk_other = sk_other.incoming_viewing_key();
+        let other_secret = ivk_other.compact_fmd_secret(&addr.d);
+        let other_dk = other_secret.detection_key(prec);
+        // 1/256 FP per single trial; 50 trials gives a tail bound.
+        let mut accepted = 0usize;
+        for _ in 0..50 {
+            let f = sender_ck.flag(prec, &mut rng()).unwrap();
+            if other_dk.test(&f) {
+                accepted += 1;
+            }
+        }
+        assert!(accepted <= 3, "wrong-holder accepted {accepted}/50 flags");
     }
 
     #[test]

@@ -176,6 +176,32 @@ impl IncomingViewingKey {
             .into_option()
             .map(|scalar| Self { scalar })
     }
+
+    /// Per-address compact FMD secret. Derives `dtk_d` from the
+    /// holder's `ivk` and the public diversifier `d`, matching
+    /// Penumbra's `payment_address` flow:
+    ///
+    /// `dtk_d = scalar_from_wide(blake2b_512(domain, [ivk_bytes,
+    /// d.0]))`
+    ///
+    /// The result is the FMD detection scalar bound to one stealth
+    /// address. Its public form is the address's `ck_d`, bundled into
+    /// the 80-byte payment address. The holder uses `dtk_d` to scan
+    /// flags for that specific address; revealing `dtk_d` to a remote
+    /// scanner gives detection authority for that address only,
+    /// without revealing `ivk` or other addresses' detection keys.
+    #[cfg(all(feature = "fmd-experimental", feature = "stealth-experimental"))]
+    pub fn compact_fmd_secret(
+        &self,
+        d: &crate::stealth::Diversifier,
+    ) -> crate::fmd::CompactSecretKey {
+        let wide = blake2b_512(
+            b"cipher-clerk/fmd2/dtk-d/v1",
+            &[&self.scalar.to_bytes(), &d.0],
+        );
+        let dtk = Scalar::from_bytes_mod_order_wide(&wide);
+        crate::fmd::CompactSecretKey::from_scalar(dtk)
+    }
 }
 
 impl OutgoingViewingKey {
