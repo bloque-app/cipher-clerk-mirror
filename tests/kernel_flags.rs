@@ -226,5 +226,7 @@ fn imported_with_zero_timestamp_is_rejected() {
         TransferFlags::IMPORTED, 0, &mut w,
     );
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
-    assert_eq!(r[0].status, EventStatus::TimestampMustBeZero);
+    // Audit fix #5: error reflects the actual condition (IMPORTED
+    // requires nonzero timestamp), not the misleading "must be zero".
+    assert_eq!(r[0].status, EventStatus::ImportedTimestampMustBeNonzero);
 }

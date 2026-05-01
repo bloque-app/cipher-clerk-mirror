@@ -73,6 +73,7 @@ pub enum EventStatus {
     // ----- timestamp / imported -----
     TimestampMustBeZero        = 120,
     ImportedTimestampMustPostdateAccount = 121,
+    ImportedTimestampMustBeNonzero = 122,
 }
 
 impl EventStatus {

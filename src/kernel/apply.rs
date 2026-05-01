@@ -179,7 +179,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
     }
     if imported && event.timestamp == 0 {
         // IMPORTED requires a real caller-supplied timestamp.
-        return EventStatus::TimestampMustBeZero;
+        return EventStatus::ImportedTimestampMustBeNonzero;
     }
 
     // ----- transfer-id uniqueness -----
@@ -436,7 +436,7 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         return EventStatus::TimestampMustBeZero;
     }
     if imported && event.timestamp == 0 {
-        return EventStatus::TimestampMustBeZero;
+        return EventStatus::ImportedTimestampMustBeNonzero;
     }
 
     // Collect the pending's distinct accounts, plus debited and

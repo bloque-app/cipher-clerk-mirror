@@ -66,6 +66,35 @@ both sides exercised in a single test, not pinned independently.
 
 ## 🟡 Findings
 
+### #5 — Misleading `TimestampMustBeZero` error code for IMPORTED-needs-nonzero
+
+**Found:** 2026-05-01
+**Fixed:** 2026-05-01
+
+`apply_one` and `apply_pending_finalize` both contained:
+```rust
+if imported && event.timestamp == 0 {
+    return EventStatus::TimestampMustBeZero;
+}
+```
+
+The condition is "IMPORTED transfer must have nonzero timestamp" but
+the error code says the OPPOSITE. A user debugging would set the
+timestamp to zero (matching what the error code implies) and the
+transfer would still fail.
+
+**Fix:** new error variant `EventStatus::ImportedTimestampMustBeNonzero
+= 122` (slot was open). Both call sites updated.
+
+**Severity:** 🟡 — not a soundness issue (the transfer is rejected
+either way), but a documentation/UX foot-gun. A real deployment's
+support team would chase phantom bugs from this.
+
+**Discovery method:** kernel module audit, reading `apply_one` and
+`apply_pending_finalize` line by line for branches that return
+EventStatus values. Cross-referenced against the EventStatus enum's
+documented meaning.
+
 ### #2 — Two `mini-clerk/...` legacy domain tags survived the rename
 
 **Found:** 2026-05-01
@@ -192,7 +221,7 @@ new callers. Not done — tracked here for awareness.
 
 - [x] `crypto` (Pedersen commit, Schnorr-on-Ristretto, blake2b helpers)
 - [x] `merkle` (flat + SMT) — finding #4 documented
-- [ ] `kernel` (apply_batch, signature verification, balance checks)
+- [x] `kernel` (apply_batch, signature verification, balance checks) — finding #5 surfaced + fixed; signing path / linked-chain rollback / void mirror / pending finalize / closure check all reviewed clean
 - [ ] `viewing_keys` (ivk/ovk/fvk derivation, ECDH envelopes, AEAD)
 - [ ] `voucher` (cross-clerk wire format)
 - [x] `disclosure` — finding #1 surfaced + fixed; deeper review still pending
