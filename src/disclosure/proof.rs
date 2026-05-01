@@ -120,7 +120,7 @@ pub mod transfer_amount_equals {
     use crate::crypto::{Amount, Blinding};
     use crate::ids::TransferId;
 
-    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v1";
+    pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v2";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {

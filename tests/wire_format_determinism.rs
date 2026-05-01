@@ -393,7 +393,7 @@ fn disclosure_proof_domain_tags_are_pinned() {
         state_root: [0u8; 32],
     };
     assert!(dp::transfer_amount_equals::public_bytes(&p_amt)
-        .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v1"));
+        .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v2"));
 
     // aggregate_in_window
     let p_agg = dp::aggregate_in_window::Public {
