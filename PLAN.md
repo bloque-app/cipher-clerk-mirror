@@ -14,19 +14,18 @@ load-bearing items:
 1. ✅ **Self-audit.** Done — `docs/self-audit.md` covers every module.
    14 findings logged: 1 🔴 fixed, 4 🟡 (3 fixed, 1 deferred),
    9 🟢 documented as design choices or future-caller recommendations.
-2. ✅ **L3 stealth addresses (Ristretto-native).** Done —
-   `cipher_clerk::stealth` module behind `stealth-experimental`,
-   Bech32m address encoding (`cclerk1...`), and end-to-end CLI flow
-   (`account stealth-address` + `shielded-send --to-address`). See
-   `docs/stealth.md`. Per-address `ck_d` (FMD-clue bundling for
-   80-byte Penumbra-shape addresses) is the only deferred extension.
-3. **First real-world consumer.** A VOS actor in a sibling repo will
+2. ✅ **L3 stealth addresses (Ristretto-native).** Phases 1+2+3 shipped
+   behind `stealth-experimental`. See `docs/stealth.md`.
+3. **Compact 32-byte ClueKey + 80-byte Penumbra-shape Address**
+   (in progress, see milestone v0.6 below).
+4. **First real-world consumer.** A VOS actor in a sibling repo will
    exercise the API. Crates.io publication waits until that consumer
    has validated the surface — no churn after publishing.
 
-The library has now reached a "feature-frozen pending consumer-shaped
-testing" state. Crypto modules behind `*-experimental` flags pending
-external review or first-real-deployment self-validation.
+The library has reached a "feature-frozen pending consumer-shaped
+testing" state for everything except the v0.6 ck_d work. Crypto
+modules behind `*-experimental` flags stay there pending external
+review or first-real-deployment self-validation.
 
 ## Milestone v0.2 — proof API & VOS host wiring (✅ closed)
 
@@ -243,6 +242,50 @@ Lower-priority polish that makes the library more pleasant to adopt.
       helper; `command_mutates_state` tracks the dirty flag.
 
 **v0.5 status:** every item shipped or explicitly held back.
+
+## Milestone v0.6 — compact ck + 80-byte Address (in progress)
+
+The 48-byte stealth `Address` shipped in v0.4 (`d || pk_d`) doesn't
+carry an FMD clue. To match Penumbra's 80-byte payment address
+shape `(d, pk_d, ck_d)` we need a **compact 32-byte clue-key form**
+that the address can bundle. Today's `fmd::ClueKey` is 448 bytes
+(γ_max × 32 compressed Ristretto points), too big for an address.
+
+**Outcome:** one published address gives a sender everything needed
+for the full L3 ladder — payment target (`pk_d`) AND FMD clue
+(`ck_d`) — without out-of-band coordination.
+
+**Definition of done:**
+
+- [ ] **Port Penumbra's `decaf377-fmd2` construction onto Ristretto.**
+      Discipline rules from `docs/fmd.md` and `docs/stealth.md`
+      apply: paper/source-line-by-code-line port, vetted primitives
+      only, distinct domain tags, type-system safety boundaries,
+      `fmd-experimental` flag stays until external review. The
+      construction must be Penumbra's, not first-principles
+      reinvention.
+- [ ] **`fmd::CompactClueKey` (32 bytes).** Sender flag-time math
+      derives per-bit `X_i` from the compact form via the public
+      derivation Penumbra specifies; receiver detection-key
+      extraction stays per-precision γ ∈ 1..=14. Existing
+      `fmd::ClueKey` (γ_max-points form) stays for back-compat
+      reference; new code uses the compact form.
+- [ ] **`stealth::Address` v2 → 80-byte `(d, pk_d, ck_d)`.** Bech32m
+      stays (HRP `cclerk`); checksum catches the new length.
+- [ ] **CLI updates.** `cipherclerk account stealth-address` emits
+      80-byte form by default; `shielded-send --to-address` resolves
+      the bundled `ck_d` for FMD flag generation in one call.
+- [ ] **Tests.** Round-trip across compact ↔ standard ClueKey,
+      end-to-end seal-via-80-byte-address → FMD flag generation →
+      detection-key prefilter, plus the existing FMD test surface
+      ported to the compact form.
+- [ ] **Docs.** `docs/fmd.md` extends with the compact-ck section;
+      `docs/stealth.md` updates the address shape.
+
+**Scope guard:** the compact construction Penumbra ships is unaudited
+in cipher-clerk just like everything else under `fmd-experimental`.
+This milestone doesn't lift the experimental flag — it adds the
+compact form alongside the existing one.
 
 ## Self-audit (closed)
 
