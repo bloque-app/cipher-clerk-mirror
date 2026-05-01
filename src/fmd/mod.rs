@@ -83,6 +83,14 @@ pub struct Precision(u8);
 impl Precision {
     /// Construct from `bits`. Returns `None` if `bits == 0` (vacuous,
     /// always accepts) or `bits > MAX_PRECISION`.
+    ///
+    /// **Divergence from Penumbra (audit F11):** Penumbra's
+    /// `decaf377-fmd::Precision::new` accepts `bits = 0`. We reject
+    /// it intentionally — a 0-bit clue matches every detection key
+    /// and is a server-side broadcast vector with no defensible
+    /// privacy interpretation in our system. Honest senders pick
+    /// γ ≥ 1 anyway; the rejection closes a footgun without losing
+    /// any practical use case.
     pub fn new(bits: u8) -> Option<Self> {
         if bits == 0 || (bits as usize) > MAX_PRECISION {
             None
@@ -280,19 +288,38 @@ impl DetectionKey {
     ///   key's precision (we'd be checking bits the sender didn't
     ///   generate).
     /// - `false` if `flag.p` doesn't decompress to a Ristretto point.
+    /// - `false` on `flag.y == 0` or `P == identity`. Penumbra's
+    ///   `decaf377-fmd` notes (citing the OpenPrivacy `fuzzytags`
+    ///   advisory): with `P = 0` we have `[x_i] · P = 0` regardless
+    ///   of `x_i`, and `Q = [y] · 0 + [m] · B = [m] · B`. The per-bit
+    ///   hash `H_1(P, [x_i]P, Q)` then depends only on `m` (publicly
+    ///   computable from the ciphertext) — a malicious sender can
+    ///   pick the ciphertext bits to make the clue match every
+    ///   detection key. Same logic for `y = 0`. Honest senders
+    ///   essentially never produce these (random `r`, `z` from wide
+    ///   reduction); the guards close the malicious-sender attack.
     ///
     /// Constant-time over the per-bit work: every call performs the
     /// same `precision` scalar-mults and per-bit hashes regardless
-    /// of which bits match.
+    /// of which bits match. The pre-loop guards leak that a flag is
+    /// malformed but not the detection key.
     pub fn test(&self, flag: &Flag) -> bool {
+        use curve25519_dalek::traits::IsIdentity;
+
         // Detector requires the flag carries enough bits.
         if flag.precision.bits() < self.precision.bits() {
+            return false;
+        }
+        if flag.y == Scalar::ZERO {
             return false;
         }
 
         let Some(p_point) = flag.p.decompress() else {
             return false;
         };
+        if p_point.is_identity().into() {
+            return false;
+        }
 
         let m = h_scalar(&flag.p, flag.precision.as_u8(), &flag.ciphertext);
         let q_point = flag.y * p_point + (&m * RISTRETTO_BASEPOINT_TABLE);
@@ -367,6 +394,17 @@ pub struct Flag {
 }
 
 impl Flag {
+    /// Canonical wire bytes: `P (32) || y (32) || precision (1) ||
+    /// ciphertext (CIPHERTEXT_BYTES)`.
+    ///
+    /// Note (audit F6): `from_bytes` validates `y` canonical and
+    /// `precision ∈ 1..=MAX_PRECISION`, but does NOT validate that
+    /// `P` decompresses. Penumbra's `decaf377-fmd::Clue` makes the
+    /// same choice — `P` is validated lazily inside `examine` (our
+    /// `test`), which returns `false` on decompress-fail. Functional
+    /// equivalence: a malformed `P` cannot cause a match either way.
+    /// Callers that hold a `Flag` and never call `test` cannot rely
+    /// on `P` being a valid Ristretto encoding.
     pub fn to_bytes(&self) -> [u8; FLAG_BYTES] {
         let mut out = [0u8; FLAG_BYTES];
         out[..32].copy_from_slice(self.p.as_bytes());
@@ -565,6 +603,33 @@ mod tests {
             }
         }
         accepted
+    }
+
+    #[test]
+    fn zero_y_is_rejected() {
+        // Audit F1: y = 0 collapses Q = [y]P + [m]B = [m]B, and the
+        // per-bit hash becomes independent of the detection key — a
+        // malicious sender could otherwise craft a clue matching every
+        // detection key. Penumbra's decaf377-fmd rejects this; we now
+        // do too.
+        let root = RootKey::generate(&mut rng());
+        let ck = root.clue_key();
+        let dk = root.detection_key(p(8));
+        let mut bad = ck.flag(p(8), &mut rng());
+        bad.y = Scalar::ZERO;
+        assert!(!dk.test(&bad), "y=0 must be rejected");
+    }
+
+    #[test]
+    fn identity_p_is_rejected() {
+        // Audit F1: P = identity ⇒ [x_i]P = 0 regardless of x_i, so
+        // the per-bit hash becomes detection-key-independent. Same
+        // class of attack as zero_y. Penumbra rejects, we now reject.
+        let root = RootKey::generate(&mut rng());
+        let dk = root.detection_key(p(8));
+        let mut bad = root.clue_key().flag(p(8), &mut rng());
+        bad.p = CompressedRistretto([0u8; 32]); // identity in Ristretto
+        assert!(!dk.test(&bad), "P=identity must be rejected");
     }
 
     #[test]

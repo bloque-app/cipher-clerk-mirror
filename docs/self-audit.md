@@ -23,6 +23,44 @@ Severity:
 
 ## 🔴 Findings
 
+### #15 — `fmd::DetectionKey::test` missing identity-P / zero-y rejection
+
+**Found:** 2026-05-01 (compact-vs-Penumbra audit, after v0.6 ship)
+**Fixed:** 2026-05-01
+
+The standard S-FMD2 detector accepted malformed flags that the
+compact form already rejects. Penumbra's `decaf377-fmd::detection.rs`
+references the OpenPrivacy `fuzzytags` advisory: `P = 0` or `y = 0`
+allow a clue to match every detection key.
+
+**The attack:** with `P = identity`, `[x_i] · P = 0` regardless of
+the detection-key scalar `x_i`, so `Q = [y] · 0 + [m] · B = [m] · B`,
+and the per-bit hash `H_1(P, [x_i]P, Q) = H_1(0, 0, [m]B)` becomes
+identical for every detection key. A malicious sender picks `P = 0`,
+then chooses ciphertext bits matching that single hash, producing a
+clue that matches *every* detection key in the system. Same logic
+for `y = 0` collapsing the Schnorr-like binding.
+
+Honest senders essentially never produce these (`r`, `z` come from
+wide reduction of 64 random bytes; collision probability ≈ 2⁻²⁵²).
+The exposure is from an attacker crafting flag bytes directly.
+
+The compact form at `src/fmd/compact.rs::CompactDetectionKey::test`
+already had the guards, ported from Penumbra. The standard form was
+not updated when the compact form added them.
+
+**Fix:** added the two pre-loop guards to `DetectionKey::test`
+(matching the compact form line-by-line):
+
+```rust
+if flag.y == Scalar::ZERO { return false; }
+let Some(p_point) = flag.p.decompress() else { return false; };
+if p_point.is_identity().into() { return false; }
+```
+
+Plus regression tests `zero_y_is_rejected` and `identity_p_is_rejected`
+mirroring the compact form's tests.
+
 ### #1 — `disclosure::proof::transfer_amount_equals::DOMAIN` was stale at v1 while legacy bumped to v2
 
 **Found:** 2026-05-01
@@ -65,6 +103,43 @@ flow tests. Domain-tag drift across a public/private boundary needs
 both sides exercised in a single test, not pinned independently.
 
 ## 🟡 Findings
+
+### #16 — `fmd::Flag::from_bytes` validates `y` canonical but lazy on `P` decompression
+
+**Found:** 2026-05-01 (compact-vs-Penumbra audit)
+**Status:** documented, intentional Penumbra-parity
+
+`Flag::from_bytes` (and its compact-shared wire shape) validates `y`
+via `Scalar::from_canonical_bytes` and `precision` via
+`Precision::new`, but stores `P` as a raw `CompressedRistretto` —
+decompression is checked lazily inside `test()`, which returns
+`false` on failure. Penumbra's `decaf377-fmd::Clue` makes the same
+choice: 68 raw bytes, validate at examine-time.
+
+A malformed `P` cannot cause a match either way (test() returns
+false). What's lost: `Flag` does not represent a "syntactically
+valid" object — a caller that holds a parsed `Flag` and never calls
+`test()` cannot rely on `P` being a valid Ristretto encoding.
+
+**Status:** added a doc note to `Flag::to_bytes` documenting the
+choice. Not fixed because Penumbra's choice is defensible: the cost
+of decompress-on-parse is paid for every flag a scanner sees, but
+only matching flags need the work in test(). Defense-in-depth would
+say validate at parse, but parity with the published spec wins.
+
+### #17 — `fmd::Precision::new(0)` rejected; Penumbra accepts it
+
+**Found:** 2026-05-01 (compact-vs-Penumbra audit)
+**Status:** documented, intentional divergence
+
+Penumbra's `decaf377-fmd::Precision::new` accepts `bits = 0` (only
+guard is `> MAX_PRECISION`); `Precision::default()` returns 0 — the
+"every flag matches" case. We reject `bits = 0`.
+
+Honest senders pick γ ≥ 1; a 0-bit clue has no defensible privacy
+interpretation in our system (matches every detection key, becomes
+a server-side broadcast vector). Documented as an intentional
+footgun-avoidance divergence in the `Precision::new` doc comment.
 
 ### #12 — fmd: degenerate flag if RNG returns r=0
 
@@ -488,7 +563,20 @@ new callers. Not done — tracked here for awareness.
 - [x] `settlement` (per-peer net-flow + bilateral reconcile) — finding #10 documented; signing payload, claimant-clerk self-binding, peer-pairing in reconcile, multi-peer aggregation all reviewed clean
 - [x] `notes` (commitment, nullifier, NotePool, seal/open, anchor history) — finding #11 surfaced + fixed; commitment+nullifier preimage-resistance reviewed clean; seal_many overflow-safe; pool's O(N²) anchor recompute documented in PLAN as performance concern (not soundness)
 - [x] `proof` (envelope, signature mode) — small wrapper around `crypto::sign/verify_signature`; mode/length checks before sig parsing; reviewed clean
-- [x] `fmd` (S-FMD2 port to Ristretto255) — findings #12 (r=0 degenerate flag) and #13 (per-index byte wrap at MAX_PRECISION ≥ 256) documented; chameleon-hash construction matches paper line-by-line; CT loop in `test()` verified by benchmarks; FlaggedShieldedVoucher parser overflow-safe via checked_add + try_from
+- [x] `fmd` (S-FMD2 + compact BIP32-HKD port to Ristretto255) —
+      findings #12 (r=0 degenerate flag), #13 (per-index byte wrap
+      at MAX_PRECISION ≥ 256), #15 (standard test() missing identity-P
+      / zero-y guards — fixed), #16 (lazy P validation in
+      Flag::from_bytes — intentional Penumbra-parity, documented),
+      #17 (Precision::new(0) rejection — intentional divergence,
+      documented). Compact construction audited line-by-line against
+      Penumbra's `decaf377-fmd2`: HKD identity holds, hash inputs in
+      same order, output sizes correct, bit extraction identical
+      (`h[0] & 1`), constant-time loop stricter than Penumbra
+      (no early exit), ck_d binding is PRF-on-(ivk, d) shape-equivalent
+      to Penumbra's keyed-Blake2b. MAX_PRECISION=24 parity. CT loop
+      in `test()` verified by benchmarks; FlaggedShieldedVoucher
+      parser overflow-safe via checked_add + try_from.
 - [x] cross-cutting: parser overflow safety, panic surfaces in
       `verify_*` paths, RNG usage — reviewed across modules; voucher's bounded-stream parsers (`read_u64_as_usize` via `usize::try_from`, `checked_add`) are the canonical safe pattern; settlement / disclosure / fmd parsers use exact-length checks; no `unwrap` on user-input paths in privacy-sensitive code
 - [x] `stealth` (Ristretto-native diversifier scheme) — finding #14
