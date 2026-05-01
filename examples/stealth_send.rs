@@ -22,7 +22,6 @@
 
 use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
 use cipher_clerk::fmd::Precision;
-use cipher_clerk::helpers::MemOracle;
 use cipher_clerk::prelude::*;
 use cipher_clerk::stealth::{Address, DiversifierKey};
 use cipher_clerk::viewing_keys::{EncryptedNoteEnvelope, SpendKey};
@@ -30,7 +29,6 @@ use rand_core::RngCore;
 
 fn main() {
     let mut rng = rand_core::OsRng;
-    let mut oracle = MemOracle::new();
 
     // ============================================================
     // 1. Bob's keys and address.
@@ -73,7 +71,6 @@ fn main() {
     let mut rho = [0u8; 32];
     rng.fill_bytes(&mut rho);
     let transfer_blinding = Blinding::random(&mut rng);
-    oracle.commit_with_blinding(value, transfer_blinding);
 
     let envelope = EncryptedNoteEnvelope::seal_note_to_address(
         asset_tag,
