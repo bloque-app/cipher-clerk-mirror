@@ -169,26 +169,14 @@ pub mod aggregate_in_window {
     use alloc::vec::Vec;
 
     use crate::crypto::{Amount, Blinding};
-    use crate::ids::{AccountId, JournalId};
-    use crate::types::Direction;
 
     pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
 
-    /// Filter selecting which transfers to aggregate.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Filter {
-        pub journal: Option<JournalId>,
-        pub account: Option<AccountId>,
-        pub direction: Option<Direction>,
-    }
-
-    /// What's claimed about the aggregate.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub enum Claim {
-        AtLeast(Amount),
-        AtMost(Amount),
-        Equals(Amount),
-    }
+    /// Re-exported from [`super::super::AggregateFilter`] for the
+    /// trait-light proof shape.
+    pub use super::super::AggregateFilter as Filter;
+    /// Re-exported from [`super::super::AggregateClaim`].
+    pub use super::super::AggregateClaim as Claim;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {
@@ -237,51 +225,12 @@ pub mod aggregate_in_window {
     pub fn public_bytes(public: &Public) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::new();
         out.extend_from_slice(DOMAIN);
-        serialize_filter(&mut out, &public.filter);
+        super::super::serialize_filter(&mut out, &public.filter);
         out.extend_from_slice(&public.t_lo.to_le_bytes());
         out.extend_from_slice(&public.t_hi.to_le_bytes());
-        serialize_claim(&mut out, &public.claim);
+        super::super::serialize_claim(&mut out, &public.claim);
         out.extend_from_slice(&public.state_root);
         out
-    }
-
-    fn serialize_filter(out: &mut Vec<u8>, f: &Filter) {
-        match &f.journal {
-            Some(j) => {
-                out.push(1);
-                out.extend_from_slice(&j.0);
-            }
-            None => out.push(0),
-        }
-        match &f.account {
-            Some(a) => {
-                out.push(1);
-                out.extend_from_slice(&a.0);
-            }
-            None => out.push(0),
-        }
-        match &f.direction {
-            Some(Direction::Debit) => out.push(1),
-            Some(Direction::Credit) => out.push(2),
-            None => out.push(0),
-        }
-    }
-
-    fn serialize_claim(out: &mut Vec<u8>, c: &Claim) {
-        match c {
-            Claim::AtLeast(a) => {
-                out.push(1);
-                out.extend_from_slice(&a.0);
-            }
-            Claim::AtMost(a) => {
-                out.push(2);
-                out.extend_from_slice(&a.0);
-            }
-            Claim::Equals(a) => {
-                out.push(3);
-                out.extend_from_slice(&a.0);
-            }
-        }
     }
 }
 

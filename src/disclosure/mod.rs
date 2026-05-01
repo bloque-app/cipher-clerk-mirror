@@ -24,10 +24,17 @@ use crate::types::{Direction, Layer};
 
 pub mod proof;
 
-const DOMAIN_BAL: &[u8] = b"cipher-clerk/disclosure/balance-at-least/v1";
-const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
-const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
-const DOMAIN_TX_AMT: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v2";
+// The legacy `prove_*`/`verify_*` helpers below delegate to
+// `proof::*::public_bytes` for the bytes-to-sign so the wire format
+// of both APIs cannot drift. Audit #1 (2026-05-01) caught a previous
+// drift; this delegation makes a recurrence structurally impossible.
+
+// Domain tags are owned by the `proof::*::DOMAIN` constants. These
+// aliases keep the names available to `kind()` / `parse_*`.
+const DOMAIN_BAL: &[u8] = proof::balance_at_least::DOMAIN;
+const DOMAIN_TX: &[u8] = proof::transfer_existed::DOMAIN;
+const DOMAIN_AGG: &[u8] = proof::aggregate_in_window::DOMAIN;
+const DOMAIN_TX_AMT: &[u8] = proof::transfer_amount_equals::DOMAIN;
 
 /// Opaque handle to a disclosure proof. Stable wire shape:
 /// `domain tag || serialized claim public inputs || 64-byte signature`
@@ -41,8 +48,9 @@ pub struct DisclosureProof {
 /// Prove an account's balance on a given layer is ≥ a public threshold.
 ///
 /// Today's body is a signed assertion: the clerk attests via its
-/// secret key that the claim holds at `state_root`. The verifier
-/// checks the signature against the clerk's known pubkey.
+/// secret key that the claim holds at `state_root`. Plug in an
+/// external runtime by replacing the signature with a proof bound
+/// to [`proof::balance_at_least::public_bytes`].
 #[cfg(feature = "signing")]
 pub fn prove_balance_at_least(
     account: AccountId,
@@ -51,12 +59,9 @@ pub fn prove_balance_at_least(
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let mut header = Vec::with_capacity(DOMAIN_BAL.len() + 16 + 1 + 8 + 32);
-    header.extend_from_slice(DOMAIN_BAL);
-    header.extend_from_slice(&account.0);
-    header.push(layer.as_byte());
-    header.extend_from_slice(&threshold.to_le_bytes());
-    header.extend_from_slice(&state_root);
+    let header = proof::balance_at_least::public_bytes(&proof::balance_at_least::Public {
+        account, layer, threshold, state_root,
+    });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
     bytes.extend_from_slice(&sig.r);
@@ -74,24 +79,27 @@ pub fn verify_balance_at_least(
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let header_len = DOMAIN_BAL.len() + 16 + 1 + 8 + 32;
-    if proof.bytes.len() != header_len + 64 {
-        return false;
-    }
-    let mut header = Vec::with_capacity(header_len);
-    header.extend_from_slice(DOMAIN_BAL);
-    header.extend_from_slice(&account.0);
-    header.push(layer.as_byte());
-    header.extend_from_slice(&threshold.to_le_bytes());
-    header.extend_from_slice(&state_root);
-    if proof.bytes[..header_len] != header[..] {
-        return false;
+    let header = proof::balance_at_least::public_bytes(&proof::balance_at_least::Public {
+        account, layer, threshold, state_root,
+    });
+    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
+        verify_signature(clerk_key, &header, &sig)
+    })
+}
+
+/// Helper: split the wire bytes into the (matched) header and the
+/// trailing 64-byte signature. Returns `None` on length mismatch or
+/// header mismatch — both surface to the caller as `false`.
+fn parse_signature(wire: &[u8], expected_header: &[u8]) -> Option<Signature> {
+    let header_len = expected_header.len();
+    if wire.len() != header_len + 64 || &wire[..header_len] != expected_header {
+        return None;
     }
     let mut r = [0u8; 32];
     let mut s = [0u8; 32];
-    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
-    s.copy_from_slice(&proof.bytes[header_len + 32..]);
-    verify_signature(clerk_key, &header, &Signature { r, s })
+    r.copy_from_slice(&wire[header_len..header_len + 32]);
+    s.copy_from_slice(&wire[header_len + 32..]);
+    Some(Signature { r, s })
 }
 
 /// Prove a transfer with a given id exists at a given state root.
@@ -101,10 +109,9 @@ pub fn prove_transfer_existed(
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let mut header = Vec::with_capacity(DOMAIN_TX.len() + 16 + 32);
-    header.extend_from_slice(DOMAIN_TX);
-    header.extend_from_slice(&transfer_id.0);
-    header.extend_from_slice(&state_root);
+    let header = proof::transfer_existed::public_bytes(&proof::transfer_existed::Public {
+        transfer_id, state_root,
+    });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
     bytes.extend_from_slice(&sig.r);
@@ -119,32 +126,21 @@ pub fn verify_transfer_existed(
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let header_len = DOMAIN_TX.len() + 16 + 32;
-    if proof.bytes.len() != header_len + 64 {
-        return false;
-    }
-    let mut header = Vec::with_capacity(header_len);
-    header.extend_from_slice(DOMAIN_TX);
-    header.extend_from_slice(&transfer_id.0);
-    header.extend_from_slice(&state_root);
-    if proof.bytes[..header_len] != header[..] {
-        return false;
-    }
-    let mut r = [0u8; 32];
-    let mut s = [0u8; 32];
-    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
-    s.copy_from_slice(&proof.bytes[header_len + 32..]);
-    verify_signature(clerk_key, &header, &Signature { r, s })
+    let header = proof::transfer_existed::public_bytes(&proof::transfer_existed::Public {
+        transfer_id, state_root,
+    });
+    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
+        verify_signature(clerk_key, &header, &sig)
+    })
 }
 
 /// Prove that a specific transfer's underlying value equals a public
-/// `value`. Useful when a payee wants attestation of a specific amount
-/// changing hands without revealing other transfer details.
+/// `value`. Useful when a payee wants attestation of a specific
+/// amount without revealing other transfer details.
 ///
-/// Wire-format v2: includes the on-chain `amount_commit` Pedersen
-/// point in the public-input bytes so the verifier can check the
-/// `Pedersen(value, blinding) == amount_commit` binding without
-/// needing chain-state lookups. v1 files are not accepted.
+/// Public bytes include the on-chain `amount_commit` Pedersen point
+/// so the verifier can check the `Pedersen(value, blinding) ==
+/// amount_commit` binding without chain-state lookups.
 #[cfg(feature = "signing")]
 pub fn prove_transfer_amount_equals(
     transfer_id: TransferId,
@@ -153,12 +149,9 @@ pub fn prove_transfer_amount_equals(
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let mut header = Vec::with_capacity(DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32);
-    header.extend_from_slice(DOMAIN_TX_AMT);
-    header.extend_from_slice(&transfer_id.0);
-    header.extend_from_slice(&value.to_le_bytes());
-    header.extend_from_slice(&amount_commit.0);
-    header.extend_from_slice(&state_root);
+    let header = proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
+        transfer_id, value, amount_commit, state_root,
+    });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
     bytes.extend_from_slice(&sig.r);
@@ -175,24 +168,12 @@ pub fn verify_transfer_amount_equals(
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32;
-    if proof.bytes.len() != header_len + 64 {
-        return false;
-    }
-    let mut header = Vec::with_capacity(header_len);
-    header.extend_from_slice(DOMAIN_TX_AMT);
-    header.extend_from_slice(&transfer_id.0);
-    header.extend_from_slice(&value.to_le_bytes());
-    header.extend_from_slice(&amount_commit.0);
-    header.extend_from_slice(&state_root);
-    if proof.bytes[..header_len] != header[..] {
-        return false;
-    }
-    let mut r = [0u8; 32];
-    let mut s = [0u8; 32];
-    r.copy_from_slice(&proof.bytes[header_len..header_len + 32]);
-    s.copy_from_slice(&proof.bytes[header_len + 32..]);
-    verify_signature(clerk_key, &header, &Signature { r, s })
+    let header = proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
+        transfer_id, value, amount_commit, state_root,
+    });
+    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
+        verify_signature(clerk_key, &header, &sig)
+    })
 }
 
 /// Prove an aggregate claim over transfers in a time window.
@@ -205,13 +186,9 @@ pub fn prove_aggregate_in_window(
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let mut header = Vec::with_capacity(DOMAIN_AGG.len() + 64);
-    header.extend_from_slice(DOMAIN_AGG);
-    serialize_filter(&mut header, &filter);
-    header.extend_from_slice(&t_lo.to_le_bytes());
-    header.extend_from_slice(&t_hi.to_le_bytes());
-    serialize_claim(&mut header, &claim);
-    header.extend_from_slice(&state_root);
+    let header = proof::aggregate_in_window::public_bytes(&proof::aggregate_in_window::Public {
+        filter, t_lo, t_hi, claim, state_root,
+    });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
     bytes.extend_from_slice(&sig.r);
@@ -229,24 +206,12 @@ pub fn verify_aggregate_in_window(
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let mut header: Vec<u8> = Vec::new();
-    header.extend_from_slice(DOMAIN_AGG);
-    serialize_filter(&mut header, &filter);
-    header.extend_from_slice(&t_lo.to_le_bytes());
-    header.extend_from_slice(&t_hi.to_le_bytes());
-    serialize_claim(&mut header, &claim);
-    header.extend_from_slice(&state_root);
-    if proof.bytes.len() != header.len() + 64 {
-        return false;
-    }
-    if proof.bytes[..header.len()] != header[..] {
-        return false;
-    }
-    let mut r = [0u8; 32];
-    let mut s = [0u8; 32];
-    r.copy_from_slice(&proof.bytes[header.len()..header.len() + 32]);
-    s.copy_from_slice(&proof.bytes[header.len() + 32..]);
-    verify_signature(clerk_key, &header, &Signature { r, s })
+    let header = proof::aggregate_in_window::public_bytes(&proof::aggregate_in_window::Public {
+        filter, t_lo, t_hi, claim, state_root,
+    });
+    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
+        verify_signature(clerk_key, &header, &sig)
+    })
 }
 
 /// Self-describing parse helpers — extract a proof's public inputs
@@ -380,7 +345,7 @@ pub enum AggregateClaim {
     Equals(Amount),
 }
 
-fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
+pub(crate) fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
     match &f.journal {
         Some(j) => { out.push(1); out.extend_from_slice(&j.0); }
         None => out.push(0),
@@ -396,7 +361,7 @@ fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
     }
 }
 
-fn serialize_claim(out: &mut Vec<u8>, c: &AggregateClaim) {
+pub(crate) fn serialize_claim(out: &mut Vec<u8>, c: &AggregateClaim) {
     match c {
         AggregateClaim::AtLeast(a) => { out.push(1); out.extend_from_slice(&a.0); }
         AggregateClaim::AtMost(a)  => { out.push(2); out.extend_from_slice(&a.0); }
