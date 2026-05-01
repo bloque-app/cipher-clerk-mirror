@@ -2,7 +2,7 @@
 
 The unifying principle: **zkpvm runs when a state transition needs to
 convince a party who doesn't trust the executor.** Within trust
-boundaries, regular VOS services run mini-clerk natively — fast,
+boundaries, regular VOS services run cipher-clerk natively — fast,
 cheap, no proofs. Across boundaries, you wrap the relevant operation
 in a zkpvm-proven actor that produces a publicly-verifiable claim.
 
@@ -37,8 +37,8 @@ A blunt rule of thumb:
                   └──────────┬──────────┘
                              │ VOS messages (native)
                   ┌──────────▼──────────┐
-                  │  ClerkActor         │  ← native; runs mini-clerk
-                  │  (mini-clerk core)  │    apply_batch on internal
+                  │  ClerkActor         │  ← native; runs cipher-clerk
+                  │  (cipher-clerk core)  │    apply_batch on internal
                   │                     │    state.
                   └──┬───────────────┬──┘
                      │               │
@@ -62,7 +62,7 @@ A blunt rule of thumb:
                             └─────────────────────┘
 ```
 
-- **ClerkActor**: holds the mini-clerk ledger; runs `apply_batch` on
+- **ClerkActor**: holds the cipher-clerk ledger; runs `apply_batch` on
   internal transfers. 99% of operations terminate here.
 - **DisclosureActor**: VOS service whose `#[msg]` handlers wrap small
   apply_batch-shape programs intended for zkpvm proving. Produces
@@ -116,7 +116,7 @@ The asker calls `zkpvm::verify(proof, expected_public_inputs)`,
 learns one bit. Doesn't learn the balance.
 
 The kernel for this proof is essentially a single
-`reveal_and_check + comparison` operation on top of mini-clerk's
+`reveal_and_check + comparison` operation on top of cipher-clerk's
 existing crypto primitives.
 
 ## Use case 2 — cross-clerk payment (X at C1 → Y at C2, amount A)
@@ -138,7 +138,7 @@ apply_batch(&mut clerk_state, &[transfer], &mut oracle, ts);
 ```
 
 `outgoing_to(C2)` is a pseudo-account internal to C1 representing
-"funds I owe to C2." Standard mini-clerk; no new primitives needed.
+"funds I owe to C2." Standard cipher-clerk; no new primitives needed.
 
 ### Step 2: voucher production (zkpvm)
 
@@ -158,7 +158,7 @@ Voucher {
 
 The zkpvm proof's claim:
 
-> *"There exists a sequence of mini-clerk events and oracle data
+> *"There exists a sequence of cipher-clerk events and oracle data
 > such that running `apply_batch` against the ledger committed by
 > `state_root_before` produces a state committed by `state_root_after`
 > in which my outgoing-to-C2 pseudo-account's net commitment increased
@@ -211,7 +211,7 @@ SettlementActor produces a single zkpvm proof:
 That proof + the new vault commitment go to the chain. The chain:
 
 1. Verifies each clerk's settlement proof.
-2. Runs the standard mini-clerk per-`(ledger, layer)` zero-sum check
+2. Runs the standard cipher-clerk per-`(ledger, layer)` zero-sum check
    on the implied inter-vault transfer (every outgoing from Ci must
    match an incoming at Cj, summed over all pairs).
 3. Updates vault commitments.
@@ -220,13 +220,13 @@ The chain learns: which clerk pairs had net flow this window, and
 the net commitments. It does *not* learn individual payment amounts,
 who paid whom internally, or any account balances.
 
-This step is itself a mini-clerk transfer at the chain layer —
+This step is itself a cipher-clerk transfer at the chain layer —
 the chain has its own LedgerState backing the vault accounts, the
 SettlementActor's proof acts as the signature/authorization, and the
 inter-vault double-entry zero-sum holds because every peer's outgoing
 matches another peer's incoming.
 
-## What mini-clerk would need to grow
+## What cipher-clerk would need to grow
 
 v0.1 gives you the local clerk machinery. Cross-clerk + settlement
 needs more, in rough priority order:
@@ -256,7 +256,7 @@ and (with viewing key) open vouchers.
 
 Each clerk has special accounts: `outgoing_to(C_i)` and
 `incoming_from(C_i)` for each peer clerk `C_i`. These are normal
-mini-clerk accounts with a distinguishing flag or code. The
+cipher-clerk accounts with a distinguishing flag or code. The
 ClerkActor's payment routing pulls/pushes through these as a matter
 of policy, not kernel rule.
 
@@ -271,7 +271,7 @@ Small library of common claim shapes that compile to PVM blobs:
 - `prove_transfer_existed(transfer_id)` (Merkle membership)
 - `prove_aggregate_in_window(filter, t1, t2, claim)`
 
-Each of these is a thin wrapper around mini-clerk's existing kernel
+Each of these is a thin wrapper around cipher-clerk's existing kernel
 primitives — they're already the right shape; the helper just packages
 them as a runnable PVM-target program.
 
@@ -322,7 +322,7 @@ crossings. The bulk of the system runs at full native speed.
 
 ## Summary
 
-mini-clerk is the kernel of state transitions. VOS hosts it natively
+cipher-clerk is the kernel of state transitions. VOS hosts it natively
 in clerk actors. zkpvm wraps it for trust-boundary crossings:
 disclosure to external askers, voucher production for cross-clerk
 payments, settlement to the chain. The same kernel runs in all three

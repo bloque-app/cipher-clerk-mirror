@@ -25,7 +25,7 @@ impl Signature {
     pub const ZERO: Self = Self { r: [0u8; 32], s: [0u8; 32] };
 }
 
-pub const SCHNORR_DOMAIN: &[u8] = b"mini-clerk/schnorr/v1";
+pub const SCHNORR_DOMAIN: &[u8] = b"cipher-clerk/schnorr/v1";
 
 /// Verify a signature against an auth key and message. Returns `true`
 /// iff the signature is valid.

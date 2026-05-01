@@ -63,6 +63,6 @@ impl Amount {
 /// Most users won't need this directly — use `Amount::commit` instead —
 /// but it's exposed for users implementing custom oracles or tooling.
 pub fn pedersen_h() -> RistrettoPoint {
-    let wide = crate::crypto::hash::blake2b_512(b"mini-clerk/pedersen/H/v1", &[]);
+    let wide = crate::crypto::hash::blake2b_512(b"cipher-clerk/pedersen/H/v1", &[]);
     RistrettoPoint::from_uniform_bytes(&wide)
 }

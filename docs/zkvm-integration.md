@@ -2,18 +2,18 @@
 
 The target zkVM is **zkpvm** (Stwo STARK prover) running PVM blobs
 produced by **VOS** (the Rust→PVM actor framework, JAM/JAR-aligned).
-mini-clerk integrates as a **VOS actor**: a Rust crate using `#[actor]`
+cipher-clerk integrates as a **VOS actor**: a Rust crate using `#[actor]`
 + `#[messages]`, compiled to a PVM blob, executed via `TracingPvm`,
 proven via `zkpvm::prove`.
 
-The mini-clerk kernel itself needs **zero changes** for this — its v1
+The cipher-clerk kernel itself needs **zero changes** for this — its v1
 shape (no_std + alloc + pure function + no clock) is already what VOS
 actors require. Integration work happens in a *separate actor crate*
 in the kunekt workspace.
 
 ## Concept-mapping
 
-| mini-clerk | VOS / zkpvm |
+| cipher-clerk | VOS / zkpvm |
 |---|---|
 | `LedgerState` trait | actor's storage hostcalls (`STORAGE_R` / `STORAGE_W`) |
 | `Oracle` trait | actor's input bytes (private input via `FETCH`) |
@@ -30,23 +30,23 @@ VOS phases:
 - **Accumulate** (commit): the host replays the refine payload's
   effects via the real `STORAGE_W` / `TRANSFER` hostcalls.
 
-This split is naturally compatible with mini-clerk: the kernel reads
+This split is naturally compatible with cipher-clerk: the kernel reads
 and writes through the `LedgerState` trait; in refine, writes go to
 the actor's effect buffer; in accumulate, they go to real storage.
 
-## Sketch: a `mini-clerk-actor` crate
+## Sketch: a `cipher-clerk-actor` crate
 
-**`mini-clerk-actor/Cargo.toml`:**
+**`cipher-clerk-actor/Cargo.toml`:**
 
 ```toml
 [package]
-name = "mini-clerk-actor"
+name = "cipher-clerk-actor"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 vos = { path = "../../../crates/vos", default-features = false, features = ["macros", "service"] }
-mini-clerk = { path = "../../../../mini-clerk", default-features = false }
+cipher-clerk = { path = "../../../../cipher-clerk", default-features = false }
 
 [profile.release]
 opt-level = "s"
@@ -54,11 +54,11 @@ lto = true
 panic = "abort"
 ```
 
-mini-clerk built with `default-features = false` — no `signing`, no
+cipher-clerk built with `default-features = false` — no `signing`, no
 `helpers`, no `getrandom`. Just the kernel + types + crypto + state
 traits.
 
-**`mini-clerk-actor/src/main.rs`:**
+**`cipher-clerk-actor/src/main.rs`:**
 
 ```rust
 //! Ledger actor: applies a batch of signed transfers and records the
@@ -204,7 +204,7 @@ impl Oracle for NullOracle {
 ```
 
 The actor is ~80 lines of integration glue. Most of the work is the
-`StorageLedger` impl mapping mini-clerk's trait methods to VOS's
+`StorageLedger` impl mapping cipher-clerk's trait methods to VOS's
 `ctx.load` / `ctx.write_raw`. The `Oracle` impl is even smaller — just
 a side-table lookup.
 
@@ -238,7 +238,7 @@ heavy actors (`prove_blake2b_via_ecall` test in `zkpvm/tests/`).
 
 Adding a **Ristretto255 scalar multiplication** precompile alongside
 the existing blake2b one is the single biggest unlock for proving
-mini-clerk batches efficiently.
+cipher-clerk batches efficiently.
 
 **Proposed API** (mirroring the blake2b precompile shape at
 `ECALL_BLAKE2B_COMPRESS = 100`):
@@ -271,16 +271,16 @@ no new hash work needed.
 
 ## Integration roadmap
 
-Work happens in the kunekt workspace, not in mini-clerk. Suggested
+Work happens in the kunekt workspace, not in cipher-clerk. Suggested
 order:
 
-1. **Build a minimal `mini-clerk-actor`** following the sketch above.
+1. **Build a minimal `cipher-clerk-actor`** following the sketch above.
    Hand-coded one-event fixture batch (no oracle data), confirm trace
    captures the kernel's apply_batch path, prove + verify roundtrip.
 
 2. **Profile** with `prove_profiled`: cycle count, proof time, proof
    size for the minimal case. This is the first real number we'll
-   have for "what does it cost to prove a single mini-clerk transfer
+   have for "what does it cost to prove a single cipher-clerk transfer
    in the current zkpvm?"
 
 3. **Request the Ristretto precompile** with the measured number as
@@ -293,12 +293,12 @@ order:
    pending. Confirm linear scaling, no surprises in trace size or
    proof time per event.
 
-6. **Wire mini-clerk-actor into the wider VOS application** (whatever
+6. **Wire cipher-clerk-actor into the wider VOS application** (whatever
    that looks like in kunekt — agents, wallets, API gateways).
 
 ## Constraints the actor must respect
 
-- **`mini-clerk` with `default-features = false`** in the actor
+- **`cipher-clerk` with `default-features = false`** in the actor
   Cargo.toml. The `signing` feature pulls in `getrandom` (std-only);
   the `helpers` feature pulls in `MemLedger`/`MemOracle` (irrelevant
   inside the PVM).
@@ -321,7 +321,7 @@ order:
 
 1. **Actual cycle count** per transfer in the current zkpvm without a
    curve precompile. The estimate is ~10-20M; we'll know after step 2.
-2. **Trace shape**: is mini-clerk's apply_batch dominated by ALU,
+2. **Trace shape**: is cipher-clerk's apply_batch dominated by ALU,
    memory, or branches? Affects which chips bottleneck.
 3. **Memory footprint** vs PVM page allocation. The kernel uses
    `Vec` heavily (entries, signatures, distinct_accounts collection);
@@ -335,7 +335,7 @@ order:
 
 ## What this crate *can* offer
 
-mini-clerk's existing surface is integration-ready. Specifically:
+cipher-clerk's existing surface is integration-ready. Specifically:
 
 - **rkyv-archived value types** ready for over-the-wire input/output.
 - **`Transfer::signing_payload()` / `Account::signing_payload()`** so
@@ -343,6 +343,6 @@ mini-clerk's existing surface is integration-ready. Specifically:
   kernel will verify against. No re-deriving needed in the actor.
 - **`v0.1.0` tag** so the actor crate can pin to a stable version.
 
-mini-clerk does *not* need to ship VOS-specific code. The actor is
+cipher-clerk does *not* need to ship VOS-specific code. The actor is
 its own crate in the kunekt workspace, and the integration glue is
 ~80 lines as sketched above.

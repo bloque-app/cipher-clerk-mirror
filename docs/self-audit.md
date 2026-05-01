@@ -66,15 +66,82 @@ both sides exercised in a single test, not pinned independently.
 
 ## 🟡 Findings
 
-(none yet)
+### #2 — Two `mini-clerk/...` legacy domain tags survived the rename
+
+**Found:** 2026-05-01
+**Fixed:** 2026-05-01
+
+`crypto/sig.rs` had `SCHNORR_DOMAIN: &[u8] = b"mini-clerk/schnorr/v1"`.
+`crypto/commit.rs` had `pedersen_h()` derived from the domain
+`b"mini-clerk/pedersen/H/v1"`. Both should be `cipher-clerk/...`
+matching every other tag in the codebase.
+
+**Implications:**
+- Soundness: not broken. Tags are unique within the project.
+- Wholesale-rename hygiene: signals incomplete sweep when the
+  project was renamed `mini-clerk` → `cipher-clerk`.
+- Forward interop risk: a hypothetical future "mini-clerk" project
+  could accidentally validate / fail-to-validate against our
+  signatures or commitments because we share its prefix.
+
+**Fix:** rename to `cipher-clerk/schnorr/v1` and
+`cipher-clerk/pedersen/H/v1`. This is a wire-format break — every
+existing signature byte and every existing Pedersen commit byte
+changes. Acceptable because cipher-clerk hasn't published yet.
+
+**Bonus sweep:** the docs (`docs/privacy-levels.md`,
+`docs/privacy-flows.md`, `docs/zkvm-integration.md`) had 19+ prose
+references to "mini-clerk." Renamed to "cipher-clerk" via sed.
+
+**Discovery method:** enumerated every `b"cipher-clerk/..."` and
+`b"mini-clerk/..."` literal in the codebase as part of the audit's
+domain-separation pass.
 
 ## 🟢 Findings
 
-(none yet)
+### #3 — `blake2b_256/512` API doesn't enforce unambiguous part separation
+
+**Found:** 2026-05-01
+**Status:** documented, no fix
+
+`blake2b_*(domain, parts)` concatenates domain bytes followed by each
+part with no separator or length prefix between parts. So
+`blake2b_256(D, &[a, b])` produces the same digest as
+`blake2b_256(D, &[ab, ""])` — the boundary between `a` and `b` is
+invisible.
+
+**Why the current callers are safe:**
+- Every existing call uses one of two patterns:
+  1. **All fixed-length parts** (e.g. `H_bit(P, R, Q)` with three
+     32-byte CompressedRistretto inputs). Boundaries are implicit
+     in the fixed lengths.
+  2. **Fixed-length parts followed by ONE variable-length part at the
+     end** (e.g. Schnorr `H(SCHNORR_DOMAIN, [r_32, pk_32, msg_var])`).
+     A length-extension-style attack would require finding two
+     distinct `(r_32, pk_32, msg)` triples that hash equally, which
+     blake2b's collision resistance prevents.
+
+**Why a future caller could trip up:**
+- Two variable-length parts in the middle of a call would create
+  ambiguity. E.g. `H(D, [user_input1, fixed_separator, user_input2])`
+  where `user_input1 = "AX"` and `user_input2 = "Y"` collides with
+  `user_input1 = "A"` and `user_input2 = "XY"` (with appropriate
+  surrounding bytes).
+
+**Recommendation:** when adding new `blake2b_*` callers, use
+fixed-length-or-tail-variable patterns, or length-prefix the parts
+explicitly. Don't change the helper API itself — that would break
+every existing hash output (signatures, commits, Merkle roots,
+nullifiers, FMD bits, FMD scalars, …) for no soundness gain over
+the current invariant.
+
+A future safer-by-construction helper could be added alongside
+(`blake2b_256_lp(domain, parts)` with per-part length prefixes) for
+new callers. Not done — tracked here for awareness.
 
 ## Audit progress
 
-- [ ] `crypto` (Pedersen commit, Schnorr-on-Ristretto, blake2b helpers)
+- [x] `crypto` (Pedersen commit, Schnorr-on-Ristretto, blake2b helpers)
 - [ ] `merkle` (flat + SMT)
 - [ ] `kernel` (apply_batch, signature verification, balance checks)
 - [ ] `viewing_keys` (ivk/ovk/fvk derivation, ECDH envelopes, AEAD)

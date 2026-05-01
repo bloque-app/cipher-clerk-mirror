@@ -1,13 +1,13 @@
 # Privacy levels — a flexible toolkit
 
-mini-clerk is a kernel for confidential double-entry. The v0.1 surface
+cipher-clerk is a kernel for confidential double-entry. The v0.1 surface
 hides values from the public chain and from non-participating clerks
 but leaves the operating clerk fully able to see its own users'
 balances, transfers, and graph. That's the right default for a
 regulated bank but not for a cypherpunk wallet. This doc lays out a
 **ladder of privacy levels** users (or clerk policies) can opt into,
 how each affects the existing cross-clerk and settlement flows, and
-what mini-clerk would need to grow to support each.
+what cipher-clerk would need to grow to support each.
 
 ## The ladder
 
@@ -71,7 +71,7 @@ balance." Most plausible cypherpunk use of a bank-style ledger.
 ### L2 — graph privacy from the clerk (notes/nullifiers)
 
 The clerk also doesn't learn which accounts touched which transfer.
-Zcash/Penumbra/Aztec model on top of mini-clerk.
+Zcash/Penumbra/Aztec model on top of cipher-clerk.
 
 **How:**
 - A parallel **note + nullifier** layer beside the account model.
@@ -138,7 +138,7 @@ pool. Users move value between them via:
 - **Open** (note → account): spend the note, credit an account.
 
 This is the Zcash transparent ↔ shielded pool generalized to the
-mini-clerk model. Useful for bridging between regulated counterparties
+cipher-clerk model. Useful for bridging between regulated counterparties
 (transparent accounts) and private peer payments (notes).
 
 ## Effect on the cross-clerk + settlement flows
@@ -198,7 +198,7 @@ with the clerk for regulatory-delivery purposes, while still not
 seeing the values in normal operation. "Clerk doesn't see, regulator
 does on warrant."
 
-## What mini-clerk would need to grow
+## What cipher-clerk would need to grow
 
 Per level. Each builds on the prior.
 
@@ -325,7 +325,7 @@ auth, the same rolling balance commitments. Privacy levels are
 ├─────────────────────────────────────┤
 │ L0: Pedersen commitments + Schnorr  │
 │     + per-(ledger,layer) zero-sum   │
-│     == mini-clerk v0.1 kernel       │
+│     == cipher-clerk v0.1 kernel       │
 └─────────────────────────────────────┘
 ```
 
