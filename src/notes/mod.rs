@@ -407,6 +407,17 @@ pub fn open(
     if !pool.contains_commitment(&commitment) {
         return Err(NotePoolError::NoteNotInTree);
     }
+    // Defense-in-depth: refuse to derive a nullifier from a spend
+    // key whose public form doesn't match the note's owner. Without
+    // this check a caller (CLI or host) could pass a mismatched
+    // spend_key and the pool would accept the resulting nullifier
+    // (different from the legit one) — first-claimant-wins, even
+    // though the kernel-side balance check would catch a subsequent
+    // legitimate spend, the attacker would already have stolen the
+    // value. The library now refuses at the source.
+    if spend_key.public() != note.owner {
+        return Err(NotePoolError::InvalidProof);
+    }
     let nf = note.nullifier(spend_key);
     pool.spend(nf)?;
 

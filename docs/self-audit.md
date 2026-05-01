@@ -66,6 +66,198 @@ both sides exercised in a single test, not pinned independently.
 
 ## 🟡 Findings
 
+### #11 — notes::open accepted any spend_key without owner-binding check
+
+**Found:** 2026-05-01
+**Fixed:** 2026-05-01
+
+`notes::open(note, spend_key, …)` derived a nullifier via
+`note.nullifier(spend_key)` without first verifying that
+`spend_key.public() == note.owner`. A library-level caller (host
+code outside the CLI) could pass a mismatched `spend_key` and the
+pool would accept the resulting nullifier (which is different from
+the legitimate owner's nullifier).
+
+**Attack scenario** (assumes the attacker has somehow obtained
+`note.rho` and access to `pool_secret`):
+1. Attacker crafts an arbitrary `spend_key` (any random scalar).
+2. Calls `open(note, fake_spend_key, …, attacker_account)`.
+3. `pool.contains_commitment` ✓ (real note is in the pool).
+4. `note.nullifier(fake_spend_key)` produces a fresh nullifier
+   that hasn't been seen before (different from what the legit
+   owner would derive).
+5. `pool.spend(fake_nullifier)` accepts.
+6. Kernel transfer debits `shielded_pool`, credits
+   `attacker_account` for `note.value`.
+7. Legit holder later tries to spend → their nullifier is also
+   unseen → pool accepts → kernel transfer attempts to debit
+   shielded_pool → `BalanceMustNotBeNegative` (assuming flagged) →
+   legit spend rejected. Attacker's spend already committed.
+
+**Severity:** 🟡 — only exploitable by a privileged caller. The CLI
+shells through to `open` only after looking up the holder's secret
+key from `state.secrets[note.owner]`, so the CLI path is safe. But
+a library caller writing their own host code (a future VOS actor,
+say) could trip this.
+
+**Fix:** one-line check before nullifier derivation:
+```rust
+if spend_key.public() != note.owner {
+    return Err(NotePoolError::InvalidProof);
+}
+```
+
+The `pool_secret` privilege requirement scoped the attack to
+clerk-operator-level threats, but defense-in-depth at the library
+boundary is cheap and right.
+
+**Discovery method:** notes module audit. Walked through "what does
+each accept-path actually verify" for every `verify_*` and the
+seal/open functions. Noticed that nullifier derivation didn't bind
+to owner.
+
+### #10 — settlement: `sum_commits` permits non-canonical net_flow bytes
+
+**Found:** 2026-05-01
+**Status:** documented, by design
+
+`settlement::sum_commits(a, b)` decompresses each `Amount.0`
+permissively:
+
+```rust
+let pa = a.to_point().unwrap_or_else(RistrettoPoint::identity);
+let pb = b.to_point().unwrap_or_else(RistrettoPoint::identity);
+Amount::from_point(&(pa + pb))
+```
+
+A non-canonical 32-byte net_flow value decompresses to None and gets
+silently treated as the identity point. This means a maliciously-
+crafted claim with bogus bytes that doesn't represent any real
+Pedersen commitment is interpreted as "zero" for the cancellation
+check.
+
+**Attack analysis:**
+- Honest A vs. malicious B with bogus bytes: A's real point + identity
+  ≠ identity → `NetFlowDoesNotCancel`. Honest party protected.
+- Both malicious with bogus bytes: identity + identity = identity →
+  reconcile passes. But the semantic outcome ("both sides agreed to
+  zero net flow") is a self-consistent claim — a chain settlement
+  layer reading this would credit both with "no obligation." Both
+  parties cooperated to lie about having no business; the lie is
+  internally consistent.
+
+**Why it's by design:** the cryptographic primitive's contract is
+"these two byte strings sum to identity in the group." Permissive on
+encoding is consistent. Strict byte-level checks are a settlement-
+layer concern (the chain-bound consumer can add `.to_point()
+.ok_or(InvalidNetFlow)?` if they need it).
+
+**Recommendation for downstream:** chain settlement code consuming
+`reconcile`'s OK should additionally verify `net_flow.to_point()` is
+`Some` for both claims, OR verify that `net_flow_a.0 ==
+-net_flow_b.0` at the byte level (which excludes the bogus-bogus
+case).
+
+### #8 — voucher: no `issuer` field in wire format; receivers track via context
+
+**Found:** 2026-05-01
+**Status:** documented, by design
+
+`Voucher` and `ShieldedVoucher` don't carry an issuer pubkey field.
+Verification requires the receiver to know which clerk's key to
+verify against, supplied as a parameter to `verify_signature`,
+`verify_against`, `verify_with_envelope`, and `scan`. CLI's
+`cross-receive` takes `--from-clerk <hex>` explicitly.
+
+**Why this is fine:** cross-clerk vouchers ride context-bound
+channels; the receiver always knows which sender they're expecting.
+Embedding the issuer in the wire format would be redundant for
+known-pair flows and would slightly leak issuer identity in
+public-archival scenarios.
+
+**Why a future change might add it:** for "voucher dropped on a
+chain" use cases where multiple senders post to a shared inbox, the
+receiver scans without knowing the sender in advance. Today this
+isn't supported by the wire format. `voucher::proof::Public.issuer`
+already includes the field — a future wire bump could lift it from
+proof-public to wire-format-direct.
+
+### #9 — voucher: library-side verify methods don't dispatch on `proof.mode`
+
+**Found:** 2026-05-01
+**Status:** documented, by design
+
+`Voucher::verify_signature` and friends check the OUTER
+`self.signature` over the canonical wire payload. They do NOT inspect
+or verify `self.proof.mode`. For `Mode::Signature`, the inner
+proof's signature verification is a separate `proof::signature::
+verify` call against `voucher::proof::public_bytes`. For
+`Mode::External`, dispatch is the caller's responsibility (route to
+their privacy-runtime verifier).
+
+CLI's `cross-receive` and `shielded-receive` do dispatch correctly
+(commit `f169a7c`). Library users who only call `verify_signature`
+and skip the inner-proof verify are accepting the outer signature as
+the entire trust check — fine when issuer is trusted, weaker than
+the inner-proof construction's intent.
+
+Documented in `docs/proofs.md`. Worth re-emphasizing in
+`docs/voucher` if/when a `voucher` doc lands.
+
+### #6 — viewing_keys: AEAD key/nonce derivation share the ENVELOPE_DOMAIN tag
+
+**Found:** 2026-05-01
+**Status:** documented, no fix
+
+`derive_aead_key(shared, e_pk)` and `derive_aead_nonce(e_pk)` both
+hash under `ENVELOPE_DOMAIN = b"cipher-clerk/envelope/v2"`,
+distinguishing themselves only by the structural difference of the
+input parts:
+
+```rust
+fn derive_aead_key(shared, e_pk)  → blake2b_256(D, [shared, e_pk])
+fn derive_aead_nonce(e_pk)        → blake2b_256(D, [b"nonce", e_pk])
+```
+
+Stylistically, two distinct derivations from the same domain tag
+relying on input shape for separation is a code smell. In practice
+safe:
+
+- The two hash inputs have different total byte lengths (64 vs 37),
+  and blake2b internalizes length so the states differ.
+- A collision between `H(D || shared32 || epk32)` and
+  `H(D || "nonce"5 || epk32)` would require finding 32-byte
+  `shared` whose first 5 bytes are `"nonce"` AND whose remaining
+  bytes hash collide with the no-shared-prefix variant — preimage-
+  resistance covers it.
+
+**Cleaner alternative** for future hardening: separate domains
+(`cipher-clerk/envelope/key/v2` and `cipher-clerk/envelope/nonce/v2`).
+Wire-format break (every existing envelope ciphertext / nonce
+changes), so deferred. Tracked here so a future maintainer doesn't
+miss the question.
+
+### #7 — viewing_keys: OutgoingViewingKey is currently dead code
+
+**Found:** 2026-05-01
+**Status:** documented, by design
+
+`OutgoingViewingKey` and the `ovk` half of `FullViewingKey` are
+derived but unused — nothing in the codebase produces or consumes an
+"outgoing-tagged" envelope. The crypto exists for a future
+expansion (Zcash-style outgoing-side scanning); today's audit handoff
+via `FullViewingKey` only exercises the `ivk` half.
+
+**Implication:** auditors who receive an `fvk` cannot scan
+*outgoing* shielded vouchers (notes the holder *sent*) — only
+incoming. Documented explicitly in `STATUS.md` and the
+`account audit-export` CLI help text. Not a bug.
+
+**To unlock:** a future commit adds `EncryptedNoteEnvelope::seal_outgoing`
+that produces ovk-tagged envelopes alongside the ivk-tagged ones,
+plus matching scan helpers using the `ovk`. Then `FullViewingKey` is
+fully audit-functional.
+
 ### #5 — Misleading `TimestampMustBeZero` error code for IMPORTED-needs-nonzero
 
 **Found:** 2026-05-01
@@ -222,11 +414,11 @@ new callers. Not done — tracked here for awareness.
 - [x] `crypto` (Pedersen commit, Schnorr-on-Ristretto, blake2b helpers)
 - [x] `merkle` (flat + SMT) — finding #4 documented
 - [x] `kernel` (apply_batch, signature verification, balance checks) — finding #5 surfaced + fixed; signing path / linked-chain rollback / void mirror / pending finalize / closure check all reviewed clean
-- [ ] `viewing_keys` (ivk/ovk/fvk derivation, ECDH envelopes, AEAD)
-- [ ] `voucher` (cross-clerk wire format)
-- [x] `disclosure` — finding #1 surfaced + fixed; deeper review still pending
-- [ ] `settlement` (per-peer net-flow + bilateral reconcile)
-- [ ] `notes` (commitment, nullifier, NotePool, seal/open, anchor history)
+- [x] `viewing_keys` (ivk/ovk/fvk derivation, ECDH envelopes, AEAD) — findings #6, #7 documented; ECDH/AEAD/CT/from_bytes paths reviewed clean
+- [x] `voucher` (cross-clerk wire format) — findings #8, #9 documented; from_bytes parser overflow-safe; verify_with_envelope binding check protects against substitution attacks; signature-first order ensures fail-fast
+- [x] `disclosure` — finding #1 surfaced + fixed; legacy prove_/verify_ helpers reviewed clean (header-equality check is defensive but redundant with signature check; signed bytes match documented layout)
+- [x] `settlement` (per-peer net-flow + bilateral reconcile) — finding #10 documented; signing payload, claimant-clerk self-binding, peer-pairing in reconcile, multi-peer aggregation all reviewed clean
+- [x] `notes` (commitment, nullifier, NotePool, seal/open, anchor history) — finding #11 surfaced + fixed; commitment+nullifier preimage-resistance reviewed clean; seal_many overflow-safe; pool's O(N²) anchor recompute documented in PLAN as performance concern (not soundness)
 - [ ] `proof` (envelope, signature mode)
 - [ ] `fmd` (S-FMD2 port to Ristretto255)
 - [ ] cross-cutting: parser overflow safety, panic surfaces in
