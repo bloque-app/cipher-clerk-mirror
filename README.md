@@ -3,6 +3,11 @@
 A `no_std` Rust core library for a **confidential double-entry
 financial ledger**.
 
+> **Tutorial** — read [`docs/book/`](docs/book/src/SUMMARY.md) for
+> a layered walk through the privacy ladder (L0 transparent → L1
+> hidden amounts → L2 hidden graph → L3 hidden metadata → L3
+> hidden payee). Build with `cd docs/book && mdbook serve`.
+
 You give it signed transfers; it gives you balanced state transitions
 where amounts are hidden, accounts authenticate their own debits, and
 every accept/reject decision is deterministic and reproducible — the

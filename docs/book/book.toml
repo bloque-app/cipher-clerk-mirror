@@ -1,0 +1,16 @@
+[book]
+title = "CipherClerk"
+description = "A no_std confidential double-entry ledger — tutorial and reference"
+authors = ["Daniel Olano"]
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/virto-network/cipher-clerk"
+edit-url-template = "https://github.com/virto-network/cipher-clerk/edit/main/docs/book/{path}"
+
+[output.html.fold]
+enable = true
+level = 1
