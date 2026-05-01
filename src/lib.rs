@@ -38,6 +38,9 @@ pub mod notes;
 #[cfg(feature = "fmd-experimental")]
 pub mod fmd;
 
+#[cfg(feature = "stealth-experimental")]
+pub mod stealth;
+
 pub mod prelude;
 
 pub use kernel::{apply_account_creations, apply_batch};

@@ -50,6 +50,11 @@ notes = ["viewing-keys"]
 # Behind a separate feature flag from `viewing-keys` so it can't be
 # accidentally enabled.
 fmd-experimental = ["signing", "dep:subtle"]
+# L3 stealth addresses (Phase 1, Ristretto-native port of Penumbra's
+# diversifier scheme). EXPERIMENTAL: implementation has not been
+# externally audited; see docs/stealth.md for the construction and
+# the discipline rules. Do NOT deploy with real value until reviewed.
+stealth-experimental = ["signing", "viewing-keys"]
 # Umbrella turning on every roadmap module at once.
 roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
 
