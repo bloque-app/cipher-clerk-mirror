@@ -230,8 +230,10 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
   the voucher in `FlaggedShieldedVoucher::new_compact` using the
   bundled `ck_d`. `shielded-receive` auto-detects the flagged form
   via the wire domain tag.
-- **CLI: `account fmd-detection-key --address <bech>`.** Hands out
-  per-address detection capability without revealing `ivk`.
+- ✅ **CLI: `account fmd-detection-key --address <bech>`.** Shipped.
+  Hands out per-address compact-form detection capability without
+  revealing `ivk`. `fmd-prefilter` auto-detects the form via wire
+  domain tag.
 
 ## References
 

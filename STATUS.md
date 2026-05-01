@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **313 passing** (lib + integration + property; workspace-wide) |
+| Tests | **317 passing** (lib + integration + property; workspace-wide) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -68,7 +68,7 @@ state under `--path`. Subcommands:
 | Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
 | L2 notes | `seal`, `open`, `notes-list` |
 | Audit | `account audit-export` (fvk hex), `audit-scan --fvk <hex> --issuer <hex>` |
-| FMD (experimental) | `account fmd-clue-key`, `account fmd-detection-key`, `fmd-flag`, `fmd-prefilter` |
+| FMD (experimental) | `account fmd-clue-key`, `account fmd-detection-key [--address <bech>]` (per-address compact form when set), `fmd-flag`, `fmd-prefilter` (auto-detects standard vs compact dk form) |
 | Stealth (experimental) | `account stealth-address --index <i>` (Bech32m `cclerk1...` output) |
 | Diagnostics | `voucher-inspect`, `state-root`, `balance`, `history`, `list` |
 | Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
@@ -153,7 +153,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 313 tests total (workspace-wide, `--all-features`). Includes:
+- 317 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.

@@ -304,9 +304,10 @@ follow-up `--fmd-precision` flag on `shielded-send`.
   the voucher in `FlaggedShieldedVoucher::new_compact` using the
   bundled `ck_d`; `shielded-receive` auto-detects via the wire
   domain tag.
-- **CLI: `account fmd-detection-key --address <bech>`.** Hands out
-  per-address detection capability without leaking ivk; pairs with
-  a `fmd-prefilter --compact` mode.
+- ✅ **CLI: `account fmd-detection-key --address <bech>`.** Shipped.
+  Hands out per-address compact-form detection capability;
+  `fmd-prefilter` auto-detects standard vs compact dk form by
+  domain tag.
 - **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24 (FP rate
   ≤ 1/16M); we kept 14 from the original port. Bumping is a wire
   break on the standard `Flag` (CIPHERTEXT_BYTES 2 → 3) that comes

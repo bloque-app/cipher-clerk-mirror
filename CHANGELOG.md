@@ -9,6 +9,43 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — per-address FMD detection-key handout
+
+`CompactDetectionKey` gets canonical wire bytes:
+
+- `to_bytes` / `from_bytes` with domain
+  `cipher-clerk/fmd2/detection-key/v1`. Disjoint from
+  `super::DetectionKey`'s `cipher-clerk/fmd/detection-key/v1` — the
+  two forms cannot be swapped at the wire boundary.
+
+CLI `account fmd-detection-key` gets `--address <bech>`:
+
+- Default: writes the wallet-level standard-form dk (unchanged).
+- With `--address`: writes the per-address compact-form dk derived
+  via `IncomingViewingKey::compact_fmd_secret(d).detection_key(γ)`.
+  Sanity-check that `address.ck_d` matches the holder's derivation
+  before writing — handing in a different account's address fails
+  with a clear error rather than silently writing an unusable key.
+
+CLI `fmd-prefilter` auto-detects detection-key form by domain tag:
+
+- Tries `DetectionKey::from_bytes` first; falls back to
+  `CompactDetectionKey::from_bytes`. No new flag needed; the wire is
+  self-describing. Prints `detection key: wallet-level` or
+  `per-address (compact)` at the start of the run so the user can
+  confirm.
+
+End-to-end capability separation verified: a per-address dk for
+`addr0` matches only the voucher targeted at `addr0` (`addr1`'s
+voucher misses). Cross-scheme isolation verified: a wallet-level
+standard dk gives 0 hits on compact-flagged vouchers.
+
+4 new compact-detection-key tests cover round-trip, wrong-domain
+rejection, invalid-precision rejection, and length-mismatch
+rejection.
+
+313 → 317 tests workspace-wide.
+
 ### Added — CLI: `shielded-send --fmd-precision`
 
 Pairs with `--to-address`. When set, wraps the `ShieldedVoucher` in
