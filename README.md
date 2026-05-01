@@ -35,9 +35,7 @@ bootstrap_journal(&mut state, journal_id, registrar.public, /*code=*/ 1);
 let alice = state.create_account(journal_id, alice_kp.public, /*ledger=*/ 840, 100, &registrar.secret)?;
 let bob   = state.create_account(journal_id, bob_kp.public,   /*ledger=*/ 840, 100, &registrar.secret)?;
 
-let blinding = Blinding::random(&mut rand_core::OsRng);
-let amt = Amount::commit(100, &blinding);
-oracle.openings.insert(amt.0, (100, blinding));
+let amt = oracle.commit(100); // commits + records the opening
 
 let t = Transfer::builder(journal_id)
     .debit(&alice, Layer::Settled, amt)

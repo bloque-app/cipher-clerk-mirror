@@ -41,10 +41,9 @@ let bob_acc = state.create_account(
 )?;
 
 // 3. Post a transfer: alice → bob, $100.
-let amount = 100u64;
-let blinding = Blinding::random(&mut rand_core::OsRng);
-let amt = Amount::commit(amount, &blinding);
-oracle.openings.insert(amt.0, (amount, blinding));
+//    `oracle.commit(value)` builds an `Amount` with a fresh blinding
+//    and records the opening in one call.
+let amt = oracle.commit(100);
 
 let t = Transfer::builder(journal_id)
     .debit(&alice_acc, Layer::Settled, amt)
