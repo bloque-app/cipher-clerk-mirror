@@ -50,9 +50,10 @@ use subtle::{Choice, ConstantTimeEq};
 use crate::crypto::{blake2b_256, blake2b_512};
 
 /// Maximum supported precision (bits). FP rate at full precision is
-/// `2^-MAX_PRECISION`. Phase 2: 14 (FP ≈ 6e-5 ≈ 1/16384) — comfortable
-/// upper bound for delegated-scanning scenarios.
-pub const MAX_PRECISION: usize = 14;
+/// `2^-MAX_PRECISION` ≈ 1/16M at γ=24. Matches Penumbra's
+/// `decaf377-fmd2::MAX_PRECISION = 24` so the compact form has the
+/// same precision ceiling as its source-of-truth construction.
+pub const MAX_PRECISION: usize = 24;
 
 /// Bytes needed to hold up to `MAX_PRECISION` ciphertext bits.
 pub const CIPHERTEXT_BYTES: usize = MAX_PRECISION.div_ceil(8);
@@ -83,7 +84,7 @@ impl Precision {
     /// Construct from `bits`. Returns `None` if `bits == 0` (vacuous,
     /// always accepts) or `bits > MAX_PRECISION`.
     pub fn new(bits: u8) -> Option<Self> {
-        if bits == 0 || bits as usize > MAX_PRECISION {
+        if bits == 0 || (bits as usize) > MAX_PRECISION {
             None
         } else {
             Some(Self(bits))
@@ -104,9 +105,9 @@ impl Precision {
 /// `blake2b_512` with per-index domain bytes, so a backup of the seed
 /// is all you need to reconstruct any clue/detection key.
 ///
-/// Compact storage: 32 bytes vs. `MAX_PRECISION × 32 = 448` bytes if
-/// the scalars were stored directly. Easier to back up, easier to
-/// hold in a small KV slot.
+/// Compact storage: 32 bytes vs. `MAX_PRECISION × 32` bytes (= 768
+/// at γ_max = 24) if the scalars were stored directly. Easier to
+/// back up, easier to hold in a small KV slot.
 #[derive(Clone)]
 pub struct RootKey {
     seed: [u8; 32],
@@ -227,8 +228,8 @@ impl ClueKey {
     }
 
     /// Canonical wire bytes: domain tag || γ_max × 32-byte compressed
-    /// Ristretto points. Always [`CLUE_KEY_BYTES`] = 28 + 14·32 = 476
-    /// at MAX_PRECISION = 14.
+    /// Ristretto points. Always [`CLUE_KEY_BYTES`] = 28 + γ_max·32
+    /// (= 796 at MAX_PRECISION = 24).
     pub fn to_bytes(&self) -> [u8; CLUE_KEY_BYTES] {
         let mut out = [0u8; CLUE_KEY_BYTES];
         out[..CLUE_KEY_DOMAIN.len()].copy_from_slice(CLUE_KEY_DOMAIN);

@@ -131,7 +131,7 @@ recovers detection capability for a specific address.
 **Receiver path:** `IncomingViewingKey::compact_fmd_secret(d)` runs
 the same derivation and returns a `fmd::CompactSecretKey` from which
 the holder builds a `fmd::CompactDetectionKey` at any precision
-γ ∈ 1..=14. Capability handoff (handing `dtk_d` to a remote scanner)
+γ ∈ 1..=24. Capability handoff (handing `dtk_d` to a remote scanner)
 gives detection authority for ONE address — no leak to other
 addresses, no leak of `ivk`.
 

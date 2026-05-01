@@ -498,7 +498,7 @@ enum Cmd {
         /// `pk_d` value. EXPERIMENTAL — stealth scheme is unaudited.
         #[arg(long)]
         to_address: Option<String>,
-        /// Attach an FMD flag at this precision (γ ∈ 1..=14, FP rate
+        /// Attach an FMD flag at this precision (γ ∈ 1..=24, FP rate
         /// `2^-γ`). Requires `--to-address` (the bundled `ck_d` is
         /// the FMD clue key the flag commits to). Output is a
         /// `FlaggedShieldedVoucher` instead of a bare voucher;
@@ -1319,7 +1319,7 @@ fn account_fmd_detection_key(
     use cipher_clerk::stealth::Address;
     use cipher_clerk::viewing_keys::SpendKey;
     let prec = Precision::new(precision)
-        .ok_or_else(|| anyhow!("precision must be 1..=14, got {precision}"))?;
+        .ok_or_else(|| anyhow!("precision must be 1..=24, got {precision}"))?;
     let account = state.account_by_name(name)?;
     let secret = state
         .secrets
@@ -1393,7 +1393,7 @@ fn fmd_flag(
     use cipher_clerk::voucher::ShieldedVoucher;
 
     let prec = Precision::new(precision)
-        .ok_or_else(|| anyhow!("precision must be 1..=14, got {precision}"))?;
+        .ok_or_else(|| anyhow!("precision must be 1..=24, got {precision}"))?;
     let voucher_bytes = std::fs::read(voucher_path)
         .context(format!("read {}", voucher_path.display()))?;
     let voucher = ShieldedVoucher::from_bytes(&voucher_bytes)
@@ -2265,7 +2265,7 @@ fn shielded_send(
     let (bytes, fmd_note) = match (fmd_precision, &stealth_dest) {
         (Some(gamma), Some(addr)) => {
             let prec = Precision::new(gamma)
-                .ok_or_else(|| anyhow!("--fmd-precision must be 1..=14, got {gamma}"))?;
+                .ok_or_else(|| anyhow!("--fmd-precision must be 1..=24, got {gamma}"))?;
             let flagged = FlaggedShieldedVoucher::new_compact(
                 voucher,
                 &addr.ck_d,

@@ -41,7 +41,7 @@ The module (`cipher_clerk::fmd`) exposes:
 | `RootKey` | Master FMD secret. `MAX_PRECISION` scalars. |
 | `ClueKey` | Public side; senders use this to flag. `MAX_PRECISION` Ristretto points. |
 | `DetectionKey` | Receiver/scanner side at some precision γ ≤ MAX. γ scalars. |
-| `Flag` | Wire-format flag (`P, y, precision, ciphertext`). 67 bytes at MAX=14. |
+| `Flag` | Wire-format flag (`P, y, precision, ciphertext`). 68 bytes at MAX=24. |
 
 Operations:
 
@@ -68,8 +68,9 @@ if detection_key.test(&received) {
 }
 ```
 
-`MAX_PRECISION = 14` (FP rate at full precision = `2^-14 ≈ 6e-5`).
-Detector / sender pick any γ in `1..=14`.
+`MAX_PRECISION = 24` (FP rate at full precision ≈ `2^-24 ≈ 1/16M`).
+Matches Penumbra's `decaf377-fmd2::MAX_PRECISION`. Detector / sender
+pick any γ in `1..=24`.
 
 ## The scheme: S-FMD2
 
@@ -240,7 +241,7 @@ Run: `cargo bench --features fmd-experimental --bench fmd`.
 ## Compact form (BIP32-HKD; in `fmd::compact`)
 
 The standard scheme above ships γ_max-independent secret scalars and
-a γ_max × 32 = 448-byte public clue key. That doesn't fit in a
+a γ_max × 32 = 768-byte public clue key. That doesn't fit in a
 stealth payment address. v0.6 ports Penumbra's `decaf377-fmd2`
 **BIP32-style HKD compact construction** alongside, giving a 32-byte
 public form (`CompactClueKey`) that bundles directly into the 80-byte
@@ -316,10 +317,10 @@ detection key.
   with `--to-address` and produces a `FlaggedShieldedVoucher` via
   `new_compact` using the bundled `ck_d`; `shielded-receive`
   auto-detects via the wire domain tag.
-- **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24; we kept
-  14 from the original port. Bump is a wire break on `Flag`
-  (CIPHERTEXT_BYTES 2 → 3) — costs nothing if we touch wire formats
-  again before publish.
+- ~~**MAX_PRECISION bump 14 → 24.**~~ ✅ Shipped. γ_max now matches
+  Penumbra's `decaf377-fmd2::MAX_PRECISION = 24`. Wire break on the
+  standard form: `Flag` is now 68 bytes (was 67), `ClueKey::to_bytes`
+  is now 796 bytes (was 476). Compact-form `Flag` follows.
 - **Constant-time benchmark for compact form.** Existing `benches/fmd.rs`
   covers the standard-scheme `test()`; an analog for compact `test()`
   is straightforward.

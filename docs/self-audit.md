@@ -120,10 +120,11 @@ or 32 bytes. Wire-format break, not a security issue.
 ### #13 — fmd: per-index byte in `from_seed` wraps at MAX_PRECISION ≥ 256
 
 **Found:** 2026-05-01
-**Status:** documented, no fix at current MAX_PRECISION = 14
+**Status:** documented, no fix at current MAX_PRECISION = 24
+(raised from 14 in v0.6; still well below 256)
 
 `RootKey::from_seed` uses `(i as u8).to_le_bytes()` as the per-index
-domain byte for blake2b. With `MAX_PRECISION = 14`, indices 0-13 fit
+domain byte for blake2b. With `MAX_PRECISION = 24`, indices 0-23 fit
 in u8. If a future version raises MAX_PRECISION to 256, index 255 is
 fine but index 256 wraps to 0 — collision with index 0's derivation,
 producing TWO identical scalars in the root.

@@ -8,7 +8,7 @@
 //! ## Why
 //!
 //! The standard S-FMD2 scheme in [`super`] uses a γ_max-point clue key
-//! (γ_max × 32 = 448 bytes at γ_max = 14). That doesn't fit in a stealth
+//! (γ_max × 32 = 768 bytes at γ_max = 24). That doesn't fit in a stealth
 //! payment address. Penumbra's deployed scheme uses a single 32-byte
 //! clue key derived via BIP32-style hierarchical derivation, which DOES
 //! fit (alongside `d` and `pk_d` for an 80-byte address).
