@@ -6,7 +6,27 @@ Done* (concrete bar). For shipped work see
 [CHANGELOG](CHANGELOG.md); for the current capability matrix see
 [STATUS](STATUS.md).
 
-## Milestone v0.2 — proof API & VOS host wiring
+## Active
+
+The library is in a coherent shippable state. Three load-bearing
+items remain:
+
+1. **Self-audit.** No external auditor is engaged; the substitute
+   is a thorough internal review of every privacy-claiming module.
+   Output: `docs/self-audit.md` plus any code/doc fixes the audit
+   surfaces. Lifts `fmd-experimental` only if the audit finds nothing
+   structural.
+2. **L3 stealth addresses (Ristretto-native).** Same discipline as
+   FMD: published spec → line-by-line port → prominent
+   `experimental` gate. Layered atop FMD for full payee-anonymity.
+3. **First real-world consumer.** A VOS actor in a sibling repo will
+   exercise the API. Crates.io publication waits until that consumer
+   has validated the surface (no churn after publishing).
+
+Items 1 and 2 don't depend on each other and can ship in either
+order. Item 3 is timed by the sibling repo, not this one.
+
+## Milestone v0.2 — proof API & VOS host wiring (✅ closed)
 
 cipher-clerk's role in privacy is to define **what gets proved** for
 each kind of record (vouchers, disclosures, settlements, shielded
@@ -77,9 +97,11 @@ just signature presence.
       `anchor_witness`; `check` verifies it against
       `leaf_hash(commit.0)` and `public.anchor`.
 
-**v0.2 is done.** What remains to close out and tag is doc polish.
+**v0.2 closed.** Every definition-of-done item is either shipped (✅)
+or explicitly de-scoped (—). Tag `v0.2.0` is held until the first
+real-world consumer (VOS actor) validates the surface.
 
-## Milestone v0.3 — production-grade primitives
+## Milestone v0.3 — production-grade primitives (✅ closed)
 
 Items that aren't soundness-blocking today but are required before a
 deployment.
@@ -112,9 +134,13 @@ real money.
       domain tags + payload lengths in
       `tests/wire_format_determinism.rs` (Account, Transfer,
       Voucher, ShieldedVoucher, SettlementClaim, DisclosureProof,
-      Note commitment). Catches silent rkyv layout drift.
+      Note commitment, plus every per-circuit `*::proof::public_bytes`
+      domain and the `proof::Mode` byte tags). Catches silent rkyv
+      layout drift and silent domain-tag rename.
 
-## Milestone v0.4 — privacy depth
+**v0.3 closed.**
+
+## Milestone v0.4 — privacy depth (in progress; one item open)
 
 Round out the L2/L3 privacy ladder beyond the data-structural v0.1
 versions.
@@ -148,10 +174,17 @@ versions.
       at fixed precision. **Unaudited** — `fmd-experimental` feature
       flag stays as a structural reminder until external review. See
       `docs/fmd.md` for the full construction and discipline rules.
-- [ ] **L3 stealth addresses.** Either Decaf377 import (for
-      Penumbra-compatible diversifier-based stealth) or Ristretto-
-      native diversifier scheme. Layered atop FMD for
-      payee-anonymity. Larger crypto undertaking; deferred.
+- [ ] **L3 stealth addresses (Ristretto-native).** Diversifier-based
+      stealth: a recipient publishes a static "address" that is
+      essentially `(diversifier, fvk_pub_components)`; senders derive
+      a fresh ephemeral pubkey per transaction such that the
+      recipient (with their FVK) can detect-and-decrypt while
+      observers cannot link two transactions to the same address.
+      Layered atop FMD for the metadata-privacy half. Same discipline
+      as FMD's port: published spec → line-by-line transcription →
+      prominent `experimental` feature flag → self-audit pass before
+      lifting it. Reference designs to draw from: Zcash's Sapling
+      stealth, Penumbra's diversifier scheme.
 - [—] **Cross-clerk shielded with multi-output notes.** *Local
       multi-output ✅ shipped:* `notes::seal_many(notes)` mints N
       notes from one transparent debit (single kernel transfer for
@@ -167,22 +200,27 @@ versions.
       decrypts each voucher with the fvk; prints hits and a summary).
       Outgoing-note scanning lands when `ovk`-tagged envelopes ship.
 
-## Milestone v0.5 — ergonomics + ecosystem
+## Milestone v0.5 — ergonomics + ecosystem (mostly closed)
 
 Lower-priority polish that makes the library more pleasant to adopt.
 
-- [ ] **Crate publication.** Push `cipher-clerk` and
-      `cipherclerk-cli` to crates.io. Sort out the workspace
-      version-bump dance.
+- [—] **Crate publication.** *Held back deliberately:* push to
+      crates.io waits until the first real-world consumer (VOS actor
+      in sibling repo) has exercised the surface. Avoids the version-
+      bump churn that comes from publishing too early. LICENSE files
+      and metadata are in place; `cargo publish --dry-run` clean.
 - [x] **Doc.rs feature config.** ✅ Set:
       `[package.metadata.docs.rs] all-features = true` in
       `Cargo.toml`. Renders the full roadmap surface on docs.rs.
 - [x] **MSRV declaration.** ✅ Set: `rust-version = "1.85"` (edition
       2024 floor) on both crates.
-- [ ] **`Account` / `Transfer` invariant accessors.** Currently
-      `pub` fields. Switch to `pub(crate)` + accessors so external
-      mutation can't desync from kernel state. Cascades through
-      ~30 sites; deferred until the API surface freezes.
+- [—] **`Account` / `Transfer` invariant accessors.** *Deferred
+      indefinitely:* `pub` fields stay until the API surface freezes
+      (i.e. until v1.0). Cascades through ~30 sites; the cost of the
+      refactor is wasted if the surface keeps moving. External mutation
+      that desyncs from kernel state is a documented self-foot-shoot,
+      not a soundness issue (the kernel re-derives invariants on
+      apply).
 - [x] **Currency-name parsing in CLI extends to crypto symbols.**
       ✅ Shipped: `--currency USDC` (and USDT/DAI/PYUSD/EUROC/BTC/ETH/
       SOL/ADA/DOT/WETH) parse to their built-in registry ids.
@@ -197,6 +235,37 @@ Lower-priority polish that makes the library more pleasant to adopt.
       `:exit` (no save), `:help`. Dispatch is shared with one-shot
       mode via the new `dispatch(cmd, state, Option<save_path>)`
       helper; `command_mutates_state` tracks the dirty flag.
+
+**v0.5 status:** every item shipped or explicitly held back.
+
+## Self-audit (active)
+
+No external auditor engaged; doing a thorough internal review
+instead. Scope: every module that makes a privacy or soundness
+claim — kernel, crypto, viewing_keys, voucher, disclosure,
+settlement, notes, fmd, proof. For each, the audit asks:
+
+1. **Soundness invariants** — does every accept path require what it
+   claims to require? Are there witness-shape bugs (length, range,
+   canonicality) that let an attacker pass invalid inputs?
+2. **Domain separation** — does every `blake2b_*` call use a
+   distinct, pinned tag? Could two distinct usages collide on
+   identical input bytes?
+3. **Constant-time properties** — are secret-dependent comparisons
+   CT? Where is timing observable to a network adversary?
+4. **Wire-format ambiguity** — can two distinct logical states
+   produce the same canonical bytes? Are length-prefixed parsers
+   safe on 32-bit targets?
+5. **Trusting trust** — what does each `verify_*` actually verify?
+   Where does signature presence stand in for cryptographic check?
+
+Output: `docs/self-audit.md` with one section per module, findings
+ranked by severity (🔴 fix-before-deploy, 🟡 worth-fixing,
+🟢 informational), and any commits closing the 🔴/🟡 items.
+
+Lift `fmd-experimental` only if the audit finds nothing structural
+in the FMD module. Strike the experimental marker on stealth
+addresses on the same condition once that ships.
 
 ## Wishlist / deferred
 

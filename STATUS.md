@@ -62,41 +62,78 @@ state under `--path`. Subcommands:
 | Group | Commands |
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
-| Same-clerk | `deposit`, `transfer`, `pending` / `post` / `void`, `exchange [--fee]` |
+| Same-clerk | `deposit`, `transfer`, `close`, `pending` / `post` / `void`, `exchange [--fee]` |
 | Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send` / `shielded-receive` |
 | Settlement | `settle`, `settle-verify`, `settle-reconcile` |
 | Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
 | L2 notes | `seal`, `open`, `notes-list` |
+| Audit | `account audit-export` (fvk hex), `audit-scan --fvk <hex> --issuer <hex>` |
+| FMD (experimental) | `account fmd-clue-key`, `account fmd-detection-key`, `fmd-flag`, `fmd-prefilter` |
 | Diagnostics | `voucher-inspect`, `state-root`, `balance`, `history`, `list` |
+| Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
+
+`cipherclerk verify` (under Disclosure) and `cross-receive` /
+`shielded-receive` (under Cross-clerk) route inner proofs through
+`proof::signature::verify` against the typed public-input bytes —
+external-mode verifiers slot in via a one-line substitution.
 
 End-to-end demo: `bash examples/demo.sh`.
 
-## Privacy modules (feature-gated, real bodies + stubbed proofs)
+## Privacy modules (feature-gated)
 
-Wire formats are stable; the *proof* fields are placeholders that v0.2
-swaps for zkVM-produced proofs at the same wire shapes.
+Wire formats are stable. Each privacy module ships both its
+wire-format types and a typed **proof shape** (`Public` / `Secret` /
+`check` / `public_bytes`). Verifiers can route through the built-in
+`Mode::Signature` baseline (clerk-signed public bytes) or substitute
+`Mode::External` to plug in any privacy-preserving runtime
+(Stwo, Risc0, SP1, …). The wire envelope is the same in both modes;
+only the bytes inside change.
 
-The top-level `cipher_clerk::proof` module ships the trait-light proof
-API: `Proof { mode, bytes }` envelope, `ProofMode { Signature, External }`,
-and `proof::signature::{sign, verify}` baseline helpers. Every privacy
-module ships a `proof` submodule with concrete `Public` / `Secret` input
-structs, a `check(public, secret)` function carrying the integrity
-rules, and `public_bytes(public)` for the canonical verifier-side
-bytes — `voucher::proof`, `settlement::proof`, `notes::proof`,
-`disclosure::proof` (with one sub-module per claim shape), and
-`kernel::proof` (the load-bearing state-transition module). One
-kernel proof per batch discharges the state-root half of every
-voucher / disclosure / settlement / shielded-spend proof anchored at
-the same `(root_before, root_after)` pair. See
-[`docs/proofs.md`](docs/proofs.md).
+The top-level `cipher_clerk::proof` module ships:
 
-| Feature | What's real | What's stubbed |
-|---|---|---|
-| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk derivations), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload), **ChaCha20-Poly1305** AEAD (RustCrypto) | None — the AEAD is the vetted RustCrypto impl |
-| `voucher` | `Voucher` and `ShieldedVoucher` types; `sign` / `verify_signature` / `verify_against` (state-root anchoring) / `verify_with_envelope` (binds note_commit to envelope); canonical wire encoding; bounded-length parsers. `voucher::proof::{Public, Secret, check, public_bytes}` for the trait-light proof API | `ZkProof.bytes` is opaque, populated by user's external runtime; voucher::proof::check today covers `amount_commit` binding + balance non-underflow, state-root transition consistency lands later |
-| `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals`, `prove_aggregate_in_window` — each as signed assertions over canonical, domain-separated public-input bytes; self-describing parse via `kind()`. `disclosure::proof::{balance_at_least, transfer_existed, transfer_amount_equals, aggregate_in_window}` sub-modules each ship the trait-light `Public` / `Secret` / `check` / `public_bytes` shape | Proof body is a clerk-key Schnorr signature today; external-mode runtime is wired via `proof::signature` baseline plus per-claim `check`. State-root–transition consistency for `transfer_existed` / `aggregate_in_window` lands with the kernel-side state-transition circuit |
-| `settlement` | `SettlementClaim` per-peer net-flow, `reconcile` with full bilateral cancellation check (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer(claimant, pairs) → AggregatedNetFlow` rolls up N bilateral pairs into per-currency aggregate commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` for the trait-light shape — `check` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign in `claimant_owes` | The claim aggregates the state-root committed outgoing/incoming pseudo-account points; the corresponding aggregation circuit is shipped alongside the kernel-side state-transition circuit |
-| `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection + Merkle anchor; `seal` / `open` kernel bridges through a shielded-pool pseudo-account. `notes::proof::{Public, Secret, check, public_bytes}` for the trait-light shape — `check` enforces nullifier derivation, commitment binding, and per-asset Σ-input == Σ-output value balance | `ShieldedTransfer.proof` opaque without an external runtime; without that runtime, on-chain observers can link `seal` to its eventual `open` by matching value/timing. Merkle membership at `anchor` lands with the state-transition circuit |
+- **`Proof { mode, bytes }`** envelope, **`Mode { Signature, External }`**
+  with a wire-stable `u8` tag, **`ProofError`** taxonomy.
+- **`proof::signature::{sign, verify}`** built-in baseline.
+
+Every privacy module ships a `proof` submodule with the
+`Public` / `Secret` / `check` / `public_bytes` shape:
+
+- **`voucher::proof`** — single circuit; `check` verifies
+  `amount_commit ↔ Pedersen(amount, blinding)` + balance no-underflow.
+- **`settlement::proof`** — `check` verifies
+  `net_flow_commit == ±Pedersen(net_flow_value, blinding)` per the
+  signed direction bit.
+- **`notes::proof`** — `check` verifies (1) per-input nullifier
+  derivation, (2) per-output commitment binding, (3) per-asset value
+  balance, (4) Merkle membership of each spent note's commitment at
+  `public.anchor` via `MerkleInclusionProof`.
+- **`disclosure::proof`** — four sub-modules: `balance_at_least`,
+  `transfer_existed`, `transfer_amount_equals`, `aggregate_in_window`.
+- **`kernel::proof`** — load-bearing state-transition circuit.
+  `Secret<S, O>` generic over `S: LedgerState + Clone` and
+  `O: Oracle + Clone`; `check` runs `apply_batch_refine`, applies the
+  delta to a clone, and asserts the resulting root matches
+  `public.root_after`. One kernel proof per batch discharges the
+  state-root half of every other proof anchored at the same
+  `(root_before, root_after)` pair.
+
+Wire format v2 (`cipher-clerk/voucher/v2`,
+`cipher-clerk/shielded-voucher/v2`) embeds a `Mode` tag byte before
+the proof bytes so receivers can dispatch without out-of-band
+coordination. `disclosure/transfer-amount-equals` is also at v2 with
+`amount_commit` included in the public bytes.
+
+See [`docs/proofs.md`](docs/proofs.md) for the full pattern and
+[`docs/fmd.md`](docs/fmd.md) for the FMD addition.
+
+| Feature | Capabilities |
+|---|---|
+| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto). `FullViewingKey` is audit-grade: `to_bytes` / `from_bytes` + `scan_voucher`. |
+| `voucher` | `Voucher` and `ShieldedVoucher` (wire v2 with `Mode` tag): `sign` / `verify_against` / `verify_with_envelope`; `ShieldedVoucher::scan(issuer, ivks, expected_root)` for wallet-side multi-IVK trial decryption. `voucher::proof::{Public, Secret, check, public_bytes}` for the trait-light proof shape. |
+| `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals` (wire v2 with `amount_commit`), `prove_aggregate_in_window` — domain-separated wire bytes, self-describing parse via `kind()`. `disclosure::proof::{balance_at_least, transfer_existed, transfer_amount_equals, aggregate_in_window}` sub-modules ship the trait-light shape; CLI `verify` routes uniformly through `proof::signature::verify`. |
+| `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign bit. |
+| `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection, append-only commitments, and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces nullifier derivation, commitment binding, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
+| `fmd-experimental` | Ristretto-native S-FMD2 port (Beck/Len/Miers/Green): `RootKey` (32-byte seed), `ClueKey`, `DetectionKey` at variable precision γ ∈ 1..=14, `Flag` (67-byte wire), `FlaggedShieldedVoucher` wrapper, `SpendKey::fmd_root_key()` derivation, CLI subcommands. **EXPERIMENTAL — implementation unaudited.** See [`docs/fmd.md`](docs/fmd.md). |
 
 ## Constant-time properties
 
@@ -114,36 +151,50 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 273 tests total. Includes:
+- 273 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
-  - `tests/wire_format.rs` — rkyv determinism.
+  - `tests/wire_format_determinism.rs` — pinned domain tags + payload
+    layouts for every wire-stable record (Account / Transfer /
+    Voucher / ShieldedVoucher / SettlementClaim / Disclosure shapes /
+    Note commitment / kernel proof / per-circuit proof public-bytes /
+    `Mode` envelope tag).
   - `tests/proptest_*` — shadow-ledger agreement, chain rollback,
     determinism, fuzz inputs, notes seal/open invariants, settlement
     bilateral reconcile.
   - `tests/cross_clerk_flow.rs`, `tests/multi_currency_exchange.rs`,
-    `tests/notes_seal_open.rs`, `tests/convenience_helpers.rs`,
-    `tests/coverage_gaps.rs` — integration-level scenarios.
-- `cargo bench` stub via `benches/kernel.rs`.
+    `tests/notes_seal_open.rs` (now including multi-output `seal_many`),
+    `tests/convenience_helpers.rs`, `tests/coverage_gaps.rs` —
+    integration-level scenarios.
+  - `tests/proof_signature_flow.rs` — end-to-end build → check →
+    sign → wire → verify across every per-circuit proof module.
+- Benchmarks: `benches/kernel.rs` (`required-features = ["helpers"]`)
+  and `benches/fmd.rs` (`required-features = ["fmd-experimental"]`).
+  The FMD bench is also a CT sanity check — at fixed precision the
+  spread between true-positive / random-reject / tampered-y inputs
+  is ≤ 6%, well within system noise.
 
-## Known limitations / NOT yet built
+## Known limitations / by design
 
-- **No real zkVM proofs.** Voucher / disclosure / settlement / notes
-  proof fields are stubbed. The user's `zkpvm` crate (Stwo on PVM)
-  hasn't been wired yet — see [PLAN](PLAN.md).
-- **`MemLedger` is in-memory only.** Per-kind SMTs (accounts /
-  transfers / journals) are updated incrementally on every `put_*`
-  so `root()` is sub-millisecond, but the underlying maps live in
-  RAM. Persistence is the CLI's CSV layer, not a real DB.
-- **CSV persistence is snapshot-style.** `cipherclerk-cli` rewrites
-  every CSV on each command. Fine for the showcase; a real deployment
-  needs append-only storage.
-- **No published crate yet.** `cipher-clerk` and `cipherclerk-cli`
-  haven't been pushed to crates.io.
-- **L3 FMD / stealth addresses.** Not started; the `notes` body
-  doesn't yet support payee anonymity.
-- **Pluggable storage.** Only `MemLedger` exists today. A `sled` or
-  `rkyv-files` backend is in the wishlist.
+- **External proof runtime is the user's choice.** cipher-clerk
+  defines the proof shape (`Public` / `Secret` / `check` /
+  `public_bytes`) and a built-in `Mode::Signature` baseline. Wiring
+  Stwo / Risc0 / SP1 / etc. is a 1-line `Mode::External` substitution
+  on the producer side plus a user-supplied verifier on the consumer
+  side. By design — keeps cipher-clerk runtime-agnostic.
+- **Persistent storage is out of scope by design.** `MemLedger` is
+  the showcase backend; production deployments implement
+  `LedgerState` against their preferred KV (sled, rkyv-files, sqlite,
+  parent-VOS-actor-memory, …). The CLI's CSV layer is reload-on-every-
+  command demo glue, not a deployment target.
+- **L3 stealth addresses.** Not started — only L3 component still
+  open. FMD (the metadata-privacy half) is shipped experimental.
+  Stealth addresses (the payee-anonymity half) layer atop FMD.
+- **`fmd-experimental` is unaudited.** Self-audit pending; flag
+  stays as a structural reminder until a security review concludes.
+- **No published crate yet.** Library is publication-ready (LICENSE
+  files, dry-run clean), but kept off crates.io until first real
+  consumer (a VOS actor in a sibling repo) validates the API surface.
 
 See [PLAN](PLAN.md) for what's next.
