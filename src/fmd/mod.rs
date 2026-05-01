@@ -30,8 +30,14 @@
 //!
 //! False-positive rate at detection precision γ_d is `2^-γ_d`.
 
+pub mod compact;
+
 #[cfg(feature = "voucher")]
 pub mod voucher;
+
+pub use compact::{
+    CompactClueKey, CompactDetectionKey, CompactSecretKey, COMPACT_CLUE_KEY_BYTES,
+};
 
 use alloc::vec::Vec;
 
