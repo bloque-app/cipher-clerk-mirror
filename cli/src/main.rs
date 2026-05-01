@@ -498,6 +498,13 @@ enum Cmd {
         /// `pk_d` value. EXPERIMENTAL — stealth scheme is unaudited.
         #[arg(long)]
         to_address: Option<String>,
+        /// Attach an FMD flag at this precision (γ ∈ 1..=14, FP rate
+        /// `2^-γ`). Requires `--to-address` (the bundled `ck_d` is
+        /// the FMD clue key the flag commits to). Output is a
+        /// `FlaggedShieldedVoucher` instead of a bare voucher;
+        /// `shielded-receive` auto-detects either form. EXPERIMENTAL.
+        #[arg(long, requires = "to_address")]
+        fmd_precision: Option<u8>,
         /// Output path for the shielded-voucher file.
         #[arg(long, short = 'o')]
         out: PathBuf,
@@ -770,7 +777,7 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::NotesList => notes_list(state)?,
         Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
         Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
-        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, to_address, out } => {
+        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, to_address, fmd_precision, out } => {
             shielded_send(
                 state,
                 &from,
@@ -778,6 +785,7 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
                 &to_clerk,
                 to_ivk_pk.as_deref(),
                 to_address.as_deref(),
+                fmd_precision,
                 &out,
             )?;
             save(state)?;
@@ -2037,13 +2045,20 @@ fn shielded_send(
     to_clerk_hex: &str,
     to_ivk_pk_hex: Option<&str>,
     to_address_bech: Option<&str>,
+    fmd_precision: Option<u8>,
     out_path: &std::path::Path,
 ) -> Result<()> {
+    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
+    use cipher_clerk::fmd::Precision;
     use cipher_clerk::notes::Note;
     use cipher_clerk::stealth::Address;
     use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
     use cipher_clerk::voucher::ShieldedVoucher;
     use rand_core::RngCore;
+
+    if fmd_precision.is_some() && to_address_bech.is_none() {
+        bail!("--fmd-precision requires --to-address (the bundled ck_d is the FMD clue key)");
+    }
 
     let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
     let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
@@ -2172,7 +2187,27 @@ fn shielded_send(
         inner_proof,
         issuer_secret,
     );
-    std::fs::write(out_path, voucher.to_bytes())
+
+    // If --fmd-precision was set, wrap the voucher in a
+    // FlaggedShieldedVoucher using the address's bundled ck_d.
+    // The wire bytes the receiver sees auto-detect by domain tag.
+    let (bytes, fmd_note) = match (fmd_precision, &stealth_dest) {
+        (Some(gamma), Some(addr)) => {
+            let prec = Precision::new(gamma)
+                .ok_or_else(|| anyhow!("--fmd-precision must be 1..=14, got {gamma}"))?;
+            let flagged = FlaggedShieldedVoucher::new_compact(
+                voucher,
+                &addr.ck_d,
+                prec,
+                &mut rand_core::OsRng,
+            )
+            .ok_or_else(|| anyhow!("address ck_d does not decompress"))?;
+            (flagged.to_bytes(), Some(format!("flagged at γ={gamma} (FP rate 2^-{gamma})")))
+        }
+        _ => (voucher.to_bytes(), None),
+    };
+
+    std::fs::write(out_path, &bytes)
         .context(format!("write {}", out_path.display()))?;
     let cur_label = currency_display(from_acc.ledger);
     println!(
@@ -2181,6 +2216,9 @@ fn shielded_send(
         hex::encode(local_id.0),
         hex::encode(note_commit.0),
     );
+    if let Some(note) = fmd_note {
+        println!("  fmd:            {note}");
+    }
     Ok(())
 }
 
@@ -2189,6 +2227,9 @@ fn shielded_receive(
     voucher_path: &std::path::Path,
     from_clerk_hex: &str,
 ) -> Result<()> {
+    use cipher_clerk::fmd::voucher::{
+        FlaggedShieldedVoucher, FLAGGED_SHIELDED_VOUCHER_DOMAIN,
+    };
     use cipher_clerk::viewing_keys::{IncomingViewingKey, SpendKey};
     use cipher_clerk::voucher::ShieldedVoucher;
 
@@ -2196,8 +2237,23 @@ fn shielded_receive(
     let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
     let bytes = std::fs::read(voucher_path)
         .context(format!("read {}", voucher_path.display()))?;
-    let voucher = ShieldedVoucher::from_bytes(&bytes)
-        .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
+
+    // Auto-detect the wire form: FlaggedShieldedVoucher prefixes with
+    // its own domain tag. We don't act on the flag here (the wallet
+    // already has ivk and can decrypt directly); we just unwrap to
+    // get at the inner ShieldedVoucher and surface the precision in
+    // the output.
+    let (voucher, flag_note) = if bytes.starts_with(FLAGGED_SHIELDED_VOUCHER_DOMAIN) {
+        let flagged = FlaggedShieldedVoucher::from_bytes(&bytes)
+            .ok_or_else(|| anyhow!("malformed flagged-shielded-voucher"))?;
+        let prec = flagged.flag().precision.as_u8();
+        let (v, _f) = flagged.into_parts();
+        (v, Some(format!("flagged at γ={prec}")))
+    } else {
+        let v = ShieldedVoucher::from_bytes(&bytes)
+            .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
+        (v, None)
+    };
 
     // Wallet-side scan: collect every locally-derivable IVK and let
     // ShieldedVoucher::scan find the one that decrypts. Returns
@@ -2301,6 +2357,9 @@ fn shielded_receive(
         hex::encode(voucher.note_commit.0),
         hex::encode(local_id.0),
     );
+    if let Some(note) = flag_note {
+        println!("  fmd:            {note}");
+    }
     println!("  (the note's owner can later `open` it to credit a transparent account)");
     Ok(())
 }
