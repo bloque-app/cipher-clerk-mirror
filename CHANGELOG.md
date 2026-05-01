@@ -9,6 +9,31 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Changed — `fmd::MAX_PRECISION` 14 → 24
+
+Bumps γ_max to match Penumbra's `decaf377-fmd2::MAX_PRECISION = 24`.
+FP rate ceiling drops from ≈ 1/16K (at γ=14) to ≈ 1/16M (at γ=24).
+
+Wire-format breaks (acceptable pre-publish):
+
+- Standard `Flag`: 67 → 68 bytes (`CIPHERTEXT_BYTES` 2 → 3).
+- Standard `ClueKey::to_bytes`: 476 → 796 bytes
+  (`28 + γ_max·32`).
+- Compact `Flag` shares the same wire shape and follows.
+- Cached-children arrays in `RootKey` and `CompactSecretKey` grow
+  14 × 32 → 24 × 32 bytes.
+
+Seed wire format unchanged (still 32 bytes); expansion is
+deterministic from seed. CLI precision-range messages updated
+`1..=14` → `1..=24` everywhere.
+
+End-to-end smoke-tested at γ=24: 609-byte flagged voucher,
+803-byte per-address detection key, prefilter matches as expected.
+γ=25 cleanly rejected.
+
+317 tests still pass (FP-rate tests are γ-parameterized; no test
+count change).
+
 ### Added — per-address FMD detection-key handout
 
 `CompactDetectionKey` gets canonical wire bytes:

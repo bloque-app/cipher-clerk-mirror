@@ -308,10 +308,10 @@ follow-up `--fmd-precision` flag on `shielded-send`.
   Hands out per-address compact-form detection capability;
   `fmd-prefilter` auto-detects standard vs compact dk form by
   domain tag.
-- **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24 (FP rate
-  ≤ 1/16M); we kept 14 from the original port. Bumping is a wire
-  break on the standard `Flag` (CIPHERTEXT_BYTES 2 → 3) that comes
-  cheaply if we touch wire formats again before publish.
+- ✅ **MAX_PRECISION bump 14 → 24.** Shipped. γ_max now matches
+  Penumbra's `decaf377-fmd2::MAX_PRECISION`, FP rate ceiling drops
+  from ≈ 1/16K to ≈ 1/16M. Wire breaks: `Flag` 67 → 68 bytes,
+  `ClueKey::to_bytes` 476 → 796 bytes.
 
 ## Self-audit (closed)
 
