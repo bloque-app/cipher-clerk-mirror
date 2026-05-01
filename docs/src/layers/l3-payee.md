@@ -1,22 +1,25 @@
 # L3 — Hidden payee (stealth addresses)
 
-**Adds:** a holder publishes one or more **unlinkable** payment
-addresses. Two addresses from the same holder look random to anyone
-without the FVK.
+**Adds:** a holder publishes one or more unlinkable payment
+addresses. Two addresses from the same holder look random to
+anyone without the FVK.
 
-**Feature:** `stealth-experimental` (depends on `viewing-keys`).
-Bundles `fmd-experimental` for the per-address clue key.
-**Unaudited port** — see
-[`docs/src/reference/stealth.md`](../reference/stealth.md).
+**Feature:** `stealth-experimental` (depends on `viewing-keys` and
+`fmd-experimental`). Detailed construction is in
+[Stealth-address construction](../reference/stealth.md).
+
+> **Experimental.** The stealth-address scheme has not been
+> independently audited. Do not deploy with real value until
+> reviewed.
 
 ## What stealth addresses give you
 
-Suppose Bob runs a coffee shop. He could publish his `ivk_pk` once
-and let customers seal payments to it — but every customer's seal
-goes to the same key, so a passive observer learns "the customer
-just paid the entity behind that ivk_pk." Even without knowing the
-amount (L1) or breaking the graph (L2), the *destination address*
-is a stable identifier that ties customers to a merchant.
+Suppose Bob runs a coffee shop. If he publishes his `ivk_pk` once
+and lets customers seal payments to it, every customer's seal goes
+to the same key — a passive observer learns the customer just
+paid the entity behind that key. Even with hidden amounts (L1) and
+an unlinkable graph (L2), the destination is a stable identifier
+that ties customers to a merchant.
 
 Stealth addresses break this. Bob hands each customer a fresh
 address. Each address contains:
@@ -28,15 +31,14 @@ address. Each address contains:
 
 Total: 80 bytes, encoded with Bech32m as `cclerk1...`.
 
-Two addresses from the same holder share `ivk` and `dk` (the
-diversifier-key) but produce **different** `(d, pk_d, ck_d)`
-triples. Without `ivk`, an observer cannot tell they share a
-holder.
+Two addresses from the same holder share `ivk` and the diversifier
+key `dk` but produce different `(d, pk_d, ck_d)` triples. Without
+`ivk`, an observer cannot tell they belong to the same holder.
 
 ## Why decryption stays cheap
 
-The clever bit: the recipient's decryption is **diversifier-
-independent**. ECDH on a stealth-targeted envelope:
+The recipient's decryption is **diversifier-independent**. ECDH on
+a stealth-targeted envelope:
 
 ```
 shared = ivk · epk
@@ -45,9 +47,9 @@ shared = ivk · epk
        = r · pk_d
 ```
 
-The `B_d` cancels. So Bob scans every incoming envelope with one
-`ivk`, regardless of which of his addresses it was sent to. **One
-scan per recipient regardless of address count.**
+`B_d` cancels. Bob scans every incoming envelope with one `ivk`
+regardless of which of his addresses it was sent to — one scan per
+recipient, regardless of address count.
 
 ## Sender code path
 
@@ -115,42 +117,29 @@ counterparty for unlinkability.
 
 A holder can hand out detection capability scoped to one address:
 
-- `compact_fmd_secret(d).detection_key(γ).to_bytes()` is a
-  ~803-byte (at γ=24) `dk_d` payload.
-- Hand it to a scanner. They prefilter only flags addressed to that
-  specific stealth address.
-- They cannot link to any other address held by the same account,
-  nor recover `ivk`.
+- `compact_fmd_secret(d).detection_key(γ).to_bytes()` is a `dk_d`
+  payload — at most ~800 bytes at γ=24.
+- The scanner prefilters only flags addressed to that specific
+  stealth address.
+- The scanner cannot link to any other address held by the same
+  account, nor recover `ivk`.
 
 This is the most fine-grained authorization the system supports.
 
-## Threat model
+## What L3 payee protects
 
-**Protects against** an observer linking two of Bob's addresses
-to the same holder, even with full ledger view.
+- An observer with full ledger view cannot link two of Bob's
+  addresses to the same holder.
+- A scanner with `dk_d` for one of Bob's addresses learns nothing
+  about Bob's other addresses.
 
-**Protects against** a scanner with `dk_d` for one of Bob's
-addresses learning anything about Bob's other addresses.
+## What L3 payee does not protect
 
-**Does not protect against**:
-
-- Whoever holds Bob's `ivk` (full decryption authority).
-- Whoever holds Bob's `dk` (the diversifier key — generates all of
-  Bob's addresses and links them).
-- Side channels at the application level (Bob's CRM might tag the
-  address with the customer's name).
-
-## Audit status
-
-**Unaudited.** Construction is a Ristretto-port of Penumbra's
-diversifier scheme + their `decaf377-fmd2` compact form. See
-[`docs/src/reference/stealth.md`](../reference/stealth.md)
-for the line-by-line spec mapping and
-[`docs/src/reference/self-audit.md`](../reference/self-audit.md)
-for findings.
-
-The `stealth-experimental` flag stays on until external review or a
-first-real-deployment self-validation.
+- Whoever holds Bob's `ivk` has full decryption authority.
+- Whoever holds Bob's `dk` (the diversifier key) can generate and
+  link every address Bob produces.
+- Side channels above the protocol layer (Bob's CRM tagging the
+  address with the customer's name) are out of scope.
 
 ## Putting it all together
 
@@ -158,12 +147,12 @@ A single CLI command produces a transfer that's amount-private,
 graph-private, metadata-private, and payee-private:
 
 ```sh
-cipherclerk -p clerkA shielded-send alice 250 \
+cipherclerk -p clerkA shielded send alice 250 \
     --to-clerk <bob-clerk-pubkey> \
     --to-address cclerk1... \
     --fmd-precision 8 \
     --out voucher.bin
 ```
 
-That's the full L3 stack in one CLI call. The book's [CLI
-chapter](../cli/privacy.md) has the full walkthrough.
+The [CLI privacy chapter](../cli/privacy.md) walks through the full
+flow.

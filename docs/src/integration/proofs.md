@@ -1,13 +1,11 @@
 # Proofs and external runtimes
 
-Cipher-clerk separates **what gets proved** from **what runtime
+CipherClerk separates **what gets proved** from **what runtime
 proves it**. Every privacy module ships a typed proof shape;
 verifiers route the proof bytes through whichever backend the
-deployment picked.
-
-> The full pattern lives in
-> [`docs/src/reference/proofs.md`](../reference/proofs.md).
-> This chapter is the integrator-facing summary.
+deployment picked. The reference chapter
+[Proof envelope spec](../reference/proofs.md) covers the wire
+details; this chapter is the integrator-facing summary.
 
 ## The proof envelope
 
@@ -46,11 +44,11 @@ The five circuits:
 
 | Module | What it proves |
 |---|---|
-| [`voucher::proof`] | `amount_commit ↔ Pedersen(amount, blinding)` + balance no-underflow |
-| [`settlement::proof`] | `net_flow_commit == ±Pedersen(value, blinding)` per direction |
-| [`notes::proof`] | nullifier derivation + commitment binding + per-asset balance + Merkle membership at `anchor` |
-| [`disclosure::proof::*`] | Four claim shapes (balance-at-least, transfer-existed, transfer-amount-equals, aggregate-in-window) |
-| [`kernel::proof`] | The state transition itself: `apply_batch_refine` takes `root_before` to `root_after` producing the claimed event-results digest |
+| `voucher::proof` | `amount_commit ↔ Pedersen(amount, blinding)` + balance no-underflow |
+| `settlement::proof` | `net_flow_commit == ±Pedersen(value, blinding)` per direction |
+| `notes::proof` | nullifier derivation + commitment binding + per-asset balance + Merkle membership at `anchor` |
+| `disclosure::proof::*` | Four claim shapes (balance-at-least, transfer-existed, transfer-amount-equals, aggregate-in-window) |
+| `kernel::proof` | The state transition itself: `apply_batch_refine` takes `root_before` to `root_after` producing the claimed event-results digest |
 
 ## Wiring an external runtime
 
@@ -109,12 +107,10 @@ The kernel proof becomes the source of truth for state-root
 authenticity; per-circuit proofs become local statements about
 specific facts inside that state.
 
-## Today: signing-mode baseline
+## Signing-mode baseline
 
-Until external runtimes are wired up, the library ships with
-`Mode::Signature` filled in. The CLI uses it; the test suite covers
-it (`tests/proof_signature_flow.rs`); wire formats are pinned
-(`tests/wire_format_determinism.rs`). Migrating to external mode is
-a one-line substitution at the proof producer; verifiers dispatch
-on the `Mode` tag at parse time, so receiver code already handles
+The library ships with `Mode::Signature` available out of the box;
+the CLI uses it. Migrating to external mode is a one-line
+substitution at the proof producer — verifiers dispatch on the
+`Mode` tag at parse time, so the receiver code already handles
 both.

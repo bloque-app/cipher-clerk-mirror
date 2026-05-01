@@ -1,8 +1,7 @@
 # Quickstart
 
-A five-minute end-to-end. We'll build a tiny ledger with two
-accounts, post a transfer, and verify the balance — all transparent
-(L0). No privacy features yet; that's the next chapters.
+Five minutes to a working transparent ledger: two accounts, one
+transfer, balance read.
 
 ## Add the dependency
 
@@ -11,9 +10,10 @@ accounts, post a transfer, and verify the balance — all transparent
 cipher-clerk = { version = "0.1", features = ["helpers", "signing"] }
 ```
 
-The `helpers` feature gives you in-memory `MemLedger` / `MemOracle`
-for tests and showcase code. **Do not use `MemLedger` in
-production** — implement [`LedgerState`] against your own storage.
+The `helpers` feature provides an in-memory `MemLedger` and
+`MemOracle` for getting started. Real deployments implement the
+`LedgerState` and `Oracle` traits against their own storage —
+covered in [Embedding cipher-clerk](integration/embedding.md).
 
 ## A transparent transfer
 
@@ -61,24 +61,23 @@ let (dr, cr) = state.balance(&bob_acc.id, Layer::Settled);
 println!("bob credited: {:?}", cr); // → Pedersen commitment of $100
 ```
 
-That's the full L0 flow. The `Amount::commit` is a Pedersen
-commitment to the value with a random blinding factor; the kernel
-verifies the commitment opens to the claimed value via the oracle.
-Even at L0, **values on the wire are commitments, not plaintext** —
-the L1 chapter explains why this matters.
+`Amount::commit` is a Pedersen commitment over the value with a
+random blinding factor. The kernel verifies it opens to the claimed
+value via the oracle. Even at L0, values on the wire are
+commitments rather than plaintext — the [L1
+chapter](layers/l1-amounts.md) explains why this matters.
 
 ## What just happened
 
-- The **registrar** signed off on each `create_account` event.
-  Production deployments either keep the registrar key offline or
-  swap it for an N-of-M threshold scheme.
-- Each `Transfer` carries 2..N **entries**, each pointing at one
-  account on one balance **layer** in one direction (debit /
+- The **registrar** signs off on each `create_account` event. Keep
+  the registrar key offline or swap it for an N-of-M threshold
+  scheme.
+- Each `Transfer` carries two or more **entries**, each pointing at
+  one account on one balance **layer** in one direction (debit or
   credit). The kernel enforces zero-sum per `(ledger, layer)`.
 - The **oracle** is the boundary where private inputs (here, the
-  Pedersen openings) cross into the kernel. In a zkVM deployment,
-  the oracle is replaced by witness data; the kernel API doesn't
-  change.
+  Pedersen openings) cross into the kernel. In a zkVM deployment
+  it's replaced by witness data; the kernel API is the same.
 
 ## Try the CLI
 
@@ -93,18 +92,17 @@ cargo run -p cipherclerk-cli --features helpers -- \
     -p /tmp/showcase balance alice
 ```
 
-Same kernel, same data model — just driven from the shell. The CLI
-chapter has the full surface; for now, this is enough to confirm
-the build.
+Same kernel and data model, driven from the shell. The
+[CLI chapter](cli/basics.md) covers the full surface.
 
 ## Next
 
-You now have a transparent ledger. Whether to layer privacy on top
-depends on your threat model:
+You have a transparent ledger. Where you go next depends on your
+threat model:
 
-- Worried about an observer learning **transfer values**? → [L1: hidden amounts](layers/l1-amounts.md).
-- Worried about an observer linking **sender to recipient**? → [L2: hidden graph](layers/l2-graph.md).
-- Worried about an observer learning **whether anything happened** for an account? → [L3 metadata: FMD](layers/l3-metadata.md).
-- Want recipients to publish **unlinkable payment addresses**? → [L3 payee: stealth addresses](layers/l3-payee.md).
+- An observer should not learn **transfer values** → [L1: hidden amounts](layers/l1-amounts.md).
+- An observer should not link **sender to recipient** → [L2: hidden graph](layers/l2-graph.md).
+- An observer should not learn **whether anything happened** for an account → [L3 metadata](layers/l3-metadata.md).
+- Recipients should publish **unlinkable payment addresses** → [L3 payee](layers/l3-payee.md).
 
-The chapters compose. By the end you'll be doing all four at once.
+The layers compose; the L3 payee chapter shows all four at once.

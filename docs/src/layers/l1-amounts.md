@@ -1,27 +1,24 @@
 # L1 — Hidden amounts
 
-**Adds:** value privacy. An on-chain observer sees that alice paid
-bob, but **not how much**.
+**Adds:** value privacy. An observer sees that alice paid bob but
+not how much.
 
-**Features:** `viewing-keys` (key hierarchy + ECDH-sealed envelopes)
-and `voucher` (cross-clerk shielded value transfer).
+**Features:** `viewing-keys` (key hierarchy and ECDH-sealed
+envelopes) and `voucher` (cross-clerk shielded value transfer).
 
 ## The cryptographic move
 
-Every `Amount` on the wire is already a **Pedersen commitment**
-`C = value · G + blinding · H` over Ristretto255. At L0 the host
-keeps the openings `(value, blinding)` in the oracle so the kernel
-can verify ranges; the openings are **never persisted on the
-ledger**. So the ledger never had value plaintexts to begin with —
-L0 just kept them in oracle memory.
+Every `Amount` on the wire is already a Pedersen commitment
+`C = value · G + blinding · H` over Ristretto255. The openings
+`(value, blinding)` are never persisted on the ledger; at L0 the
+host's oracle holds them so the kernel can verify ranges.
 
-What L1 changes is who has the openings. Instead of the host's
-oracle holding every opening, **only the recipient** holds them, via
-their viewing key.
+What L1 changes is who holds the openings. Instead of the host's
+oracle, **only the recipient** holds them — via their viewing key.
 
 ## Viewing keys
 
-A holder's spend authority is a single [`SpendKey`](https://docs.rs/cipher-clerk/latest/cipher_clerk/viewing_keys/struct.SpendKey.html). From it derive:
+A holder's spend authority is a single `SpendKey`. From it derive:
 
 ```text
 SpendKey
@@ -30,38 +27,37 @@ SpendKey
 └── FullViewingKey (fvk)      — both; audit-grade handoff
 ```
 
-Each is one-way: knowing `ivk` doesn't recover `SpendKey`. Hand out
-`ivk` to a wallet, `fvk` to a regulator, never expose `SpendKey`.
+Each derivation is one-way. Hand `ivk` to a wallet, `fvk` to a
+regulator, and keep `SpendKey` private.
 
 ## Sealed envelopes
 
 A sender prepares a transfer by:
 
-1. Committing the amount as before (`Amount::commit(value, &blinding)`).
-2. Sealing `(value, blinding)` into an [`EncryptedEnvelope`](https://docs.rs/cipher-clerk/latest/cipher_clerk/viewing_keys/struct.EncryptedEnvelope.html)
-   under the recipient's `ivk` public form (ECDH +
+1. Committing the amount as before
+   (`Amount::commit(value, &blinding)`).
+2. Sealing `(value, blinding)` into an `EncryptedEnvelope` under
+   the recipient's `ivk` public form (ECDH +
    ChaCha20-Poly1305).
 3. Posting the transfer with the envelope attached.
 
 The recipient scans incoming transfers, trial-decrypts envelopes
-with their `ivk`, and recovers `(value, blinding)` for whatever
-matches. They can then independently re-derive
-`Amount::commit(value, &blinding)` and confirm it matches the
-on-ledger commitment.
+with their `ivk`, and recovers `(value, blinding)` on a match. They
+can then re-derive `Amount::commit(value, &blinding)` and confirm
+it matches the on-ledger commitment.
 
 ## Vouchers — cross-clerk shielded value
 
-The above works inside one clerk. To send shielded value from
-clerk A to clerk B, the bundle is a [`Voucher`](https://docs.rs/cipher-clerk/latest/cipher_clerk/voucher/struct.Voucher.html) (or
-[`ShieldedVoucher`](https://docs.rs/cipher-clerk/latest/cipher_clerk/voucher/struct.ShieldedVoucher.html) for envelope-attached form): a signed
-package binding the issuing clerk's commitment to the wire-stable
-proof envelope, plus the encrypted envelope with the openings for
-the recipient.
+The above works inside one clerk. To send shielded value from clerk
+A to clerk B, the bundle is a `Voucher` (or `ShieldedVoucher` for
+envelope-attached form): a signed package binding the issuing
+clerk's commitment to the proof envelope, plus the encrypted
+envelope with the openings for the recipient.
 
-Both wire formats are at v2 — they carry a [`Proof`](https://docs.rs/cipher-clerk/latest/cipher_clerk/proof/struct.Proof.html) envelope with
-a `Mode` tag (Signature for the built-in signing baseline; External
-for a privacy-preserving runtime). See the
-[Proofs](../integration/proofs.md) chapter for that pattern.
+The wire format carries a `Proof` envelope with a `Mode` tag
+(`Signature` for the built-in signing baseline; `External` for a
+privacy-preserving runtime). See [Proofs and external
+runtimes](../integration/proofs.md) for the pattern.
 
 ## Code path
 
@@ -91,18 +87,16 @@ let (amount, blinding) = envelope.open(&bob_ivk)?;
 assert_eq!(Amount::commit(amount, &blinding), on_ledger_commit);
 ```
 
-## Threat model — what L1 protects
+## What L1 protects
 
-- **Hides** the value `amount` from any observer without `ivk`.
-- **Hides** the linkage between `(value, blinding)` and the
-  `Amount` commitment to anyone without the openings.
+- The value `amount` is hidden from any observer without `ivk`.
+- The opening `(value, blinding)` is bound to the on-ledger
+  commitment without being recoverable from it.
 
-## What L1 does NOT protect
+## What L1 does not protect
 
-- The **fact of a transfer** between alice and bob is still public.
-  A graph observer counts traffic between accounts even without
-  values.
-- The **set of accounts** receiving any transfer is public. An
-  observer learns which accounts are active.
+- The fact of a transfer between alice and bob is still public; a
+  graph observer can count traffic between accounts.
+- The set of accounts that receive transfers is still public.
 
-→ Both are L2's job. [L2: Hidden graph](l2-graph.md).
+Both are addressed by [L2](l2-graph.md).

@@ -1,75 +1,39 @@
 # Introduction
 
-CipherClerk is a `no_std + alloc` confidential double-entry ledger
-written in Rust. It targets two execution environments: a normal
-`riscv32imac` VM (the "host" running the kernel today) and a separate
-zkVM that re-executes the kernel under a privacy-preserving runtime
-to produce integrity proofs.
+CipherClerk is a confidential double-entry ledger written in Rust.
+It runs in `no_std` environments — embedded VMs and zkVMs — and
+ships an opt-in privacy stack on top of a small, deterministic
+kernel.
 
-**The promise.** Take an ordinary financial-grade double-entry ledger
-(per-account balances, transfers, journals, registrar-signed account
-creation) and bolt on opt-in privacy without changing the accounting
-semantics. Every privacy level is a cargo feature; default builds
-ship a transparent kernel and nothing else.
-
-**This book.** A tutorial path through the library, layered like the
-privacy levels themselves. Read it top to bottom on first contact;
-come back to specific chapters when you're adding the corresponding
-feature to your own project.
+The accounting model is ordinary: per-account balances in a journal,
+double-entry transfers verified by signatures, registrar-gated
+account creation. What's different is that every privacy property
+is a separate cargo feature, so you only pay for what you turn on.
 
 ## The privacy ladder
 
-| Layer | What's hidden | Feature(s) |
+| Layer | What's hidden | Feature |
 |---|---|---|
-| L0 | Nothing — transparent accounting | (always on) |
+| L0 | Nothing — public accounting | (always on) |
 | L1 | Amount values | `viewing-keys` + `voucher` |
 | L2 | Sender ↔ recipient graph | `notes` |
-| L3 metadata | Whether *anything* arrived for an account | `fmd-experimental` |
+| L3 metadata | Whether anything happened for an account | `fmd-experimental` |
 | L3 payee | Which address belongs to which holder | `stealth-experimental` |
 
-Each layer depends on the ones below it. You can stop wherever your
-threat model sits — there's no "all-or-nothing" privacy gate. The
-library compiles cleanly with any subset of features enabled.
+Each layer builds on the ones below it. Stop wherever your threat
+model sits.
 
-## Who this book is for
+## How to read this book
 
-- **Engineers integrating cipher-clerk** as the ledger inside a
-  larger system (a payments app, a clearing system, a wallet
-  backend). Read [Quickstart](quickstart.md) and the layer chapters
-  matching your privacy targets.
-- **Contributors** picking up a piece of the codebase. Read
-  [Reference: Module index](reference/modules.md) for the map; each
-  layer chapter doubles as an architecture explainer for that piece.
-- **Reviewers and auditors** validating a deployment's privacy
-  properties. Each layer chapter pairs the construction with its
-  threat model and what it does *not* protect against.
+If you're new to the library, work through the chapters in order:
+[Quickstart](quickstart.md) gets you a working transparent ledger,
+then the layer chapters introduce one privacy property at a time
+with a worked example.
 
-## What this book is **not**
+If you're integrating cipher-clerk into a larger system, the
+[Integration](integration/embedding.md) chapters cover the storage
+and oracle traits, the proof envelope, and the VOS actor pattern.
 
-- A cryptography reference. We point at published constructions
-  (Pedersen commitments, Schnorr-on-Ristretto, FMD2, Penumbra's
-  diversifier scheme) and rely on them. The detailed math lives in
-  [`docs/src/reference/fmd.md`](../reference/fmd.md)
-  and [`docs/src/reference/stealth.md`](../reference/stealth.md).
-- A deployment guide. Production deployments need their own
-  threat-model review, audited storage layer, and host integration
-  decisions that fall outside the library's scope.
-- A finished product. Several modules are gated behind
-  `*-experimental` features. The flags stay on until external review
-  or a first-real-deployment validation. **Do not deploy with real
-  value before that.**
-
-## How to read
-
-The shortest path: [Quickstart](quickstart.md) gives you a working
-transparent ledger in five minutes. Then pick the privacy layer you
-need from the sidebar.
-
-The longest path: read in order. Each layer chapter assumes the
-previous one. By the end you'll have built the same example up
-through L3 — a transfer that's amount-private, graph-private,
-metadata-private, and payee-private.
-
-The "I'm here to fix a bug" path: [Reference: Module
-index](reference/modules.md) lists every module with its purpose
-and entry points.
+If you're already in the codebase, the
+[Module index](reference/modules.md) and
+[Glossary](reference/glossary.md) are the quickest entry points.

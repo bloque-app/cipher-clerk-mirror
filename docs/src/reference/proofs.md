@@ -1,10 +1,11 @@
-# Proofs
+# Proof envelope spec
 
-cipher-clerk's privacy modules — `voucher`, `disclosure`, `settlement`,
-`notes` — each emit a *proof* alongside their wire-format records. A
-proof is evidence that the record was produced honestly. This doc
-explains the shape so users can plug in any privacy-preserving runtime
-(Stwo, Risc0, SP1, …) without touching the library.
+Every privacy module — `voucher`, `disclosure`, `settlement`,
+`notes` — emits a *proof* alongside its wire-format records. A
+proof is evidence that the record was produced honestly. This
+chapter covers the envelope shape so an integrator can plug in any
+privacy-preserving runtime (Stwo, Risc0, SP1, etc.) without
+modifying the library.
 
 ## What a proof is
 
@@ -103,22 +104,22 @@ The library doesn't depend on it; it doesn't even know it exists.
 - **Same `check` runs everywhere.** The body is just regular Rust.
   Hosts run it for sanity tests; runtimes run it inside the prover.
 
-## Available circuits today
+## Available circuits
 
-| Circuit | Module | Status |
-|---|---|---|
-| Kernel state-transition (root_before → root_after for a batch) | [`kernel::proof`](../src/kernel/proof.rs) | Shipped |
-| Voucher (cross-clerk debit transition) | [`voucher::proof`](../src/voucher/proof.rs) | Public/Secret/check/public_bytes shipped |
-| Settlement (per-peer net flow ↔ Pedersen commit + sign) | [`settlement::proof`](../src/settlement/proof.rs) | Shipped |
-| Shielded spend (note-pool nullifier derivation + commitment binding + per-asset balance) | [`notes::proof`](../src/notes/proof.rs) | Shipped |
-| Disclosure (four claim shapes: balance-at-least, transfer-existed, transfer-amount-equals, aggregate-in-window) | [`disclosure::proof`](../src/disclosure/proof.rs) | Shipped |
+| Circuit | Module |
+|---|---|
+| Kernel state-transition (`root_before` → `root_after` for a batch) | `kernel::proof` |
+| Voucher (cross-clerk debit transition) | `voucher::proof` |
+| Settlement (per-peer net flow ↔ Pedersen commit + sign) | `settlement::proof` |
+| Shielded spend (nullifier derivation + commitment binding + per-asset balance) | `notes::proof` |
+| Disclosure (four claim shapes) | `disclosure::proof` |
 
-All five follow the same `Public` / `Secret` / `check` / `public_bytes`
+All follow the same `Public` / `Secret` / `check` / `public_bytes`
 shape. Disclosure has four sub-modules (one per claim shape); the
 others are single-shape.
 
-`kernel::proof` is the load-bearing one — it ties `root_before` and
-`root_after` to the actual sequence of transfers that took the ledger
+`kernel::proof` is the load-bearing circuit — it ties `root_before`
+and `root_after` to the sequence of transfers that took the ledger
 from one to the other. The per-circuit modules each anchor against
 the same `(root_before, root_after)` pair, so a single kernel proof
 discharges the state-root half of every voucher / disclosure /
@@ -130,16 +131,12 @@ Each circuit's `public_bytes` starts with a circuit-specific
 domain tag (e.g. `b"cipher-clerk/voucher-proof/v1"`). A signature on
 voucher bytes can't be replayed as a disclosure proof and vice versa.
 
-## What this doesn't cover
+## Out of scope
 
-- **Choosing a runtime.** That's a deployment decision; we list a
-  handful of options at the top but don't recommend one.
-- **State-root transitions.** A voucher's `(state_root_before,
-  state_root_after)` pair is what a chain anchors against; the
-  *consistency* of that transition with kernel apply is a separate
-  circuit (planned alongside `apply_batch_refine`'s zk wrap).
+- **Choosing a runtime.** A deployment decision; this chapter does
+  not recommend one.
 - **Cross-currency netting.** `settlement::proof` segregates per
-  currency. FX layers stay user-side.
+  currency; FX layering is application-side.
 
-See [`vos-integration.md`](vos-integration.md) for how proofs flow
-through a VOS parent / sub-actor lifecycle.
+See [VOS integration spec](vos-integration.md) for how proofs flow
+through a parent / sub-actor lifecycle.

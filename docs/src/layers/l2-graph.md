@@ -1,62 +1,59 @@
 # L2 — Hidden sender↔recipient graph
 
 **Adds:** unlinkability between the source of a payment and its
-destination. An on-chain observer sees that *something* moved into
-a shielded pool, and that *something* later left it, but cannot
-match input to output.
+destination. An observer sees something move into a shielded pool
+and something later leave it, but cannot match input to output.
 
-**Features:** `notes` (depends on `viewing-keys` + `voucher`).
+**Feature:** `notes` (depends on `viewing-keys` and `voucher`).
 
-## Why L1 isn't enough
+## Why L1 is not enough
 
-Even with L1's hidden amounts, the kernel transfer graph is still
+Even with hidden amounts, the kernel transfer graph is still
 visible: alice → bob, alice → carol, bob → dave. Traffic analysis
-on this graph reveals payment flows even when amounts are
+on this graph reveals payment flows even when values are
 commitments.
 
 ## The L2 model
 
-Replace the "alice sends N to bob" abstraction with a **shielded
-pool**:
+Replace "alice sends N to bob" with a **shielded pool**:
 
 1. **Seal.** Alice's transparent debit goes to a pseudo-account
-   (`shielded-pool`). The pool credits a fresh **note**
-   commitment — not Bob's account.
+   `shielded-pool`. The pool credits a fresh note commitment —
+   never Bob's account directly.
 2. **Pool persists.** The note sits in the pool, indistinguishable
    from every other note.
 3. **Open.** Bob spends the note: a transparent credit to his
-   regular account, with a **nullifier** that prevents
-   double-spend. The nullifier doesn't link back to the note's
-   creation (it's derived from Bob's spend key, which the chain
-   never sees).
+   regular account, with a nullifier that prevents double-spend.
+   The nullifier is derived from Bob's spend key (which never
+   appears on the ledger), so it does not link back to the note's
+   creation.
 
-Result: an observer sees alice fund the pool and bob pull from the
-pool, but cannot prove it was the *same* pool slot.
+An observer sees alice fund the pool and bob withdraw from the
+pool, but cannot prove it was the same slot.
 
 ## Note structure
 
-A [`Note`](https://docs.rs/cipher-clerk/latest/cipher_clerk/notes/struct.Note.html) carries:
+A `Note` carries:
 
 - `asset_tag: u32` — the ledger / currency.
 - `value: u64` — the amount (private, never persisted).
 - `owner: AuthKey` — who can spend it (the recipient's `ivk_pk`).
 - `note_blinding: Blinding` — the Pedersen blinding for the
   commitment.
-- `rho: [u8; 32]` — uniqueness nonce; differentiates two notes with
-  identical asset/value/owner.
+- `rho: [u8; 32]` — uniqueness nonce; differentiates two notes
+  with identical asset/value/owner.
 
-The commitment `C = Pedersen(asset, value, owner, blinding, rho)` is
-what gets inserted into the pool. The nullifier `N = blake2b(rho,
-spend_key)` is what gets published on spend.
+The commitment `C = Pedersen(asset, value, owner, blinding, rho)`
+gets inserted into the pool. The nullifier `N = blake2b(rho,
+spend_key)` gets published on spend.
 
 ## NotePool with anchor history
 
-The [`NotePool`](https://docs.rs/cipher-clerk/latest/cipher_clerk/notes/struct.NotePool.html) is a Merkle tree of note commitments plus a
-set of revealed nullifiers. Anchor history is preserved — every
-`insert_commitment` records the resulting root. A note created at
-version `v` carries a Merkle witness against `anchor_at(v)` even
-after later inserts move the live root forward, which is what a
-real shielded-spend circuit needs.
+`NotePool` is a Merkle tree of note commitments plus a set of
+revealed nullifiers. Each `insert_commitment` records the resulting
+root, so a note created at version `v` carries a Merkle witness
+against `anchor_at(v)` even after later inserts have moved the live
+root forward — the property a shielded-spend circuit needs.
 
 ## Code path
 
@@ -109,23 +106,22 @@ seal_many(
 ```
 
 One kernel transfer for `Σ values`, three notes inserted into the
-pool. The kernel circuit anchors all three commitments against
-the post-insert root.
+pool, all anchored against the post-insert root.
 
-## Threat model — what L2 protects
+## What L2 protects
 
-- **Hides** the linkage between a deposit (seal) and a withdrawal
-  (open).
-- **Prevents** double-spend via nullifier publication.
+- The linkage between a deposit (seal) and a withdrawal (open) is
+  hidden.
+- Double-spend is prevented by nullifier publication.
 
-## What L2 does NOT protect
+## What L2 does not protect
 
-- The **fact of activity** for an account is still observable. If
-  bob's account suddenly receives a transparent credit from the
-  pool, an attacker monitoring all accounts learns "bob got a
-  payment of (some commitment value)."
-- The **timing** of pool deposits/withdrawals leaks. Same-second
-  seal/open is suspicious; long-tail timing analysis still applies.
+- Activity on an account is still observable: when Bob's account
+  receives a transparent credit from the pool, an observer
+  monitoring all accounts learns Bob got a payment.
+- Timing of pool deposits and withdrawals leaks. Same-second
+  seal/open patterns are suspicious; longer-window timing analysis
+  still applies.
 
-→ The activity-leak is L3 metadata's job. [L3: Hidden metadata
+The activity leak is addressed by [L3 metadata
 (FMD)](l3-metadata.md).

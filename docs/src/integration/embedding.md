@@ -1,17 +1,16 @@
 # Embedding cipher-clerk
 
-Cipher-clerk is a `no_std + alloc` library — it has no I/O, no
-clock, no global state. Embedding it means giving it three things:
+The library is `no_std + alloc` with no I/O, no clock, and no
+global state. Embedding it means providing three things:
 
-1. A **storage layer** that implements [`LedgerState`].
+1. A **storage layer** that implements `LedgerState`.
 2. An **oracle** that supplies private inputs (commitment openings,
    merkle witnesses) when the kernel asks for them.
 3. A **driver** that calls `apply_batch` with batches of transfers
    and a timestamp.
 
-The library doesn't care whether your driver is a single-process
-binary, a host running a zkVM, or a VOS actor inside a larger
-system.
+The driver can be a single-process binary, a host running a zkVM,
+or an actor inside a larger system.
 
 ## Storage: `LedgerState`
 
@@ -19,19 +18,17 @@ system.
 pub trait LedgerState {
     fn get_account(&self, id: &AccountId) -> Option<&Account>;
     fn put_account(&mut self, account: Account);
-    // ... and the rest of the kernel's read/write surface ...
+    // ... rest of the kernel's read/write surface ...
 }
 ```
 
-The `helpers` feature ships [`MemLedger`] — an in-memory backend
-suitable for tests and the CLI showcase. **Production builds
-should NOT use `MemLedger`.** Implement `LedgerState` against your
-preferred KV store (sled, redb, sqlite, your VM's persistent
-state).
+The `helpers` feature provides `MemLedger`, an in-memory backend
+for tests and the CLI showcase. Real deployments implement
+`LedgerState` against their preferred KV store.
 
-A read-only adapter [`SnapshotLedger`] wraps any `LedgerState` and
-panics on every write — useful for VOS-style refine-phase
-sub-actors that should never mutate shared state.
+A read-only adapter `SnapshotLedger` wraps any `LedgerState` and
+panics on writes — defense-in-depth for refine-phase sub-actors
+that should not mutate shared state.
 
 ## Oracle: private inputs
 
@@ -43,16 +40,15 @@ pub trait Oracle {
 }
 ```
 
-The kernel asks the oracle for openings only when it needs to
-verify range or balance constraints. In a host-VM deployment, the
-oracle is just a `BTreeMap<Amount, (u64, Blinding)>` that you
-populate before calling `apply_batch`. In a zkVM deployment, the
-oracle is the proof's secret witness.
+The kernel asks the oracle for openings when it needs to verify
+range or balance constraints. In a host-VM deployment the oracle is
+just a `BTreeMap<Amount, (u64, Blinding)>` populated before calling
+`apply_batch`. In a zkVM deployment the oracle is the proof's
+secret witness.
 
-`MemOracle` is the showcase implementation; it ships with a
-`strict()` mode that panics on unknown commitments (vs. the default
-which returns a synthetic non-matching opening so the kernel
-rejects cleanly).
+`MemOracle` is the in-memory implementation. Its `strict()` mode
+panics on unknown commitments; the default returns a synthetic
+non-matching opening so the kernel rejects cleanly.
 
 ## Driver
 
@@ -73,12 +69,12 @@ pub fn apply_account_creations<S: LedgerState>(
 ```
 
 Both are pure: no I/O, no allocation beyond `alloc::vec::Vec`, no
-nondeterminism. Same inputs → same outputs, byte-for-byte. This is
-what makes re-execution proofs sound.
+nondeterminism. Same inputs produce the same outputs byte-for-byte
+— the property that makes re-execution proofs sound.
 
-## Refine / accumulate (VOS pattern)
+## Refine and accumulate
 
-For VOS actor integration there's a third entry:
+For host-actor integration there is a third entry:
 
 ```rust,ignore
 pub fn apply_batch_refine<S: LedgerState, O: Oracle>(
@@ -92,12 +88,10 @@ pub fn apply_batch_refine<S: LedgerState, O: Oracle>(
 This runs the kernel against an immutable borrow, captures the
 proposed mutations into a `StateDelta`, and returns
 `RefinedBatch { results, delta, root_before, root_after }`. The
-parent VOS actor then calls `delta.apply(&mut state, &mut oracle)`
-to fold the changes into shared state during the accumulate phase.
+parent then calls `delta.apply(&mut state, &mut oracle)` to fold
+the changes into shared state.
 
-See [VOS actor pattern](vos-actor.md) for the full lifecycle and
-[`docs/src/reference/vos-integration.md`](../reference/vos-integration.md)
-for the wire-level integration spec.
+→ [VOS actor pattern](vos-actor.md) covers the full lifecycle.
 
 ## Feature flags recap
 
@@ -113,19 +107,17 @@ for the wire-level integration spec.
 | `disclosure` | Selective-disclosure proofs | Audit / regulator handoff |
 | `settlement` | Bilateral net-flow reconciliation | Inter-clerk settlement |
 
-## Constraints and gotchas
+## Constraints
 
-- **No clock reads.** The kernel takes a `batch_seed_timestamp` from
-  the driver. Inside the kernel, derived per-event timestamps are
-  strictly monotonic. Production drivers should source the seed
-  from a trusted external clock (block timestamp, system time
-  attested by the host).
+- **No clock reads.** The kernel takes a `batch_seed_timestamp`
+  from the driver and derives strictly-monotonic per-event
+  timestamps. Source the seed from a trusted external clock (block
+  timestamp, host-attested system time).
 - **No fresh randomness inside the kernel.** All randomness flows
-  through the oracle (or through pre-computed witness data).
-- **Async is not allowed inside `apply_batch`.** The kernel is
-  synchronous and pure. If your storage is async, do the I/O
-  outside (load + decode) and pass the data in.
+  through the oracle or pre-computed witness data.
+- **No async inside `apply_batch`.** The kernel is synchronous and
+  pure. If storage is async, load and decode outside the call.
 - **No cross-actor messages mid-refine.** `apply_batch_refine`
-  runs to completion against an immutable snapshot. State
+  runs to completion against an immutable snapshot; state
   reconciliation across actors happens during the parent's
   accumulate phase.

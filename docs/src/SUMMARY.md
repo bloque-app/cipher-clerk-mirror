@@ -22,7 +22,7 @@
 - [Proofs and external runtimes](integration/proofs.md)
 - [VOS actor pattern](integration/vos-actor.md)
 
-# Deep-dive references
+# Reference
 
 - [Module index](reference/modules.md)
 - [Glossary](reference/glossary.md)
@@ -30,6 +30,3 @@
 - [FMD construction](reference/fmd.md)
 - [Stealth-address construction](reference/stealth.md)
 - [VOS integration spec](reference/vos-integration.md)
-- [Privacy flows / zkVM matrix](reference/privacy-flows.md)
-- [zkVM integration plan](reference/zkvm-integration.md)
-- [Self-audit log](reference/self-audit.md)

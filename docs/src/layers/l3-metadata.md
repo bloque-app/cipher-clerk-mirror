@@ -1,47 +1,46 @@
 # L3 — Hidden metadata (FMD)
 
-**Adds:** *whether anything happened* is hidden from anyone except
+**Adds:** whether anything happened is hidden from anyone except
 the recipient (or a delegated scanner the recipient explicitly
 authorizes).
 
-**Feature:** `fmd-experimental`. **Unaudited port** — see
-[`docs/src/reference/fmd.md`](../reference/fmd.md)
-for the construction and audit notes.
+**Feature:** `fmd-experimental`. The detailed construction is in
+[FMD construction](../reference/fmd.md).
+
+> **Experimental.** The FMD scheme has not been independently
+> audited. Do not deploy with real value until reviewed.
 
 ## The problem L3 metadata solves
 
-L2 makes individual transfers unlinkable, but a **wallet scanner**
+L2 makes individual transfers unlinkable, but a wallet scanner
 still has to look at every shielded transfer to know which one is
-addressed to its user. Either:
+addressed to its user. The choices are:
 
-- **Naïve mode**: the wallet downloads every transfer and trial-
-  decrypts each one. This costs O(total system traffic) per
-  recipient.
-- **Trust mode**: the wallet outsources scanning to a server and
-  hands over the viewing key. Now the server knows which transfers
-  belong to this user — full metadata leak.
+- **Trial-decrypt every transfer.** Costs are proportional to
+  total system traffic per recipient.
+- **Outsource scanning to a server with the viewing key.** The
+  server then learns every transfer belonging to the user — full
+  metadata leak.
 
-Fuzzy Message Detection (FMD) is the in-between: a recipient hands
-out a **detection key** to a delegated scanner that prefilters
-transfers at a chosen false-positive rate. The scanner learns "this
-transfer might be for the user" with probability `2^-γ`, never with
-certainty. The recipient still has to trial-decrypt the prefilter
-output, but on a much smaller set.
+Fuzzy Message Detection (FMD) sits between the two: a recipient
+hands out a **detection key** to a delegated scanner that
+prefilters transfers at a chosen false-positive rate. The scanner
+learns "this transfer might be for the user" with probability
+`2^-γ`, never with certainty. The wallet still does the real
+decryption work, but on a much smaller set.
 
-## The construction
+## Two constructions
 
-We ship two FMD constructions:
+Two forms of FMD are available, picked by use case:
 
-- **Standard S-FMD2** (Beck/Len/Miers/Green): a γ_max-point clue
-  key, full capability separation between precision levels. Used
-  for wallet-level detection (a single FMD identity for a holder).
-- **Compact** (port of Penumbra's `decaf377-fmd2`): a 32-byte clue
-  key derived via BIP32-style HKD. All-or-nothing detection (any
-  child secret reveals the master), but small enough to fit in a
-  payment address. Used for per-address detection.
+- **Standard.** Larger clue key, full capability separation between
+  precision levels. Used for wallet-level detection (a single FMD
+  identity per holder).
+- **Compact.** 32-byte clue key — small enough to embed in a
+  payment address. All-or-nothing detection (any per-bit secret
+  reveals the master). Used for per-address detection at L3 payee.
 
-Both expose the same `Flag` wire shape and the same
-[`Precision`](https://docs.rs/cipher-clerk/latest/cipher_clerk/fmd/struct.Precision.html)
+Both expose the same `Flag` wire shape and the same `Precision`
 parameter.
 
 ## Sender code path
@@ -97,38 +96,28 @@ set.
 ## Capability separation
 
 The standard form's per-precision detection keys are independent:
-giving out a `DetectionKey` at γ=4 lets the holder hand out a
-*different* `DetectionKey` at γ=8 to a different scanner without
-either learning anything about the other.
+giving out a `DetectionKey` at γ=4 to one scanner does not affect
+what a γ=8 key handed to a different scanner reveals.
 
-The compact form **gives this up** — knowing any per-bit child
-secret recovers the master. The tradeoff is the 32-byte address
-footprint. Use the compact form for stealth-address bundling, the
-standard form for wallet-level FMD.
+The compact form gives this up — knowing any per-bit child secret
+recovers the master. In exchange, the clue key fits in 32 bytes,
+which is what makes per-address FMD possible. Use the compact form
+for stealth-address bundling and the standard form for wallet-level
+FMD.
 
-## Threat model
+## What L3 metadata protects
 
-**Protects against** delegated scanners with the matching detection
-key learning anything beyond the per-precision FP rate.
+A delegated scanner with the matching detection key learns nothing
+beyond the per-precision false-positive rate.
 
-**Does not protect against**:
+## What L3 metadata does not protect
 
-- Whoever holds the actual viewing key (they trivially learn
-  everything).
-- A scanner with multiple detection keys covering the same
-  recipient — they can intersect and improve their guess (this is
-  why precision is global per holder, not per scanner).
-- Traffic analysis on flagged-voucher *count* — if a wallet scans N
-  matches per day, the scanner learns the user has roughly that
-  level of activity even without knowing which specific matches
-  are real.
-
-## Audit status
-
-**Unaudited.** The implementation is a Ristretto-port of
-`penumbra-zone/decaf377-fmd`. Construction matches line-by-line
-([`docs/src/reference/self-audit.md`](../reference/self-audit.md)
-findings #15–#17 cover the deltas). The `fmd-experimental` flag
-stays on until external review.
+- Whoever holds the actual viewing key trivially learns
+  everything.
+- A scanner with multiple detection keys for the same recipient
+  can intersect them to improve its guess.
+- The count of flagged matches still leaks: an active recipient
+  produces more matches than an inactive one even when the scanner
+  cannot tell which matches are real.
 
 → [L3: Hidden payee (stealth addresses)](l3-payee.md).

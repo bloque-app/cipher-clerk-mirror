@@ -1,13 +1,11 @@
 # VOS actor pattern
 
-Cipher-clerk's intended deployment shape is as a **VOS actor**
+A natural deployment shape for cipher-clerk is as a **VOS actor**
 inside a larger system: a stateless sub-actor that takes an
 immutable snapshot of state, processes a batch of events, and
-returns a delta the parent applies in its accumulate phase.
-
-> The wire-level integration spec lives in
-> [`docs/src/reference/vos-integration.md`](../reference/vos-integration.md).
-> This chapter is the conceptual overview.
+returns a delta the parent applies in its accumulate phase. The
+[VOS integration spec](../reference/vos-integration.md) covers the
+wire-level details; this chapter is the conceptual overview.
 
 ## The two phases
 
@@ -89,17 +87,16 @@ new canonical state.
 
 ## Cross-clerk shielded value
 
-A canonical VOS use case: clerk A and clerk B run as separate
-actors under the same parent. Alice in clerk A pays Bob in clerk B:
+Two clerks run as separate actors under the same parent. Alice in
+clerk A pays Bob in clerk B:
 
-1. Clerk A's `shielded-send` produces a `ShieldedVoucher` with the
+1. Clerk A's `shielded send` produces a `ShieldedVoucher` with the
    `(root_before, root_after)` of A's state.
 2. The voucher rides over a parent-mediated channel to clerk B.
-3. Clerk B's `shielded-receive` verifies the voucher against the
-   issuer (clerk A's clerk key + claimed root) and inserts the note
-   into B's pool.
+3. Clerk B's `shielded receive` verifies the voucher against the
+   issuer (clerk A's signing key plus the claimed root) and inserts
+   the note into B's pool.
 4. Both deltas land in the parent's accumulate phase together.
 
-→ The library piece for this is in [`voucher`] +
-[`notes`]; the protocol-level coordination is the parent's
-responsibility.
+The library piece is in `voucher` and `notes`; the protocol-level
+coordination across actors is the parent's responsibility.
