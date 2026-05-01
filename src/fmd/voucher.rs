@@ -59,7 +59,7 @@ use alloc::vec::Vec;
 
 use rand_core::RngCore;
 
-use super::{ClueKey, DetectionKey, Flag, Precision, FLAG_BYTES};
+use super::{ClueKey, CompactClueKey, CompactDetectionKey, DetectionKey, Flag, Precision, FLAG_BYTES};
 use crate::voucher::ShieldedVoucher;
 
 /// Domain tag for `FlaggedShieldedVoucher` wire bytes.
@@ -76,7 +76,9 @@ pub struct FlaggedShieldedVoucher {
 
 impl FlaggedShieldedVoucher {
     /// Build by attaching a fresh flag (sealed to `clue_key` at
-    /// `precision`) to an existing voucher.
+    /// `precision`) to an existing voucher. Standard-form clue key
+    /// path — the receiver uses [`DetectionKey`] from
+    /// [`super::RootKey::detection_key`].
     pub fn new<R: RngCore>(
         voucher: ShieldedVoucher,
         clue_key: &ClueKey,
@@ -85,6 +87,33 @@ impl FlaggedShieldedVoucher {
     ) -> Self {
         let flag = clue_key.flag(precision, rng);
         Self { voucher, flag }
+    }
+
+    /// Build with a compact-form clue key — the path used when the
+    /// recipient was identified via a stealth [`crate::stealth::Address`]
+    /// (which bundles a [`CompactClueKey`] as `ck_d`). Produces the
+    /// same `Flag` wire shape as [`Self::new`], so receivers parse via
+    /// the same [`Self::from_bytes`] regardless of which scheme made
+    /// the flag — they need to use the matching detection scheme to
+    /// test it.
+    ///
+    /// Returns `None` if `ck_d` does not decompress (only possible if
+    /// it was constructed by bypassing `CompactClueKey::from_bytes`).
+    pub fn new_compact<R: RngCore>(
+        voucher: ShieldedVoucher,
+        clue_key: &CompactClueKey,
+        precision: Precision,
+        rng: &mut R,
+    ) -> Option<Self> {
+        let flag = clue_key.flag(precision, rng)?;
+        Some(Self { voucher, flag })
+    }
+
+    /// Compact-scheme prefilter test. Use when the flag was made via
+    /// [`Self::new_compact`] and the scanner holds a
+    /// [`CompactDetectionKey`].
+    pub fn matches_compact(&self, dk: &CompactDetectionKey) -> bool {
+        dk.test(&self.flag)
     }
 
     /// Direct constructor — for callers who already have a flag in
@@ -297,5 +326,45 @@ mod tests {
         let (recovered_voucher, recovered_flag) = flagged.into_parts();
         assert_eq!(recovered_voucher.amount_commit.0, voucher.amount_commit.0);
         assert_eq!(recovered_flag, original_flag);
+    }
+
+    #[test]
+    fn compact_flag_matches_compact_detector() {
+        use crate::fmd::CompactSecretKey;
+        let issuer = Keypair::generate();
+        let voucher = dummy_voucher(&issuer);
+        let sk = CompactSecretKey::from_seed(&[0xa5u8; 32]);
+        let ck = sk.clue_key();
+        let prec = Precision::new(8).unwrap();
+        let dk = sk.detection_key(prec);
+
+        let flagged = FlaggedShieldedVoucher::new_compact(
+            voucher,
+            &ck,
+            prec,
+            &mut rand_core::OsRng,
+        )
+        .expect("ck_d decompresses");
+        assert!(flagged.matches_compact(&dk));
+    }
+
+    #[test]
+    fn compact_flag_round_trips_through_bytes() {
+        use crate::fmd::CompactSecretKey;
+        let issuer = Keypair::generate();
+        let voucher = dummy_voucher(&issuer);
+        let sk = CompactSecretKey::from_seed(&[0xb6u8; 32]);
+        let prec = Precision::new(8).unwrap();
+        let flagged = FlaggedShieldedVoucher::new_compact(
+            voucher,
+            &sk.clue_key(),
+            prec,
+            &mut rand_core::OsRng,
+        )
+        .unwrap();
+        let wire = flagged.to_bytes();
+        let parsed = FlaggedShieldedVoucher::from_bytes(&wire).expect("round-trip");
+        let dk = sk.detection_key(prec);
+        assert!(parsed.matches_compact(&dk));
     }
 }
