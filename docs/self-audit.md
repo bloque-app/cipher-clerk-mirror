@@ -96,6 +96,27 @@ not exploitation. Tracked here so a future maintainer porting to a
 different curve (where invert(0) might actually panic) doesn't miss
 the question.
 
+### #14 — stealth: 16-byte diversifier truncation has 128-bit collision space
+
+**Found:** 2026-05-01
+**Status:** documented, by design
+
+`DiversifierKey::diversify(index)` truncates a 32-byte blake2b output
+to 16 bytes. The collision space is 2^128 — birthday-bound, two
+random `(dk, i)` pairs collide with probability ~2^-64 across 2^32
+distinct indices.
+
+For a single-holder use case (one `dk`, indices in 0..2^32), this is
+fine: the holder controls all indices and never reuses one.
+
+For a multi-tenant deployment where addresses cross some shared
+namespace, 2^128 is plenty (matches Penumbra's AES-128 choice,
+which has the same 128-bit collision space).
+
+**Recommendation:** if a future scenario needs more than 2^32 indices
+per holder OR the namespace expands, expand the diversifier to 24
+or 32 bytes. Wire-format break, not a security issue.
+
 ### #13 — fmd: per-index byte in `from_seed` wraps at MAX_PRECISION ≥ 256
 
 **Found:** 2026-05-01
@@ -469,6 +490,11 @@ new callers. Not done — tracked here for awareness.
 - [x] `fmd` (S-FMD2 port to Ristretto255) — findings #12 (r=0 degenerate flag) and #13 (per-index byte wrap at MAX_PRECISION ≥ 256) documented; chameleon-hash construction matches paper line-by-line; CT loop in `test()` verified by benchmarks; FlaggedShieldedVoucher parser overflow-safe via checked_add + try_from
 - [x] cross-cutting: parser overflow safety, panic surfaces in
       `verify_*` paths, RNG usage — reviewed across modules; voucher's bounded-stream parsers (`read_u64_as_usize` via `usize::try_from`, `checked_add`) are the canonical safe pattern; settlement / disclosure / fmd parsers use exact-length checks; no `unwrap` on user-input paths in privacy-sensitive code
+- [x] `stealth` (Ristretto-native diversifier scheme) — finding #14
+      documented; `diversify` + hash-to-group + Address::new construction
+      reviewed against the published Penumbra spec; ECDH round-trip math
+      verified; sender_ecdh + seal_note_to_address tested end-to-end via
+      open_note (decryption is diversifier-independent as designed)
 
 ## Methodology
 

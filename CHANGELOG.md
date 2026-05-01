@@ -84,6 +84,66 @@ gated on external review.
 `fmd-experimental` feature flag is structural — it exists so users
 can't accidentally enable FMD without explicitly opting in.
 
+### Added — L3 stealth addresses (experimental)
+
+- **`cipher_clerk::stealth`** module behind `stealth-experimental`.
+  Direct port of Penumbra's diversifier-based payment-address scheme
+  onto Ristretto255. A single `FullViewingKey` produces unlinkable
+  addresses; observers cannot tell two addresses share a holder
+  without the FVK. Combined with FMD, completes the L3 privacy
+  ladder (amount + graph + payee).
+- Types: `Diversifier(pub [u8; 16])`, `DiversifierKey`,
+  `Address { d, pk_d }` with 48-byte canonical wire format.
+- Operations: `DiversifierKey::generate / from_bytes / to_bytes`,
+  `derive_from_ivk(&ivk)` (deterministic, blake2b under
+  `cipher-clerk/stealth/dk-derive/v1`), `diversify(index: u32) ->
+  Diversifier` (blake2b-256 truncated to 16 bytes under
+  `cipher-clerk/stealth/diversify/v1`), `Diversifier::basepoint() ->
+  RistrettoPoint` (hash-to-group via `from_uniform_bytes` under
+  `cipher-clerk/stealth/basepoint/v1`), `Address::new(&ivk, &dk,
+  index)`, `sender_ecdh(&address, rng)`.
+- `EncryptedNoteEnvelope::seal_note_to_address(asset, value,
+  blinding, rho, transfer_blinding, address)` — bundles
+  `sender_ecdh` + AEAD into one call. Sets `owner = address.pk_d`
+  automatically. Same wire format as `seal_note`; difference is
+  sender-side: ephemeral on diversified basepoint instead of the
+  standard Ristretto generator.
+- 13 tests across `stealth::tests` and `viewing_keys::tests`
+  covering diversifier round-trip, basepoint determinism, address
+  derivation, ECDH round-trip, end-to-end seal-to-address →
+  open-with-ivk, and cross-holder rejection.
+- `docs/stealth.md` walks the construction line-by-line against
+  the published Penumbra spec, the unlinkability argument, and the
+  same implementation discipline as FMD.
+
+EXPERIMENTAL — implementation is unaudited. The
+`stealth-experimental` feature flag stays as a structural reminder
+until external review or first-real-deployment self-validation.
+
+### Added — self-audit pass
+
+- **`docs/self-audit.md`** — internal review of every privacy- or
+  soundness-claiming module. 14 findings logged: 1 🔴 fixed, 4 🟡
+  (3 fixed, 1 deferred), 9 🟢 documented as design choices or
+  future-caller recommendations. No fundamental soundness flaws
+  surfaced.
+- 🔴 #1 fixed: `disclosure::proof::transfer_amount_equals::DOMAIN`
+  was stale at v1 while legacy bumped to v2 — broke CLI verify of
+  legacy files end-to-end. Aligned + test pin updated.
+- 🟡 #2 fixed: two `mini-clerk/...` legacy domain tags
+  (`SCHNORR_DOMAIN`, `pedersen_h`) renamed to `cipher-clerk/...`.
+  Wire-format break (every signature byte and every Pedersen commit
+  changes) — acceptable pre-publish.
+- 🟡 #5 fixed: misleading `TimestampMustBeZero` error reuse for
+  `IMPORTED-needs-nonzero` — new variant
+  `ImportedTimestampMustBeNonzero = 122`.
+- 🟡 #11 fixed: `notes::open` accepted any `spend_key` without
+  binding to `note.owner`. Library-level attack required
+  `pool_secret` access (clerk-operator privilege), but defense-in-
+  depth check at the library boundary is cheap and right.
+- 🟢 findings (#3, #4, #6, #7, #8, #9, #10, #12, #13, #14)
+  documented for future maintainers and callers.
+
 ### Changed — review-driven cleanup
 
 - **`RefinedBatch.root_after: Option<[u8; 32]>`** — was `[u8; 32]`

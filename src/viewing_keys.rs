@@ -391,10 +391,10 @@ impl EncryptedNoteEnvelope {
     /// because ECDH is `ivk * epk` regardless of which basepoint
     /// `epk` lies on (the math collapses to `r * pk_d` either way).
     ///
-    /// **Convention:** the sender should set `owner = address.pk_d`
-    /// so the recipient can match the decrypted note back to a
-    /// specific address. (The recipient pre-derives all their
-    /// addresses' `pk_d` values and looks up `owner` in that table.)
+    /// The note's `owner` is set automatically to `address.pk_d` —
+    /// enforcing the convention that lets a recipient look up which
+    /// of their addresses received the note by matching `owner`
+    /// against their pre-derived `(index → pk_d)` table.
     ///
     /// EXPERIMENTAL — gated behind both `viewing-keys` and
     /// `stealth-experimental`.
@@ -402,12 +402,12 @@ impl EncryptedNoteEnvelope {
     pub fn seal_note_to_address(
         asset_tag: u32,
         value: u64,
-        owner: &AuthKey,
         note_blinding: &Blinding,
         rho: &[u8; 32],
         transfer_blinding: &Blinding,
         address: &crate::stealth::Address,
     ) -> Option<Self> {
+        let owner = &address.pk_d;
         use rand_core::RngCore;
         let mut buf = [0u8; 64];
         rand_core::OsRng.fill_bytes(&mut buf);
@@ -600,7 +600,6 @@ mod tests {
         let env = EncryptedNoteEnvelope::seal_note_to_address(
             asset_tag,
             value,
-            &addr.pk_d, // convention: owner = address.pk_d
             &note_blinding,
             rho.as_ref().try_into().unwrap(),
             &transfer_blinding,
@@ -635,7 +634,6 @@ mod tests {
         let env = EncryptedNoteEnvelope::seal_note_to_address(
             1,
             10,
-            &addr_a.pk_d,
             &Blinding::random(&mut rand_core::OsRng),
             &[0u8; 32],
             &Blinding::random(&mut rand_core::OsRng),

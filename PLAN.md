@@ -8,23 +8,23 @@ Done* (concrete bar). For shipped work see
 
 ## Active
 
-The library is in a coherent shippable state. Three load-bearing
-items remain:
+The library is in a coherent shippable state. The remaining
+load-bearing items:
 
-1. **Self-audit.** No external auditor is engaged; the substitute
-   is a thorough internal review of every privacy-claiming module.
-   Output: `docs/self-audit.md` plus any code/doc fixes the audit
-   surfaces. Lifts `fmd-experimental` only if the audit finds nothing
-   structural.
-2. **L3 stealth addresses (Ristretto-native).** Same discipline as
-   FMD: published spec → line-by-line port → prominent
-   `experimental` gate. Layered atop FMD for full payee-anonymity.
+1. ✅ **Self-audit.** Done — `docs/self-audit.md` covers every module.
+   14 findings logged: 1 🔴 fixed, 4 🟡 (3 fixed, 1 deferred),
+   9 🟢 documented as design choices or future-caller recommendations.
+2. ✅ **L3 stealth addresses (Ristretto-native).** Done —
+   `cipher_clerk::stealth` module behind `stealth-experimental`.
+   See `docs/stealth.md`. Phase-3 polish (Bech32m, per-address `ck_d`,
+   CLI) is incremental.
 3. **First real-world consumer.** A VOS actor in a sibling repo will
    exercise the API. Crates.io publication waits until that consumer
-   has validated the surface (no churn after publishing).
+   has validated the surface — no churn after publishing.
 
-Items 1 and 2 don't depend on each other and can ship in either
-order. Item 3 is timed by the sibling repo, not this one.
+The library has now reached a "feature-frozen pending consumer-shaped
+testing" state. Crypto modules behind `*-experimental` flags pending
+external review or first-real-deployment self-validation.
 
 ## Milestone v0.2 — proof API & VOS host wiring (✅ closed)
 
@@ -174,17 +174,18 @@ versions.
       at fixed precision. **Unaudited** — `fmd-experimental` feature
       flag stays as a structural reminder until external review. See
       `docs/fmd.md` for the full construction and discipline rules.
-- [ ] **L3 stealth addresses (Ristretto-native).** Diversifier-based
-      stealth: a recipient publishes a static "address" that is
-      essentially `(diversifier, fvk_pub_components)`; senders derive
-      a fresh ephemeral pubkey per transaction such that the
-      recipient (with their FVK) can detect-and-decrypt while
-      observers cannot link two transactions to the same address.
-      Layered atop FMD for the metadata-privacy half. Same discipline
-      as FMD's port: published spec → line-by-line transcription →
-      prominent `experimental` feature flag → self-audit pass before
-      lifting it. Reference designs to draw from: Zcash's Sapling
-      stealth, Penumbra's diversifier scheme.
+- [x] **L3 stealth addresses (Ristretto-native).** ✅ Phases 1+2
+      shipped behind `stealth-experimental`: `Diversifier`,
+      `DiversifierKey`, `Address` types + derivation following
+      Penumbra's diversifier scheme line-by-line on Ristretto255.
+      `EncryptedNoteEnvelope::seal_note_to_address(addr, ...)` uses
+      the diversified basepoint `B_d` for the ephemeral keypair;
+      receiver's `open_note(ivk)` is unchanged because ECDH collapses
+      to `r * pk_d` regardless of basepoint. 13 tests across module
+      and viewing_keys integration. EXPERIMENTAL — see
+      `docs/stealth.md`. Phase 3 deferred items: per-address
+      `ck_d` (FMD-clue bundling into 80-byte Penumbra-shape Address),
+      Bech32m human encoding, CLI subcommands.
 - [—] **Cross-clerk shielded with multi-output notes.** *Local
       multi-output ✅ shipped:* `notes::seal_many(notes)` mints N
       notes from one transparent debit (single kernel transfer for

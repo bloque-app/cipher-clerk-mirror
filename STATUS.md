@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **273 passing** (lib + integration + property; workspace-wide) |
+| Tests | **286 passing** (lib + integration + property; workspace-wide) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -134,6 +134,7 @@ See [`docs/proofs.md`](docs/proofs.md) for the full pattern and
 | `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign bit. |
 | `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection, append-only commitments, and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces nullifier derivation, commitment binding, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
 | `fmd-experimental` | Ristretto-native S-FMD2 port (Beck/Len/Miers/Green): `RootKey` (32-byte seed), `ClueKey`, `DetectionKey` at variable precision γ ∈ 1..=14, `Flag` (67-byte wire), `FlaggedShieldedVoucher` wrapper, `SpendKey::fmd_root_key()` derivation, CLI subcommands. **EXPERIMENTAL — implementation unaudited.** See [`docs/fmd.md`](docs/fmd.md). |
+| `stealth-experimental` | Diversifier-based stealth addresses (Penumbra port to Ristretto255): `DiversifierKey`, `Diversifier`, `Address` (48-byte wire). `EncryptedNoteEnvelope::seal_note_to_address` uses the diversified basepoint `B_d` for the ephemeral keypair; receiver's `open_note(ivk)` is unchanged because ECDH collapses to `r * pk_d` regardless of basepoint — one scan per recipient regardless of address count. **EXPERIMENTAL — implementation unaudited.** See [`docs/stealth.md`](docs/stealth.md). |
 
 ## Constant-time properties
 
