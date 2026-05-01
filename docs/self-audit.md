@@ -99,6 +99,55 @@ domain-separation pass.
 
 ## 🟢 Findings
 
+### #4 — Flat `merkle_root`: odd-leaf duplication (CVE-2012-2459 family)
+
+**Found:** 2026-05-01
+**Status:** documented, no fix needed for current usage
+
+`merkle_root([a, b, c])` and `merkle_root([a, b, c, c])` produce the
+same root because of how odd-length levels are handled:
+```rust
+let b = if chunk.len() == 2 { &chunk[1] } else { &chunk[0] };
+```
+
+The famous Bitcoin CVE-2012-2459 attack: an adversary submits a
+duplicated transaction list with the same merkle root, causing the
+verifier to accept a different "real" set of items.
+
+**Why current cipher-clerk usage is safe:**
+
+- `MemLedger::root()` sorts leaves before calling `merkle_root`. With
+  sorted distinct leaves, an attacker cannot insert a duplicate
+  without it sorting next to its origin (and the adversary doesn't
+  control the kernel-side leaf set anyway — it's the merkle of
+  rkyv-archived account/transfer records).
+- `NotePool::anchor()` uses insertion-order commitments. An attacker
+  cannot make two different commitments hash to the same leaf
+  (collision-resistance of blake2b at the leaf-hash step), so they
+  cannot exploit the duplicate-padding without literally inserting
+  the same commitment twice — which is just a duplicate insertion,
+  not a Merkle confusion.
+- `notes::proof::check`'s `anchor_witness.verify` recomputes a root
+  from a leaf + path. To forge a witness against an honest anchor an
+  attacker needs a blake2b preimage; CVE-2012-2459 doesn't help.
+- Domain separation between `MERKLE_LEAF` and `MERKLE_NODE` tags
+  prevents the trivial "leaf == anchor" attack when the tree has
+  exactly one element (the special case `leaves.len() == 1` returns
+  the leaf directly, but that's a 32-byte leaf hash rather than a
+  node hash, so an attacker can't substitute a leaf-of-anchor in a
+  larger-tree context).
+
+**When this finding would matter:**
+
+- A future caller using `merkle_root` to commit to *attacker-supplied*
+  leaf data (e.g., a transaction list in a block) would need to add
+  defense-in-depth: include the leaf count in the root, or use the
+  SparseMerkleTree variant which doesn't have this issue.
+
+**No code change.** Recommendation: future callers committing to
+attacker-influenced leaves should encode the leaf count alongside
+the root, or migrate to the SparseMerkleTree shape.
+
 ### #3 — `blake2b_256/512` API doesn't enforce unambiguous part separation
 
 **Found:** 2026-05-01
@@ -142,7 +191,7 @@ new callers. Not done — tracked here for awareness.
 ## Audit progress
 
 - [x] `crypto` (Pedersen commit, Schnorr-on-Ristretto, blake2b helpers)
-- [ ] `merkle` (flat + SMT)
+- [x] `merkle` (flat + SMT) — finding #4 documented
 - [ ] `kernel` (apply_batch, signature verification, balance checks)
 - [ ] `viewing_keys` (ivk/ovk/fvk derivation, ECDH envelopes, AEAD)
 - [ ] `voucher` (cross-clerk wire format)
