@@ -194,6 +194,10 @@ struct Cli {
     cmd: Cmd,
 }
 
+/// Top-level commands. The flat surface (init, deposit, transfer, etc.)
+/// covers everyday transparent operations; advanced privacy and
+/// diagnostic surfaces are grouped into subcommands (`cross`, `shielded`,
+/// `settle`, `audit`, `fmd`, `stealth`, `inspect`).
 #[derive(Subcommand)]
 enum Cmd {
     /// Bootstrap a fresh journal in the ledger directory.
@@ -202,341 +206,108 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         code: u16,
     },
-    /// Account-management subcommands.
+    /// Account management — create, share IVK pubkey.
     #[command(subcommand)]
     Account(AccountCmd),
-    /// Close an account by draining it via a final transfer.
-    ///
-    /// Issues a transfer that debits `account` and credits `to`,
-    /// with the kernel's `CLOSING_DEBIT` flag set so `account` is
-    /// atomically marked CLOSED at the end of the transfer.
-    /// Subsequent transfers touching `account` will be rejected by
-    /// the kernel.
-    Close {
-        /// Account to close (debited; gets CLOSED flag set).
-        account: String,
-        /// Recipient of the remaining balance.
-        to: String,
-        /// Amount to drain (typically the account's current balance).
-        amount: u64,
-    },
-    /// Apply a transfer from one account to another.
-    ///
-    /// Semantics: debits `from`, credits `to`. For two customer-style
-    /// liability accounts (the default), this means `from`'s balance
-    /// decreases and `to`'s increases — the natural consumer-banking
-    /// flow. The kernel requires the debited account holder to sign.
-    Transfer {
-        /// Account name being debited (must exist).
-        from: String,
-        /// Account name being credited (must exist).
-        to: String,
-        /// Plaintext amount. The CLI commits and hides it on write.
-        amount: u64,
-    },
-    /// Introduce new value into the ledger by funding an account from
-    /// the vault. Models real-world flows like fiat → stablecoin: the
-    /// clerk's asset reserve grows (vault dr+) and the customer's
-    /// liability balance grows (clerk now owes them that much).
-    /// Created automatically by `init` as account "vault".
+    /// Print the local clerk's signing pubkey. Hand to peer clerks so
+    /// they can verify the vouchers we emit.
+    ClerkPubkey,
+
+    // ---------- everyday transparent flows ----------
+    /// Introduce new value by funding an account from the vault.
     Deposit {
-        /// Account to credit (must exist).
+        /// Account to credit.
         account: String,
         /// Amount to deposit.
         amount: u64,
     },
+    /// Apply a transparent transfer between two local accounts.
+    Transfer {
+        /// Account being debited.
+        from: String,
+        /// Account being credited.
+        to: String,
+        /// Plaintext amount (committed on write).
+        amount: u64,
+    },
     /// Authorize a payment without settling it (two-phase first leg).
-    /// Posts entries on `Layer::Pending`. Note: this puts the source's
-    /// pending-layer balance into a hold, which trips the
-    /// non-negative flag — `pending` requires the source account to
-    /// have been created with `--allow-negative`.
+    /// Source must have `--allow-negative` since Pending is a hold.
     Pending {
         from: String,
         to: String,
         amount: u64,
     },
-    /// Finalize a prior `pending` by releasing its hold and posting
-    /// to `Layer::Settled`. Pass any unique prefix of the pending
-    /// transfer's id (12 chars usually suffices).
-    Post {
-        pending_id_prefix: String,
-    },
-    /// Cancel a prior `pending` by releasing its hold without
-    /// settling. Pass any unique prefix of the pending transfer's id.
-    Void {
-        pending_id_prefix: String,
-    },
-    /// Cross-currency exchange via a 4-entry transfer that satisfies
-    /// the kernel's per-(ledger, layer) zero-sum invariant for *each*
-    /// currency independently.
-    ///
-    /// Posts: debit `from`, credit `vault-{from-currency}`, debit
-    /// `vault-{to-currency}`, credit `to`. The destination vault is
-    /// auto-created if missing. Both `from` and the destination vault
-    /// are debited, so both must sign.
-    ///
-    /// With `--fee N`: 5-entry variant. The clerk takes N from the
-    /// `from`-currency side: debit `from` for `from_amount + fee`
-    /// instead, and credit a `fx_revenue-{from-currency}` account
-    /// (auto-created, liability/equity-style) by `fee`. Per-currency
-    /// zero-sum still holds: total debits = total credits in each
-    /// currency.
-    Exchange {
-        /// Source account (debited in its own currency).
-        from: String,
-        /// Destination account (credited in its own currency).
+    /// Finalize a prior `pending` (release hold; post to Settled).
+    /// Pass any unique prefix of the pending transfer's id.
+    Post { pending_id_prefix: String },
+    /// Cancel a prior `pending` (release hold without settling).
+    Void { pending_id_prefix: String },
+    /// Close an account by draining it via a final transfer with
+    /// `CLOSING_DEBIT` set; subsequent debits get DebitAccountAlreadyClosed.
+    Close {
+        /// Account to close.
+        account: String,
+        /// Recipient of the remaining balance.
         to: String,
-        /// Amount given up in `from`'s currency (before fee).
+        /// Amount to drain.
+        amount: u64,
+    },
+    /// Cross-currency exchange (4-entry, or 5-entry with `--fee N`
+    /// taking N in the `from` currency to a `fx_revenue-...` account).
+    /// Per-currency zero-sum holds in both forms.
+    Exchange {
+        from: String,
+        to: String,
         from_amount: u64,
-        /// Amount received in `to`'s currency.
         to_amount: u64,
-        /// Optional fee in the `from` currency taken by the clerk.
         #[arg(long, default_value_t = 0)]
         fee: u64,
     },
-    /// Print the local clerk's signing pubkey (the registrar key).
-    /// Hand this to a peer clerk so they can verify vouchers we emit.
-    ClerkPubkey,
-    /// Audit-grade scan: given a full viewing key (hex), trial-decrypt
-    /// each shielded voucher file. Prints decrypted notes' value /
-    /// asset / state-root. Skips vouchers the fvk can't open.
-    ///
-    /// Pair with `account audit-export` on the holder's side to
-    /// obtain the fvk.
-    AuditScan {
-        /// 64-byte hex full viewing key.
-        #[arg(long)]
-        fvk: String,
-        /// Issuer (sending clerk's) signing pubkey, used to verify
-        /// each voucher's signature before decryption.
-        #[arg(long)]
-        issuer: String,
-        /// One or more `.bin` shielded-voucher files to scan.
-        files: Vec<PathBuf>,
-    },
-    /// Wrap a shielded voucher with an FMD flag for delegated-
-    /// scanner prefiltering. Output is a `FlaggedShieldedVoucher`
-    /// file. EXPERIMENTAL — the FMD scheme is unaudited.
-    FmdFlag {
-        /// Path to the input `.bin` shielded-voucher file.
-        voucher: PathBuf,
-        /// Path to the recipient's clue key (from
-        /// `account fmd-clue-key`).
-        #[arg(long)]
-        clue_key: PathBuf,
-        /// FMD precision γ — false-positive rate is `2^-γ`. Default 8.
-        #[arg(long, default_value_t = 8)]
-        precision: u8,
-        /// Output file path.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// FMD prefilter: test one or more flagged-voucher files against
-    /// a detection key and print the matches. Cannot decrypt the
-    /// underlying voucher — that requires the recipient's full key.
-    /// EXPERIMENTAL.
-    FmdPrefilter {
-        /// Path to a detection key file (from
-        /// `account fmd-detection-key`).
-        #[arg(long)]
-        detection_key: PathBuf,
-        /// One or more `.flagged.bin` files to test.
-        files: Vec<PathBuf>,
-    },
-    /// Cross-clerk send: locally debit `from`, credit a peer-bound
-    /// pseudo-account, and emit a signed voucher file the peer clerk
-    /// can verify and post on its end. Sealed envelope is encrypted
-    /// to `--to-ivk-pk` (the recipient account's incoming-viewing-key
-    /// pubkey, fetched via `account ivk-pk` on the peer side).
-    CrossSend {
-        /// Local source account (debited).
-        from: String,
-        /// Amount in `from`'s currency.
-        amount: u64,
-        /// Recipient clerk's pubkey (hex).
-        #[arg(long)]
-        to_clerk: String,
-        /// Recipient account's IVK pubkey (hex).
-        #[arg(long)]
-        to_ivk_pk: String,
-        /// Output path for the voucher file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Cross-clerk receive: read a voucher file produced by a peer
-    /// clerk's `cross-send`, verify its signature against the issuing
-    /// clerk's pubkey, decrypt the sealed envelope using the local
-    /// recipient's incoming viewing key, and post the local credit.
-    CrossReceive {
-        /// Local destination account (credited).
-        to: String,
-        /// Path to the voucher file.
-        #[arg(long)]
-        voucher: PathBuf,
-        /// Issuing clerk's pubkey (hex). The voucher signature is
-        /// checked against this.
-        #[arg(long)]
-        from_clerk: String,
-        /// Optional: assert the voucher's state_root_before matches
-        /// this hex root (e.g. the previous voucher's state_root_after).
-        /// Skipped if absent.
-        #[arg(long)]
-        expected_root_before: Option<String>,
-    },
-    /// Produce a signed settlement claim for net flow vs a peer clerk
-    /// in one currency. Reads the local outgoing-to-{peer} liability
-    /// and incoming-from-{peer} asset, computes their commitment
-    /// difference (Pedersen-homomorphic), signs, writes to file.
-    Settle {
-        /// Peer clerk's pubkey (hex).
-        #[arg(long)]
-        peer: String,
-        /// Currency / sub-ledger tag (ISO 4217 name or u32 id).
-        #[arg(long, default_value = "USD", value_parser = parse_currency)]
-        currency: u32,
-        /// Window start timestamp (currently informational; v0.2 zk
-        /// proof will tie it to actual transfer timestamps).
-        #[arg(long, default_value_t = 0)]
-        window_start: u64,
-        /// Window end timestamp.
-        #[arg(long, default_value_t = u64::MAX)]
-        window_end: u64,
-        /// Output path for the claim file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Verify a settlement claim file: signature + claim metadata.
-    /// Pair with `reconcile` for bilateral validation.
-    SettleVerify {
-        /// Path to the claim file.
-        path: PathBuf,
-    },
-    /// Reconcile two bilateral claims (e.g. mine vs the peer's).
-    /// Checks both signatures plus that each claim's claimant matches
-    /// the other's peer field, currencies match, and windows match.
-    SettleReconcile {
-        /// Path to claim A.
-        a: PathBuf,
-        /// Path to claim B.
-        b: PathBuf,
-    },
-    /// Produce a signed disclosure proof attesting a claim about
-    /// local ledger state. Today's body is a clerk-key signature; v0.2
-    /// upgrades to a stwo zk proof at the same wire shape.
-    #[command(subcommand)]
-    Prove(ProveCmd),
-    /// Verify a self-describing disclosure proof file. Dispatches on
-    /// the embedded domain tag; checks the signature against
-    /// `--clerk`. Prints the parsed claim on success.
-    Verify {
-        proof: PathBuf,
-        /// Asserting clerk's pubkey (hex).
-        #[arg(long)]
-        clerk: String,
-    },
-    /// Move value from a transparent account into the note pool (L2).
-    /// Debits `from` by `amount`; credits the standing `pool-{currency}`
-    /// asset account; mints a fresh note owned by `to`'s account
-    /// auth_key. Each note has a freshly-drawn rho and blinding.
-    Seal {
-        /// Source account (debited; must be `--allow-negative` if it
-        /// participates in pending too).
-        from: String,
-        /// Recipient account (its pubkey owns the new note; can be
-        /// the same as `from` for self-shielding).
-        to: String,
-        /// Plaintext amount.
-        amount: u64,
-    },
-    /// Move value from the note pool back to a transparent account.
-    /// Resolves the note by commitment-hex prefix; uses the
-    /// owner-account's secret as the spend key for nullifier
-    /// derivation. Posts a kernel transfer debiting the standing
-    /// `pool-{currency}` and crediting `dest`.
-    Open {
-        /// Note commitment prefix (hex).
-        commit_prefix: String,
-        /// Destination account (credited with the note's value).
-        dest: String,
-    },
-    /// List unspent and spent notes in the local pool.
-    NotesList,
-    /// Print the metadata of a voucher file: amount commit, ephemeral
-    /// pubkey, state roots, signature. Does NOT verify the signature
-    /// (use `cross-receive` for full verification + posting).
-    /// Diagnostic / transparency tool.
-    VoucherInspect {
-        path: PathBuf,
-    },
-    /// Print the current ledger Merkle root (a deterministic
-    /// blake2b commitment over all accounts + transfers + journals).
-    /// Useful for sanity-checking voucher state-anchor fields.
-    StateRoot,
-    /// Cross-clerk *shielded* send: locally debit `from` and credit a
-    /// peer-bound pseudo-account, mint a fresh note for the
-    /// recipient pubkey, encrypt the full note (asset_tag, value,
-    /// owner, blinding, rho) under the recipient's IVK, sign and
-    /// emit a ShieldedVoucher file. Receiver inserts the note's
-    /// commit into its local pool.
-    ShieldedSend {
-        /// Local source account (debited).
-        from: String,
-        /// Amount in `from`'s currency.
-        amount: u64,
-        /// Recipient clerk's pubkey (hex).
-        #[arg(long)]
-        to_clerk: String,
-        /// Recipient account's IVK pubkey (hex). Mutually exclusive
-        /// with `--to-address`. The note is sealed under this; only
-        /// its holder can decrypt.
-        #[arg(long, conflicts_with = "to_address")]
-        to_ivk_pk: Option<String>,
-        /// Recipient stealth address (Bech32m, `cclerk1...`).
-        /// Mutually exclusive with `--to-ivk-pk`. The note is sealed
-        /// using the address's diversified basepoint; the recipient
-        /// can match the decrypted note back to this address by its
-        /// `pk_d` value. EXPERIMENTAL — stealth scheme is unaudited.
-        #[arg(long)]
-        to_address: Option<String>,
-        /// Attach an FMD flag at this precision (γ ∈ 1..=24, FP rate
-        /// `2^-γ`). Requires `--to-address` (the bundled `ck_d` is
-        /// the FMD clue key the flag commits to). Output is a
-        /// `FlaggedShieldedVoucher` instead of a bare voucher;
-        /// `shielded-receive` auto-detects either form. EXPERIMENTAL.
-        #[arg(long, requires = "to_address")]
-        fmd_precision: Option<u8>,
-        /// Output path for the shielded-voucher file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Cross-clerk *shielded* receive: verifies the sender's clerk
-    /// signature, tries each local account's IVK to decrypt the
-    /// envelope (the one that succeeds is the note's owner), inserts
-    /// the note's commit into the local pool, posts an incoming-from-
-    /// peer kernel transfer to keep books balanced.
-    ShieldedReceive {
-        /// Path to the shielded-voucher file.
-        voucher: PathBuf,
-        /// Issuing clerk's pubkey (hex). Signature is checked against this.
-        #[arg(long)]
-        from_clerk: String,
-    },
-    /// Show the current balance for an account.
-    Balance {
-        name: String,
-    },
+    /// Show the current settled balance for an account.
+    Balance { name: String },
     /// Page through transfer history for an account, newest first.
     History {
         name: String,
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    /// List every account in the journal.
-    List,
+
+    // ---------- selective disclosure ----------
+    /// Selective-disclosure proofs (one subcommand per claim shape).
+    #[command(subcommand)]
+    Prove(ProveCmd),
+    /// Verify a self-describing disclosure proof file.
+    Verify {
+        proof: PathBuf,
+        #[arg(long)]
+        clerk: String,
+    },
+
+    // ---------- grouped advanced commands ----------
+    /// Cross-clerk transparent value transfer.
+    #[command(subcommand)]
+    Cross(CrossCmd),
+    /// Cross-clerk shielded value (L1 + L2) and local note-pool ops.
+    #[command(subcommand)]
+    Shielded(ShieldedCmd),
+    /// Bilateral settlement claims and reconciliation.
+    #[command(subcommand)]
+    Settle(SettleCmd),
+    /// Audit-grade key handoff and trial-decryption.
+    #[command(subcommand)]
+    Audit(AuditCmd),
+    /// Fuzzy Message Detection (L3 metadata privacy). EXPERIMENTAL.
+    #[command(subcommand)]
+    Fmd(FmdCmd),
+    /// Stealth payment addresses (L3 payee privacy). EXPERIMENTAL.
+    #[command(subcommand)]
+    Stealth(StealthCmd),
+    /// Diagnostic / read-only inspection.
+    #[command(subcommand)]
+    Inspect(InspectCmd),
+
     /// Interactive shell. State is held in memory across commands;
-    /// mutations are saved on `:save` or `:quit` (or auto-saved on
-    /// EOF). Useful for showcase + interactive auditing where the
-    /// per-command CSV reload/rewrite is overhead.
+    /// mutations are saved on `:save` or `:quit` (auto-saved on EOF).
     Repl,
 }
 
@@ -576,100 +347,233 @@ enum ProveCmd {
 
 #[derive(Subcommand)]
 enum AccountCmd {
+    /// Create a new account in the journal.
+    ///
+    /// Defaults to `liability` — the standard bank-customer pattern.
+    /// Pick `asset` for vault-style accounts.
+    Create {
+        name: String,
+        #[arg(long, value_enum, default_value_t = CliKind::Liability)]
+        kind: CliKind,
+        /// Application-defined account-type code (kernel does not interpret it).
+        #[arg(long, default_value_t = 100)]
+        code: u16,
+        /// Currency / sub-ledger tag — ISO 4217 name (USD, EUR, …) or a raw u32 ledger id.
+        #[arg(long, default_value = "USD", value_parser = parse_currency)]
+        currency: u32,
+        /// Allow this account to go negative. Default: false.
+        #[arg(long, default_value_t = false)]
+        allow_negative: bool,
+    },
     /// Print the account's incoming-viewing-key pubkey (hex). Hand
-    /// this to a peer-clerk sender so they can seal an envelope to
-    /// you in a `cross-send`.
-    IvkPk {
-        name: String,
+    /// to a peer-clerk sender so they can seal an envelope to you.
+    IvkPk { name: String },
+}
+
+/// Cross-clerk *transparent* value transfer. For shielded value, see
+/// `shielded`.
+#[derive(Subcommand)]
+enum CrossCmd {
+    /// Locally debit `from`, credit a peer-bound pseudo-account, and
+    /// emit a signed voucher file the peer clerk can verify and post.
+    /// The sealed envelope is encrypted under the recipient's IVK
+    /// pubkey (fetched via `account ivk-pk` on the peer side).
+    Send {
+        from: String,
+        amount: u64,
+        #[arg(long)]
+        to_clerk: String,
+        #[arg(long)]
+        to_ivk_pk: String,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
     },
-    /// Print the account's full viewing key (64 bytes, hex).
-    ///
-    /// Audit-grade: lets a regulator scan + decrypt all incoming
-    /// shielded vouchers targeted at this account, but cannot sign
-    /// transfers. Hand to the auditor; pair with `audit-scan` on
-    /// their side.
-    AuditExport {
-        name: String,
+    /// Read a voucher produced by a peer's `cross send`, verify the
+    /// signature against `--from-clerk`, decrypt the envelope under a
+    /// local IVK, and post the local credit.
+    Receive {
+        to: String,
+        #[arg(long)]
+        voucher: PathBuf,
+        #[arg(long)]
+        from_clerk: String,
+        /// Optional: assert the voucher's `state_root_before` matches
+        /// this hex root (e.g. the previous voucher's
+        /// `state_root_after`).
+        #[arg(long)]
+        expected_root_before: Option<String>,
     },
-    /// Write the account's FMD clue key to a file. Hand to senders
-    /// who want to attach an FMD flag to a shielded voucher targeted
-    /// at this account — see `flag` and `prefilter`.
-    ///
-    /// EXPERIMENTAL — the FMD scheme is unaudited.
-    FmdClueKey {
+}
+
+/// Cross-clerk *shielded* value (L1 + L2) and local note-pool ops.
+/// Pair with `fmd` for L3 metadata privacy and `stealth` for L3
+/// payee privacy.
+#[derive(Subcommand)]
+enum ShieldedCmd {
+    /// Cross-clerk shielded send. Mints a fresh note for the
+    /// recipient pubkey OR a stealth address; emits a
+    /// `ShieldedVoucher` file. With `--fmd-precision γ`, wraps the
+    /// voucher in a `FlaggedShieldedVoucher` against the address's
+    /// bundled `ck_d` for delegated-scanner prefiltering.
+    Send {
+        from: String,
+        amount: u64,
+        #[arg(long)]
+        to_clerk: String,
+        /// Recipient account's IVK pubkey (hex). Mutually exclusive
+        /// with `--to-address`.
+        #[arg(long, conflicts_with = "to_address")]
+        to_ivk_pk: Option<String>,
+        /// Recipient stealth address (Bech32m, `cclerk1...`).
+        /// Mutually exclusive with `--to-ivk-pk`. EXPERIMENTAL.
+        #[arg(long)]
+        to_address: Option<String>,
+        /// Attach an FMD flag at this precision (γ ∈ 1..=24, FP rate
+        /// `2^-γ`). Requires `--to-address` (the bundled `ck_d` is
+        /// the FMD clue key the flag commits to). EXPERIMENTAL.
+        #[arg(long, requires = "to_address")]
+        fmd_precision: Option<u8>,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Verify a shielded voucher, trial-decrypt under local IVKs,
+    /// insert the note's commit into the local pool, post the
+    /// incoming-from-peer kernel transfer. Auto-detects the flagged
+    /// (`FlaggedShieldedVoucher`) form.
+    Receive {
+        voucher: PathBuf,
+        #[arg(long)]
+        from_clerk: String,
+    },
+    /// Move value from a transparent account into the local note
+    /// pool (L2). Debits `from`; credits the standing
+    /// `pool-{currency}`; mints a fresh note owned by `to`'s pubkey.
+    Seal {
+        from: String,
+        to: String,
+        amount: u64,
+    },
+    /// Move value from the local note pool back to a transparent
+    /// account. Resolves the note by commitment-prefix; uses
+    /// `dest`'s account secret as the spend key.
+    Open {
+        commit_prefix: String,
+        dest: String,
+    },
+    /// List unspent and spent notes in the local pool.
+    List,
+}
+
+/// Bilateral settlement claims between two clerks.
+#[derive(Subcommand)]
+enum SettleCmd {
+    /// Produce a signed settlement claim for net flow vs a peer
+    /// clerk in one currency.
+    File {
+        #[arg(long)]
+        peer: String,
+        #[arg(long, default_value = "USD", value_parser = parse_currency)]
+        currency: u32,
+        #[arg(long, default_value_t = 0)]
+        window_start: u64,
+        #[arg(long, default_value_t = u64::MAX)]
+        window_end: u64,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Verify a settlement claim file: signature + claim metadata.
+    Verify { path: PathBuf },
+    /// Reconcile two bilateral claims (e.g. mine vs the peer's).
+    /// Checks both signatures, peer↔claimant pairing, currency, and
+    /// window equivalence.
+    Reconcile { a: PathBuf, b: PathBuf },
+}
+
+/// Audit-grade key handoff and trial-decryption.
+#[derive(Subcommand)]
+enum AuditCmd {
+    /// Print the account's full viewing key (64 bytes, hex). Hand
+    /// to an auditor; pair with `audit scan` on their side.
+    Export { name: String },
+    /// Given a full viewing key (hex), trial-decrypt each shielded
+    /// voucher file. Prints decrypted notes; skips vouchers the fvk
+    /// can't open.
+    Scan {
+        /// 64-byte hex full viewing key.
+        #[arg(long)]
+        fvk: String,
+        /// Issuer (sending clerk's) signing pubkey (hex).
+        #[arg(long)]
+        issuer: String,
+        /// Shielded-voucher files to scan.
+        files: Vec<PathBuf>,
+    },
+}
+
+/// Fuzzy Message Detection — L3 metadata privacy. EXPERIMENTAL.
+#[derive(Subcommand)]
+enum FmdCmd {
+    /// Write the account's FMD clue key. Hand to senders who want
+    /// to attach a flag.
+    ClueKey {
         name: String,
         #[arg(long, short = 'o')]
         out: PathBuf,
     },
-    /// Write the account's FMD detection key at the given precision
-    /// to a file. Hand to a delegated scanner so they can prefilter
-    /// flagged vouchers without seeing the bodies.
-    ///
-    /// Two modes:
-    /// - **Wallet-level (default).** Writes the standard-form
-    ///   detection key derived from `SpendKey::fmd_root_key`. Pairs
-    ///   with `fmd-prefilter` (no `--compact`).
-    /// - **Per-address (`--address`).** Writes the compact-form
-    ///   detection key bound to a single stealth address (only that
-    ///   address's flags will match). Capability separation: the
-    ///   scanner can prefilter for one address without learning ivk
-    ///   or other addresses' detection keys. Pairs with
-    ///   `fmd-prefilter --compact`.
-    ///
-    /// EXPERIMENTAL.
-    FmdDetectionKey {
+    /// Write the account's FMD detection key at the given precision.
+    /// Default: wallet-level standard-form. With `--address <bech>`:
+    /// per-address compact-form (capability separation per address).
+    DetectionKey {
         name: String,
         #[arg(long, default_value_t = 8)]
         precision: u8,
-        /// Restrict detection to one stealth address (Bech32m,
-        /// `cclerk1...`). The address must have been generated by
-        /// this account (`account stealth-address <name> --index N`);
-        /// the diversifier in the address is what scopes the
-        /// derivation. EXPERIMENTAL.
         #[arg(long)]
         address: Option<String>,
         #[arg(long, short = 'o')]
         out: PathBuf,
     },
-    /// Print a fresh stealth payment address for this account at
-    /// the given diversifier index. Bech32m-encoded (`cclerk1...`);
-    /// senders use this as the destination. Two addresses with
-    /// different indices from the same account are unlinkable to
-    /// anyone without the FVK.
-    ///
-    /// EXPERIMENTAL — the stealth scheme is unaudited.
-    StealthAddress {
+    /// Wrap a shielded voucher with an FMD flag for delegated-
+    /// scanner prefiltering.
+    Flag {
+        voucher: PathBuf,
+        #[arg(long)]
+        clue_key: PathBuf,
+        #[arg(long, default_value_t = 8)]
+        precision: u8,
+        #[arg(long, short = 'o')]
+        out: PathBuf,
+    },
+    /// Test flagged-voucher files against a detection key.
+    /// Auto-detects standard vs compact dk form.
+    Prefilter {
+        #[arg(long)]
+        detection_key: PathBuf,
+        files: Vec<PathBuf>,
+    },
+}
+
+/// Stealth payment addresses — L3 payee privacy. EXPERIMENTAL.
+#[derive(Subcommand)]
+enum StealthCmd {
+    /// Print a fresh stealth payment address for `name` at
+    /// `--index`. Bech32m-encoded (`cclerk1...`).
+    Address {
         name: String,
-        /// Diversifier index. Pick any u32; reusing the same index
-        /// with the same account always produces the same address.
         #[arg(long, default_value_t = 0)]
         index: u32,
     },
-    /// Create a new account in the journal.
-    ///
-    /// Defaults to `liability` — the standard bank-customer pattern,
-    /// where the account holds money the clerk owes its user. Pick
-    /// `asset` for vault-style accounts (clerk's reserves, escrows).
-    Create {
-        name: String,
-        #[arg(long, value_enum, default_value_t = CliKind::Liability)]
-        kind: CliKind,
-        /// Application-defined account-type code (kernel does not
-        /// interpret it). Defaults to BankCode::Checking (100).
-        #[arg(long, default_value_t = 100)]
-        code: u16,
-        /// Currency / sub-ledger tag — ISO 4217 name (USD, EUR, GBP,
-        /// JPY, CHF, CAD) or a raw u32 ledger id (e.g. 840 = USD,
-        /// 200_840 for crypto / custom namespaces). Two accounts with
-        /// different currency values cannot transact directly.
-        #[arg(long, default_value = "USD", value_parser = parse_currency)]
-        currency: u32,
-        /// Allow this account to go negative. Default: false (kernel
-        /// enforces non-negativity via the BALANCE_MUST_NOT_BE_NEGATIVE
-        /// flag — overdrafts are rejected).
-        #[arg(long, default_value_t = false)]
-        allow_negative: bool,
-    },
+}
+
+/// Diagnostic / read-only inspection.
+#[derive(Subcommand)]
+enum InspectCmd {
+    /// Print the metadata of a voucher file. Does NOT verify the
+    /// signature (use `cross receive` for that).
+    Voucher { path: PathBuf },
+    /// Print the current ledger Merkle root.
+    StateRoot,
+    /// List every account in the journal.
+    Accounts,
 }
 
 fn main() -> Result<()> {
@@ -704,31 +608,20 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             init(state, code)?;
             save(state)?;
         }
+        Cmd::ClerkPubkey => clerk_pubkey(state)?,
+
         Cmd::Account(AccountCmd::Create { name, kind, code, currency, allow_negative }) => {
             account_create(state, &name, kind, code, currency, allow_negative)?;
             save(state)?;
         }
         Cmd::Account(AccountCmd::IvkPk { name }) => account_ivk_pk(state, &name)?,
-        Cmd::Account(AccountCmd::AuditExport { name }) => account_audit_export(state, &name)?,
-        Cmd::Account(AccountCmd::FmdClueKey { name, out }) => {
-            account_fmd_clue_key(state, &name, &out)?
-        }
-        Cmd::Account(AccountCmd::FmdDetectionKey { name, precision, address, out }) => {
-            account_fmd_detection_key(state, &name, precision, address.as_deref(), &out)?
-        }
-        Cmd::Account(AccountCmd::StealthAddress { name, index }) => {
-            account_stealth_address(state, &name, index)?
+
+        Cmd::Deposit { account, amount } => {
+            deposit(state, &account, amount)?;
+            save(state)?;
         }
         Cmd::Transfer { from, to, amount } => {
             transfer(state, &from, &to, amount)?;
-            save(state)?;
-        }
-        Cmd::Close { account, to, amount } => {
-            close_account(state, &account, &to, amount)?;
-            save(state)?;
-        }
-        Cmd::Deposit { account, amount } => {
-            deposit(state, &account, amount)?;
             save(state)?;
         }
         Cmd::Pending { from, to, amount } => {
@@ -743,37 +636,17 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             post_or_void(state, &pending_id_prefix, false)?;
             save(state)?;
         }
+        Cmd::Close { account, to, amount } => {
+            close_account(state, &account, &to, amount)?;
+            save(state)?;
+        }
         Cmd::Exchange { from, to, from_amount, to_amount, fee } => {
             exchange(state, &from, &to, from_amount, to_amount, fee)?;
             save(state)?;
         }
-        Cmd::ClerkPubkey => clerk_pubkey(state)?,
-        Cmd::AuditScan { fvk, issuer, files } => audit_scan(&fvk, &issuer, &files)?,
-        Cmd::FmdFlag { voucher, clue_key, precision, out } => {
-            fmd_flag(&voucher, &clue_key, precision, &out)?
-        }
-        Cmd::FmdPrefilter { detection_key, files } => {
-            fmd_prefilter(&detection_key, &files)?
-        }
-        Cmd::CrossSend { from, amount, to_clerk, to_ivk_pk, out } => {
-            cross_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
-            save(state)?;
-        }
-        Cmd::CrossReceive { to, voucher, from_clerk, expected_root_before } => {
-            cross_receive(
-                state,
-                &to,
-                &voucher,
-                &from_clerk,
-                expected_root_before.as_deref(),
-            )?;
-            save(state)?;
-        }
-        Cmd::Settle { peer, currency, window_start, window_end, out } => {
-            settle(state, &peer, currency, window_start, window_end, &out)?;
-        }
-        Cmd::SettleVerify { path } => settle_verify(&path)?,
-        Cmd::SettleReconcile { a, b } => settle_reconcile(&a, &b)?,
+        Cmd::Balance { name } => show_balance(state, &name)?,
+        Cmd::History { name, limit } => show_history(state, &name, limit)?,
+
         Cmd::Prove(ProveCmd::BalanceAtLeast { name, threshold, out }) => {
             prove_balance_at_least(state, &name, threshold, &out)?;
         }
@@ -784,37 +657,68 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             prove_transfer_amount_equals_cli(state, &id_prefix, value, &out)?;
         }
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
-        Cmd::Seal { from, to, amount } => {
-            seal_note(state, &from, &to, amount)?;
+
+        // ----- grouped advanced -----
+        Cmd::Cross(CrossCmd::Send { from, amount, to_clerk, to_ivk_pk, out }) => {
+            cross_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
             save(state)?;
         }
-        Cmd::Open { commit_prefix, dest } => {
-            open_note(state, &commit_prefix, &dest)?;
+        Cmd::Cross(CrossCmd::Receive { to, voucher, from_clerk, expected_root_before }) => {
+            cross_receive(state, &to, &voucher, &from_clerk, expected_root_before.as_deref())?;
             save(state)?;
         }
-        Cmd::NotesList => notes_list(state)?,
-        Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
-        Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
-        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, to_address, fmd_precision, out } => {
+
+        Cmd::Shielded(ShieldedCmd::Send { from, amount, to_clerk, to_ivk_pk, to_address, fmd_precision, out }) => {
             shielded_send(
-                state,
-                &from,
-                amount,
-                &to_clerk,
-                to_ivk_pk.as_deref(),
-                to_address.as_deref(),
-                fmd_precision,
-                &out,
+                state, &from, amount, &to_clerk,
+                to_ivk_pk.as_deref(), to_address.as_deref(),
+                fmd_precision, &out,
             )?;
             save(state)?;
         }
-        Cmd::ShieldedReceive { voucher, from_clerk } => {
+        Cmd::Shielded(ShieldedCmd::Receive { voucher, from_clerk }) => {
             shielded_receive(state, &voucher, &from_clerk)?;
             save(state)?;
         }
-        Cmd::Balance { name } => show_balance(state, &name)?,
-        Cmd::History { name, limit } => show_history(state, &name, limit)?,
-        Cmd::List => list_accounts(state)?,
+        Cmd::Shielded(ShieldedCmd::Seal { from, to, amount }) => {
+            seal_note(state, &from, &to, amount)?;
+            save(state)?;
+        }
+        Cmd::Shielded(ShieldedCmd::Open { commit_prefix, dest }) => {
+            open_note(state, &commit_prefix, &dest)?;
+            save(state)?;
+        }
+        Cmd::Shielded(ShieldedCmd::List) => notes_list(state)?,
+
+        Cmd::Settle(SettleCmd::File { peer, currency, window_start, window_end, out }) => {
+            settle(state, &peer, currency, window_start, window_end, &out)?;
+        }
+        Cmd::Settle(SettleCmd::Verify { path }) => settle_verify(&path)?,
+        Cmd::Settle(SettleCmd::Reconcile { a, b }) => settle_reconcile(&a, &b)?,
+
+        Cmd::Audit(AuditCmd::Export { name }) => account_audit_export(state, &name)?,
+        Cmd::Audit(AuditCmd::Scan { fvk, issuer, files }) => audit_scan(&fvk, &issuer, &files)?,
+
+        Cmd::Fmd(FmdCmd::ClueKey { name, out }) => account_fmd_clue_key(state, &name, &out)?,
+        Cmd::Fmd(FmdCmd::DetectionKey { name, precision, address, out }) => {
+            account_fmd_detection_key(state, &name, precision, address.as_deref(), &out)?
+        }
+        Cmd::Fmd(FmdCmd::Flag { voucher, clue_key, precision, out }) => {
+            fmd_flag(&voucher, &clue_key, precision, &out)?
+        }
+        Cmd::Fmd(FmdCmd::Prefilter { detection_key, files }) => {
+            fmd_prefilter(&detection_key, &files)?
+        }
+
+        Cmd::Stealth(StealthCmd::Address { name, index }) => {
+            account_stealth_address(state, &name, index)?
+        }
+
+        Cmd::Inspect(InspectCmd::Voucher { path }) => voucher_inspect(&path)?,
+        Cmd::Inspect(InspectCmd::StateRoot) => {
+            println!("{}", hex::encode(state.ledger.root()))
+        }
+        Cmd::Inspect(InspectCmd::Accounts) => list_accounts(state)?,
     }
     Ok(())
 }
@@ -934,33 +838,22 @@ fn repl_loop(state: &mut State, save_path: &Path) -> Result<()> {
 }
 
 /// Whether a `Cmd` mutates `State` (so the repl knows to mark dirty).
-/// Read-only commands (Balance, List, History, NotesList, ClerkPubkey,
-/// StateRoot, AccountCmd::IvkPk / AuditExport / FmdClueKey /
-/// FmdDetectionKey, the `Verify` family, audit + fmd dispatch) never
-/// flip the dirty bit; everything else does.
+/// Returns `false` for read-only / file-output commands; `true` for
+/// kernel-applying commands.
 fn command_mutates_state(cmd: &Cmd) -> bool {
     !matches!(
         cmd,
         Cmd::Account(AccountCmd::IvkPk { .. })
-            | Cmd::Account(AccountCmd::AuditExport { .. })
-            | Cmd::Account(AccountCmd::FmdClueKey { .. })
-            | Cmd::Account(AccountCmd::FmdDetectionKey { .. })
-            | Cmd::Account(AccountCmd::StealthAddress { .. })
             | Cmd::ClerkPubkey
-            | Cmd::AuditScan { .. }
-            | Cmd::FmdFlag { .. }
-            | Cmd::FmdPrefilter { .. }
-            | Cmd::Settle { .. }
-            | Cmd::SettleVerify { .. }
-            | Cmd::SettleReconcile { .. }
-            | Cmd::Prove(_)
-            | Cmd::Verify { .. }
-            | Cmd::NotesList
-            | Cmd::VoucherInspect { .. }
-            | Cmd::StateRoot
             | Cmd::Balance { .. }
             | Cmd::History { .. }
-            | Cmd::List
+            | Cmd::Prove(_)
+            | Cmd::Verify { .. }
+            | Cmd::Settle(_)
+            | Cmd::Audit(_)
+            | Cmd::Fmd(_)
+            | Cmd::Stealth(_)
+            | Cmd::Inspect(_)
             | Cmd::Repl
     )
 }
@@ -1485,7 +1378,7 @@ fn fmd_prefilter(
         DkForm::Compact(d) => d.precision().as_u8(),
     };
     println!(
-        "fmd-prefilter: {hits} match, {misses} miss, {malformed} malformed (of {})\n  (FP rate at this precision ≈ 1/{}; some matches are false positives)",
+        "fmd prefilter: {hits} match, {misses} miss, {malformed} malformed (of {})\n  (FP rate at this precision ≈ 1/{}; some matches are false positives)",
         files.len(),
         1u32 << precision_bits
     );
@@ -1650,7 +1543,7 @@ fn cross_send(
 
     std::fs::write(out_path, voucher.to_bytes()).context(format!("write {}", out_path.display()))?;
     println!(
-        "cross-send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
+        "cross send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
         currency_display(from_acc.ledger),
         out_path.display(),
         hex::encode(local_id.0),
@@ -1772,7 +1665,7 @@ fn cross_receive(
     }
     let cur_label = currency_display(to_acc.ledger);
     println!(
-        "cross-receive {value} {cur_label} → `{to}` (local transfer {})",
+        "cross receive {value} {cur_label} → `{to}` (local transfer {})",
         hex::encode(local_id.0),
     );
     Ok(())
@@ -2282,7 +2175,7 @@ fn shielded_send(
         .context(format!("write {}", out_path.display()))?;
     let cur_label = currency_display(from_acc.ledger);
     println!(
-        "shielded-send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
+        "shielded send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
         out_path.display(),
         hex::encode(local_id.0),
         hex::encode(note_commit.0),
@@ -2423,7 +2316,7 @@ fn shielded_receive(
 
     let cur_label = currency_display(note.asset_tag);
     println!(
-        "shielded-receive: note for {} {cur_label} added to local pool\n  note commit:    {}\n  local transfer: {}",
+        "shielded receive: note for {} {cur_label} added to local pool\n  note commit:    {}\n  local transfer: {}",
         note.value,
         hex::encode(voucher.note_commit.0),
         hex::encode(local_id.0),
@@ -2450,7 +2343,7 @@ fn voucher_inspect(path: &std::path::Path) -> Result<()> {
     println!("  proof bytes:         {} bytes", voucher.proof.bytes.len());
     println!("  signature.r:         {}", hex::encode(voucher.signature.r));
     println!("  signature.s:         {}", hex::encode(voucher.signature.s));
-    println!("\n  (run `cross-receive` to verify signature + decrypt envelope + post locally)");
+    println!("\n  (run `cross receive` to verify signature + decrypt envelope + post locally)");
     Ok(())
 }
 

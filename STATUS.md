@@ -59,24 +59,27 @@ breaking release.
 Workspace member `cipherclerk-cli` (binary `cipherclerk`), CSV-backed
 state under `--path`. Subcommands:
 
+Surface restructured into top-level (everyday transparent) and grouped
+subcommands (advanced privacy / settlement / audit / diagnostics):
+
 | Group | Commands |
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
-| Same-clerk | `deposit`, `transfer`, `close`, `pending` / `post` / `void`, `exchange [--fee]` |
-| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send [--to-ivk-pk <hex>` \| `--to-address <bech>] [--fmd-precision <γ>]` / `shielded-receive` (auto-detects flagged form) |
-| Settlement | `settle`, `settle-verify`, `settle-reconcile` |
-| Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
-| L2 notes | `seal`, `open`, `notes-list` |
-| Audit | `account audit-export` (fvk hex), `audit-scan --fvk <hex> --issuer <hex>` |
-| FMD (experimental) | `account fmd-clue-key`, `account fmd-detection-key [--address <bech>]` (per-address compact form when set), `fmd-flag`, `fmd-prefilter` (auto-detects standard vs compact dk form) |
-| Stealth (experimental) | `account stealth-address --index <i>` (Bech32m `cclerk1...` output) |
-| Diagnostics | `voucher-inspect`, `state-root`, `balance`, `history`, `list` |
+| Everyday | `deposit`, `transfer`, `pending` / `post` / `void`, `close`, `exchange [--fee]`, `balance`, `history` |
+| Disclosure | `prove balance-at-least` / `prove transfer-existed` / `prove transfer-amount-equals`, `verify` |
+| `cross` | `send`, `receive [--expected-root-before]` |
+| `shielded` | `send [--to-ivk-pk <hex>` \| `--to-address <bech>] [--fmd-precision <γ>]`, `receive` (auto-detects flagged form), `seal`, `open`, `list` |
+| `settle` | `file`, `verify`, `reconcile` |
+| `audit` | `export` (fvk hex), `scan --fvk <hex> --issuer <hex>` |
+| `fmd` (experimental) | `clue-key`, `detection-key [--address <bech>]` (per-address compact form when set), `flag`, `prefilter` (auto-detects standard vs compact dk form) |
+| `stealth` (experimental) | `address --index <i>` (Bech32m `cclerk1...` output) |
+| `inspect` | `voucher`, `state-root`, `accounts` |
 | Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
 
-`cipherclerk verify` (under Disclosure) and `cross-receive` /
-`shielded-receive` (under Cross-clerk) route inner proofs through
-`proof::signature::verify` against the typed public-input bytes —
-external-mode verifiers slot in via a one-line substitution.
+`cipherclerk verify`, `cross receive` and `shielded receive` route
+inner proofs through `proof::signature::verify` against the typed
+public-input bytes — external-mode verifiers slot in via a one-line
+substitution.
 
 End-to-end demo: `bash examples/demo.sh`.
 
