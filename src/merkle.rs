@@ -2,8 +2,7 @@
 //!
 //! 1. [`merkle_root`] — pairwise blake2b over a sorted leaf list, the
 //!    simplest shape for committing to a set of items. Used by
-//!    [`crate::helpers::MemLedger::root`] for the lightweight per-state
-//!    snapshot.
+//!    `MemLedger::root` for the lightweight per-state snapshot.
 //!
 //! 2. [`SparseMerkleTree`] — depth-128 SMT keyed by 16-byte ids
 //!    (matching the kernel's `AccountId` / `TransferId` shape). Each

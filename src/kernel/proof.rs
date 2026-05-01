@@ -29,12 +29,12 @@
 //!
 //! ## Secret — what only the prover has
 //!
-//! - `snapshot` — a [`MemLedger`] at `root_before`. For v0.1 this is
-//!   the full ledger; future witness-shrinking work can swap to
-//!   per-touched-leaf Merkle witnesses without changing the
-//!   `Public` shape.
-//! - `oracle` — a [`MemOracle`] with pre-recorded answers for the
-//!   batch's commitment openings.
+//! - `snapshot` — a [`crate::state::LedgerState`] at `root_before`.
+//!   For v0.1 this is the full ledger; future witness-shrinking work
+//!   can swap to per-touched-leaf Merkle witnesses without changing
+//!   the `Public` shape.
+//! - `oracle` — an [`crate::state::Oracle`] with pre-recorded answers
+//!   for the batch's commitment openings.
 //! - `events` — the batch of transfers being applied.
 //!
 //! ## Check

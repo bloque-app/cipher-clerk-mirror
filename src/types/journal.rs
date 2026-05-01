@@ -1,3 +1,5 @@
+//! Journal record — accounting scope.
+
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::crypto::AuthKey;

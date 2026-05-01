@@ -1,3 +1,89 @@
+//! # CipherClerk
+//!
+//! `no_std + alloc` confidential double-entry ledger. Targets a
+//! `riscv32imac` VM and a separate zkVM. The library is purposely
+//! split into a small **kernel** (the only part that has to run
+//! inside a prover) and a stack of **opt-in privacy modules** layered
+//! on top. Default builds ship the kernel only.
+//!
+//! ## Privacy ladder
+//!
+//! Each layer is a separate cargo feature; you only pay for what you
+//! enable. Higher layers depend on lower ones.
+//!
+//! | Layer | What's hidden | Feature(s) | Module |
+//! |---|---|---|---|
+//! | L0 | Nothing — public accounts and amounts | (always on) | [`kernel`], [`types`] |
+//! | L1 | Amount values | `viewing-keys` + `voucher` | [`crypto::Amount`], [`viewing_keys`], [`voucher`] |
+//! | L2 | Sender ↔ recipient graph | `notes` | [`notes`] |
+//! | L3 metadata | Whether *anything* arrived for an account | `fmd-experimental` | [`fmd`] |
+//! | L3 payee | Which address belongs to which holder | `stealth-experimental` | [`stealth`] |
+//!
+//! Cross-cutting:
+//!
+//! - `signing` — adds [`crypto::sign`] / [`crypto::Keypair`] /
+//!   [`crypto::SecretKey`] for off-chain helpers. The kernel only
+//!   verifies; signing is host-side.
+//! - `helpers` — in-memory [`helpers::MemLedger`] and
+//!   [`helpers::MemOracle`]. Tests and showcase only — production
+//!   deployments implement [`LedgerState`] / [`Oracle`] against their
+//!   own storage.
+//! - `disclosure`, `settlement` — selective-disclosure proofs and
+//!   bilateral net-flow reconciliation; orthogonal to the L1–L3
+//!   ladder.
+//!
+//! ## Design constraints
+//!
+//! - **`no_std`.** The kernel runs in a zkVM; the host bridge runs on
+//!   bare-metal `riscv32imac`. Heap allocation is via `extern crate
+//!   alloc`; everything that can be stack-allocated is.
+//! - **Determinism.** No clock reads, no fresh randomness, no I/O
+//!   inside the kernel. Public/secret inputs come in through
+//!   [`LedgerState`] / [`Oracle`]; outputs are explicit return
+//!   values. This is what makes re-execution proofs sound.
+//! - **No rolling our own crypto.** Curve arithmetic via
+//!   `curve25519-dalek`, hashes via `blake2`, AEAD via
+//!   `chacha20poly1305`. Privacy modules port specific published
+//!   schemes line-by-line (FMD: Beck/Len/Miers/Green's S-FMD2 +
+//!   Penumbra's `decaf377-fmd2` BIP32 variant; stealth addresses:
+//!   Penumbra's diversifier scheme).
+//!
+//! ## Where to start reading
+//!
+//! Newcomer to the codebase:
+//!
+//! 1. [`types`] — the data model: [`Account`], [`Transfer`],
+//!    [`Entry`], [`Layer`], [`Direction`].
+//! 2. [`kernel::apply_batch`] — the one function the zkVM has to run.
+//!    Everything else is built around it.
+//! 3. [`state::LedgerState`] / [`state::Oracle`] — the storage and
+//!    witness boundary. Implement these for your backend.
+//! 4. [`proof`] — how integrity proofs are wired (Signature mode is
+//!    the built-in baseline; External mode is for plugging in a
+//!    privacy-preserving runtime).
+//!
+//! Adding a privacy layer:
+//!
+//! - L1 amount privacy: read [`crypto::Amount`] then
+//!   [`viewing_keys`] then [`voucher`].
+//! - L2 graph privacy: read [`notes`] (note commitments + nullifiers
+//!   + pool).
+//! - L3 metadata + payee privacy: read [`fmd`] then [`stealth`].
+//!
+//! ## Documentation
+//!
+//! - [`docs/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/proofs.md)
+//!   — proof envelope and per-circuit `Public`/`Secret`/`check`
+//!   pattern.
+//! - [`docs/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/fmd.md)
+//!   — FMD construction (standard + compact).
+//! - [`docs/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/stealth.md)
+//!   — stealth-address construction.
+//! - [`docs/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/vos-integration.md)
+//!   — host bridge / VOS-actor integration.
+//! - [`docs/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/self-audit.md)
+//!   — internal-audit findings (no external auditor engaged yet).
+
 #![no_std]
 
 extern crate alloc;

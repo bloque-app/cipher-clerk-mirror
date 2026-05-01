@@ -39,7 +39,7 @@ impl Blinding {
         DalekScalar::from_canonical_bytes(b).into_option().map(|_| Self(b))
     }
 
-    pub(crate) fn to_dalek(&self) -> Option<DalekScalar> {
+    pub(crate) fn to_dalek(self) -> Option<DalekScalar> {
         DalekScalar::from_canonical_bytes(self.0).into_option()
     }
 

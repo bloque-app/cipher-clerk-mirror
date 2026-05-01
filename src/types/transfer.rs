@@ -1,3 +1,7 @@
+//! Transfer record: the kernel's unit of work. A `Transfer` carries
+//! 2..N [`super::Entry`]s plus signatures; the kernel verifies, applies,
+//! and emits an `EventResult` per transfer.
+
 use alloc::vec::Vec;
 use rkyv::{rancor, Archive, Deserialize, Serialize};
 
@@ -230,6 +234,7 @@ struct TransferSigningView {
 /// `Account`. The transfer's `id` defaults to a random
 /// `TransferId::random()`; override with `.id(...)`.
 #[cfg(feature = "signing")]
+#[must_use = "TransferBuilder is incomplete until .signed_with(...) or .try_signed_with(...) is called"]
 pub struct TransferBuilder {
     id: TransferId,
     journal_id: JournalId,

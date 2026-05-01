@@ -16,8 +16,8 @@
 //!   filter, in this window, satisfies this claim (≥ / ≤ / ==)."
 //!
 //! Each sub-module's `public_bytes` uses the SAME domain tag as the
-//! corresponding legacy [`super::prove_*`] / [`super::verify_*`]
-//! header. This is intentional: a `DisclosureProof` produced by the
+//! corresponding legacy `super::prove_*` / `super::verify_*` header.
+//! This is intentional: a `DisclosureProof` produced by the
 //! legacy path is exactly `[public_bytes(public) || 64-byte signature]`,
 //! so a CLI verifier can route through
 //! [`crate::proof::signature::verify`] using the new

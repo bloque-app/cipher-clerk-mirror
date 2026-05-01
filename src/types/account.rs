@@ -1,3 +1,5 @@
+//! Account record + its commitment-form balance pair.
+
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::conventions::{AccountCode, Currency};
@@ -6,8 +8,6 @@ use crate::conventions::AccountKind;
 use crate::crypto::{Amount, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
-
-
 
 /// Per-(account, layer) commitment-form balance: separate debit and credit
 /// rolling sums. Keeping them split (instead of a signed net) means the
@@ -25,6 +25,14 @@ impl BalancePair {
     pub const ZERO: Self = Self { dr: Amount::ZERO, cr: Amount::ZERO };
 }
 
+/// A ledger account. Carries identity, the auth key that signs on
+/// its behalf, accounting metadata (`ledger`, `code`, `normal_balance`),
+/// kernel-honored flags ([`AccountFlags`]), and the three-layer
+/// [`BalancePair`] running totals (one per [`Layer`]).
+///
+/// Created via [`crate::kernel::CreateAccount`] (registrar-signed);
+/// the kernel updates `balances` on every applied transfer touching
+/// this account.
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 pub struct Account {

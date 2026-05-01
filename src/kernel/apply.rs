@@ -79,8 +79,7 @@ fn process_chain<S: LedgerState, W: Oracle>(
     let mut chain_results: Vec<EventResult> = Vec::with_capacity(end_inclusive - start + 1);
     let mut chain_failed = false;
 
-    for k in start..=end_inclusive {
-        let event = &events[k];
+    for (k, event) in events.iter().enumerate().take(end_inclusive + 1).skip(start) {
         // IMPORTED transfers carry their own timestamp; otherwise derive
         // strictly-monotonic per-event timestamps from the batch seed.
         let event_ts = if event.flags.contains(TransferFlags::IMPORTED) {

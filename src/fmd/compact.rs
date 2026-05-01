@@ -44,7 +44,7 @@
 //!
 //! ## What this shares with the standard form
 //!
-//! The wire format of [`Flag`](super::Flag) is the same. The constants
+//! The wire format of [`super::Flag`] is the same. The constants
 //! `MAX_PRECISION`, `CIPHERTEXT_BYTES`, `FLAG_BYTES` are reused. So a
 //! flag produced by [`CompactClueKey::flag`] interoperates byte-for-
 //! byte with [`super::Flag::from_bytes`] / [`super::Flag::to_bytes`].
@@ -337,7 +337,7 @@ impl CompactDetectionKey {
         let Some(p_point) = flag.p.decompress() else {
             return false;
         };
-        if p_point.is_identity().into() {
+        if p_point.is_identity() {
             return false;
         }
 

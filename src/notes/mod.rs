@@ -279,7 +279,14 @@ pub enum NotePoolError {
 /// An on-chain observer can link `seal` to its later `open` by
 /// matching the kernel transfer's amount; the v0.2 zk proof closes
 /// that channel.
+//
+// The 9-arg signature reflects the kernel-bridge plumbing this
+// helper has to do (ledger, pool, oracle, journal, source-account,
+// secret, asset, value, blinding). Wrapping in a builder would hide
+// the failure modes; for a showcase helper, an explicit signature is
+// clearer than a fluent one.
 #[cfg(feature = "helpers")]
+#[allow(clippy::too_many_arguments)]
 pub fn seal(
     ledger: &mut crate::helpers::MemLedger,
     pool: &mut NotePool,
@@ -325,6 +332,7 @@ pub fn seal(
 /// input or asset-tag disagreement; `Err(NotePoolError::InvalidProof)`
 /// if any note has a non-canonical blinding.
 #[cfg(feature = "helpers")]
+#[allow(clippy::too_many_arguments)]
 pub fn seal_many(
     ledger: &mut crate::helpers::MemLedger,
     pool: &mut NotePool,
@@ -391,6 +399,7 @@ pub fn seal_many(
 /// it. Today's signature on the kernel-transfer side is from the
 /// pool's clerk-managed secret.
 #[cfg(feature = "helpers")]
+#[allow(clippy::too_many_arguments)]
 pub fn open(
     ledger: &mut crate::helpers::MemLedger,
     pool: &mut NotePool,

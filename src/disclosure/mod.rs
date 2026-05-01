@@ -29,10 +29,10 @@ const DOMAIN_TX: &[u8] = b"cipher-clerk/disclosure/transfer-existed/v1";
 const DOMAIN_AGG: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
 const DOMAIN_TX_AMT: &[u8] = b"cipher-clerk/disclosure/transfer-amount-equals/v2";
 
-/// Opaque handle to a disclosure proof. Stable wire shape: domain tag
-/// + serialized claim public inputs + 64-byte signature (today) or
-/// stwo proof (v0.2). Verifiers parse the public inputs and call
-/// `verify_*`.
+/// Opaque handle to a disclosure proof. Stable wire shape:
+/// `domain tag || serialized claim public inputs || 64-byte signature`
+/// (today) or external-runtime proof (`Mode::External`). Verifiers
+/// parse the public inputs and call `verify_*`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisclosureProof {
     pub bytes: Vec<u8>,

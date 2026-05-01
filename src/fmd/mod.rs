@@ -317,7 +317,7 @@ impl DetectionKey {
         let Some(p_point) = flag.p.decompress() else {
             return false;
         };
-        if p_point.is_identity().into() {
+        if p_point.is_identity() {
             return false;
         }
 

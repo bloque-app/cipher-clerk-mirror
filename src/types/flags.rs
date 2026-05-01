@@ -1,5 +1,18 @@
+//! Balance partitions, entry direction, and per-account / per-transfer
+//! flags. All `Copy`, all `repr(u8)` or `repr(transparent)`, all stack-
+//! sized. The kernel's per-`(ledger, layer)` zero-sum invariant is
+//! enforced independently per [`Layer`].
+
 use rkyv::{Archive, Deserialize, Serialize};
 
+/// One of three balance partitions; the kernel enforces zero-sum on
+/// each independently.
+///
+/// - [`Layer::Settled`] — finalized, spendable balance.
+/// - [`Layer::Pending`] — reserved for a two-phase transfer; not
+///   spendable until [`TransferFlags::POST_PENDING_TRANSFER`].
+/// - [`Layer::Encumbrance`] — collateral / hold; reservable by
+///   off-kernel logic, never auto-released.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(u8)]
@@ -28,6 +41,9 @@ impl Layer {
     }
 }
 
+/// Direction of a single [`super::Entry`]: debit (left side) or
+/// credit (right side). The kernel's zero-sum invariant counts debits
+/// negative and credits positive within each `(ledger, layer)` group.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(u8)]
@@ -36,6 +52,10 @@ pub enum Direction {
     Credit = 1,
 }
 
+/// Bit-field of per-account flags. Set at account creation by the
+/// registrar; the kernel honors them on every transfer touching the
+/// account. Use the named constants and `|` to compose; `contains` to
+/// test.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
@@ -66,6 +86,12 @@ impl core::ops::BitOr for AccountFlags {
     fn bitor(self, rhs: Self) -> Self { self.union(rhs) }
 }
 
+/// Bit-field of per-transfer flags controlling kernel behavior.
+/// Compose with `|`; test with `contains`. Mutually exclusive sets
+/// (e.g. `LINKED` standalone vs. `POST_PENDING_TRANSFER` /
+/// `VOID_PENDING_TRANSFER` referencing a prior `PENDING`) are checked
+/// at apply time and reported as `EventStatus` errors, not silent
+/// rejections.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
