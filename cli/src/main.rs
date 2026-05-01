@@ -486,10 +486,18 @@ enum Cmd {
         /// Recipient clerk's pubkey (hex).
         #[arg(long)]
         to_clerk: String,
-        /// Recipient account's IVK pubkey (hex). The note is sealed
-        /// under this; only its holder can decrypt.
+        /// Recipient account's IVK pubkey (hex). Mutually exclusive
+        /// with `--to-address`. The note is sealed under this; only
+        /// its holder can decrypt.
+        #[arg(long, conflicts_with = "to_address")]
+        to_ivk_pk: Option<String>,
+        /// Recipient stealth address (Bech32m, `cclerk1...`).
+        /// Mutually exclusive with `--to-ivk-pk`. The note is sealed
+        /// using the address's diversified basepoint; the recipient
+        /// can match the decrypted note back to this address by its
+        /// `pk_d` value. EXPERIMENTAL — stealth scheme is unaudited.
         #[arg(long)]
-        to_ivk_pk: String,
+        to_address: Option<String>,
         /// Output path for the shielded-voucher file.
         #[arg(long, short = 'o')]
         out: PathBuf,
@@ -762,8 +770,16 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::NotesList => notes_list(state)?,
         Cmd::VoucherInspect { path } => voucher_inspect(&path)?,
         Cmd::StateRoot => println!("{}", hex::encode(state.ledger.root())),
-        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, out } => {
-            shielded_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
+        Cmd::ShieldedSend { from, amount, to_clerk, to_ivk_pk, to_address, out } => {
+            shielded_send(
+                state,
+                &from,
+                amount,
+                &to_clerk,
+                to_ivk_pk.as_deref(),
+                to_address.as_deref(),
+                &out,
+            )?;
             save(state)?;
         }
         Cmd::ShieldedReceive { voucher, from_clerk } => {
@@ -2019,17 +2035,32 @@ fn shielded_send(
     from: &str,
     amount: u64,
     to_clerk_hex: &str,
-    to_ivk_pk_hex: &str,
+    to_ivk_pk_hex: Option<&str>,
+    to_address_bech: Option<&str>,
     out_path: &std::path::Path,
 ) -> Result<()> {
     use cipher_clerk::notes::Note;
+    use cipher_clerk::stealth::Address;
     use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
     use cipher_clerk::voucher::ShieldedVoucher;
     use rand_core::RngCore;
 
     let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
     let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
-    let to_ivk_pk = parse_pubkey("to-ivk-pk", to_ivk_pk_hex)?;
+
+    // Resolve recipient: either a Bech32m stealth address (preferred
+    // path) or a raw IVK pubkey (legacy). Exactly one must be set;
+    // clap's `conflicts_with` enforces the at-most-one side.
+    let stealth_dest = to_address_bech
+        .map(|s| Address::from_bech32(s).ok_or_else(|| anyhow!("malformed stealth address")))
+        .transpose()?;
+    let to_ivk_pk = match (to_ivk_pk_hex, &stealth_dest) {
+        (Some(hex), None) => Some(parse_pubkey("to-ivk-pk", hex)?),
+        (None, Some(_)) => None,
+        (None, None) => bail!("specify either --to-ivk-pk or --to-address"),
+        (Some(_), Some(_)) => unreachable!("clap rejects both"),
+    };
+
     let from_acc = state.account_by_name(from)?.clone();
     let from_secret = state
         .secrets
@@ -2063,14 +2094,26 @@ fn shielded_send(
     }
     let root_after = state.ledger.root();
 
-    // Mint the note locally; envelope encrypts to bob's IVK.
+    // Mint the note locally; envelope encrypts to recipient's
+    // viewing key (legacy path) or to a stealth address (preferred
+    // path).
     let mut rho = [0u8; 32];
     rand_core::OsRng.fill_bytes(&mut rho);
     let note_blinding = Blinding::random(&mut rand_core::OsRng);
+
+    // Owner is set from the chosen destination — IVK pubkey for
+    // legacy, address.pk_d for stealth. Stealth's seal_note_to_address
+    // re-derives this internally; we pre-build the Note with the same
+    // owner so its commitment matches what the recipient will compute.
+    let owner = match (&to_ivk_pk, &stealth_dest) {
+        (Some(pk), _) => *pk,
+        (None, Some(addr)) => addr.pk_d,
+        _ => unreachable!(),
+    };
     let note = Note {
         asset_tag: from_acc.ledger,
         value: amount,
-        owner: to_ivk_pk,
+        owner,
         blinding: note_blinding,
         rho,
     };
@@ -2078,16 +2121,28 @@ fn shielded_send(
         .commitment()
         .ok_or_else(|| anyhow!("note's blinding is non-canonical (internal error)"))?;
 
-    let envelope = EncryptedNoteEnvelope::seal_note(
-        note.asset_tag,
-        note.value,
-        &note.owner,
-        &note.blinding,
-        &note.rho,
-        &transfer_blinding,
-        &to_ivk_pk,
-    )
-    .ok_or_else(|| anyhow!("envelope seal failed"))?;
+    let envelope = match (&to_ivk_pk, &stealth_dest) {
+        (Some(pk), _) => EncryptedNoteEnvelope::seal_note(
+            note.asset_tag,
+            note.value,
+            &note.owner,
+            &note.blinding,
+            &note.rho,
+            &transfer_blinding,
+            pk,
+        )
+        .ok_or_else(|| anyhow!("envelope seal failed"))?,
+        (None, Some(addr)) => EncryptedNoteEnvelope::seal_note_to_address(
+            note.asset_tag,
+            note.value,
+            &note.blinding,
+            &note.rho,
+            &transfer_blinding,
+            addr,
+        )
+        .ok_or_else(|| anyhow!("stealth envelope seal failed"))?,
+        _ => unreachable!(),
+    };
 
     let issuer_secret = state
         .registrar_secret
