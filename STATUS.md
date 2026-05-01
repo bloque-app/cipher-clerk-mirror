@@ -152,7 +152,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 273 tests total (workspace-wide, `--all-features`). Includes:
+- 286 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
