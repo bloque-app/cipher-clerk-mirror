@@ -382,6 +382,58 @@ impl EncryptedNoteEnvelope {
         Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
     }
 
+    /// Seal a note to a stealth [`crate::stealth::Address`].
+    ///
+    /// Identical wire format to [`Self::seal_note`] — the difference
+    /// is sender-side: the ephemeral keypair lives on the address's
+    /// diversified basepoint `B_d` instead of the standard Ristretto
+    /// generator. The recipient's [`Self::open_note`] is unchanged
+    /// because ECDH is `ivk * epk` regardless of which basepoint
+    /// `epk` lies on (the math collapses to `r * pk_d` either way).
+    ///
+    /// **Convention:** the sender should set `owner = address.pk_d`
+    /// so the recipient can match the decrypted note back to a
+    /// specific address. (The recipient pre-derives all their
+    /// addresses' `pk_d` values and looks up `owner` in that table.)
+    ///
+    /// EXPERIMENTAL — gated behind both `viewing-keys` and
+    /// `stealth-experimental`.
+    #[cfg(all(feature = "signing", feature = "stealth-experimental"))]
+    pub fn seal_note_to_address(
+        asset_tag: u32,
+        value: u64,
+        owner: &AuthKey,
+        note_blinding: &Blinding,
+        rho: &[u8; 32],
+        transfer_blinding: &Blinding,
+        address: &crate::stealth::Address,
+    ) -> Option<Self> {
+        use rand_core::RngCore;
+        let mut buf = [0u8; 64];
+        rand_core::OsRng.fill_bytes(&mut buf);
+        let e_sk = Scalar::from_bytes_mod_order_wide(&buf);
+        let b_d = address.basepoint();
+        let pk_d_point = CompressedRistretto::from_slice(&address.pk_d.0)
+            .ok()?
+            .decompress()?;
+        // Ephemeral on diversified basepoint, NOT standard generator.
+        let e_pk = (e_sk * b_d).compress().to_bytes();
+        // Shared on the recipient's pk_d.
+        let shared = (e_sk * pk_d_point).compress().to_bytes();
+
+        let mut payload = [0u8; NOTE_PAYLOAD_LEN];
+        let mut p = 0;
+        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes()); p += 4;
+        payload[p..p + 8].copy_from_slice(&value.to_le_bytes()); p += 8;
+        payload[p..p + 32].copy_from_slice(&owner.0); p += 32;
+        payload[p..p + 32].copy_from_slice(&note_blinding.0); p += 32;
+        payload[p..p + 32].copy_from_slice(rho); p += 32;
+        payload[p..p + 32].copy_from_slice(&transfer_blinding.0); let _ = p;
+
+        let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
+        Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
+    }
+
     /// Open with the matching viewing secret. Returns the unpacked
     /// note fields plus the transfer blinding, or `None` on
     /// tag-verification / decoding failure.
@@ -524,6 +576,77 @@ mod tests {
         // Canonical OVK half (any 32 bytes), non-canonical IVK half.
         bytes[32..].copy_from_slice(&[0xffu8; 32]);
         assert!(FullViewingKey::from_bytes(&bytes).is_none());
+    }
+
+    #[cfg(feature = "stealth-experimental")]
+    #[test]
+    fn seal_note_to_address_round_trips_via_open_note() {
+        // End-to-end: sender derives a stealth Address for the holder,
+        // seals a note to it via the diversified basepoint, then the
+        // holder opens it with their plain ivk. Decryption is
+        // diversifier-INDEPENDENT.
+        use crate::stealth::{Address, DiversifierKey};
+        let sk = SpendKey::generate();
+        let ivk = sk.incoming_viewing_key();
+        let dk = DiversifierKey::derive_from_ivk(&ivk);
+        let addr = Address::new(&ivk, &dk, 7);
+
+        let note_blinding = Blinding::random(&mut rand_core::OsRng);
+        let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
+        let rho = [0x11u8; 32];
+        let asset_tag = 840u32;
+        let value = 250u64;
+
+        let env = EncryptedNoteEnvelope::seal_note_to_address(
+            asset_tag,
+            value,
+            &addr.pk_d, // convention: owner = address.pk_d
+            &note_blinding,
+            rho.as_ref().try_into().unwrap(),
+            &transfer_blinding,
+            &addr,
+        )
+        .expect("seal");
+
+        // Recipient decrypts with plain ivk — no diversifier needed.
+        let opened = env.open_note(&ivk).expect("open");
+        let (rx_asset, rx_value, rx_owner, rx_note_blinding, rx_rho, rx_transfer_blinding) = opened;
+        assert_eq!(rx_asset, asset_tag);
+        assert_eq!(rx_value, value);
+        assert_eq!(rx_owner, addr.pk_d);
+        assert_eq!(rx_note_blinding.0, note_blinding.0);
+        assert_eq!(rx_rho, rho);
+        assert_eq!(rx_transfer_blinding.0, transfer_blinding.0);
+    }
+
+    #[cfg(feature = "stealth-experimental")]
+    #[test]
+    fn seal_to_one_address_doesnt_open_with_other_holder() {
+        // Holder A's address; sender seals; Holder B (different ivk)
+        // tries to open — must fail.
+        use crate::stealth::{Address, DiversifierKey};
+        let sk_a = SpendKey::generate();
+        let sk_b = SpendKey::generate();
+        let ivk_a = sk_a.incoming_viewing_key();
+        let ivk_b = sk_b.incoming_viewing_key();
+        let dk_a = DiversifierKey::derive_from_ivk(&ivk_a);
+        let addr_a = Address::new(&ivk_a, &dk_a, 0);
+
+        let env = EncryptedNoteEnvelope::seal_note_to_address(
+            1,
+            10,
+            &addr_a.pk_d,
+            &Blinding::random(&mut rand_core::OsRng),
+            &[0u8; 32],
+            &Blinding::random(&mut rand_core::OsRng),
+            &addr_a,
+        )
+        .expect("seal");
+
+        // Holder A opens fine.
+        assert!(env.open_note(&ivk_a).is_some());
+        // Holder B can't.
+        assert!(env.open_note(&ivk_b).is_none());
     }
 
     #[cfg(feature = "fmd-experimental")]
