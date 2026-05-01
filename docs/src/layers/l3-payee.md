@@ -61,22 +61,19 @@ let addr_str = "cclerk1...";
 let addr = Address::from_bech32(addr_str)
     .ok_or("malformed address")?;
 
-// Alice seals a note to this address.
-// EncryptedNoteEnvelope::seal_note_to_address uses B_d as the
-// ephemeral basepoint (instead of the standard generator).
+// Seal a note to the address. The diversified basepoint is used
+// for the ephemeral keypair; the recipient's decryption is
+// independent of which basepoint was used.
 let envelope = EncryptedNoteEnvelope::seal_note_to_address(
     asset_tag, value,
     &note_blinding, &rho, &transfer_blinding,
     &addr,
 )?;
 
-// Optionally, attach an FMD flag against the bundled ck_d:
-let flagged = FlaggedShieldedVoucher::new_compact(
-    voucher,
-    &addr.ck_d,                 // the address bundles this!
-    Precision::new(8).unwrap(),
-    &mut rand_core::OsRng,
-).expect("ck_d is canonical");
+// Optionally attach an FMD flag against the address's bundled
+// clue key; a delegated scanner with the matching detection key
+// can prefilter without reading the body.
+let flag = addr.ck_d.flag(Precision::new(8).unwrap(), &mut rand_core::OsRng);
 ```
 
 ## Recipient code path
