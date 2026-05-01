@@ -77,17 +77,27 @@ pub fn check(public: &Public, secret: &Secret) {
 
 /// Canonical public-input bytes the verifier checks the proof against.
 pub fn public_bytes(public: &Public) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        SETTLEMENT_PROOF_DOMAIN.len() + 32 + 32 + 4 + 8 + 8 + 32,
-    );
+    let mut out = Vec::with_capacity(SETTLEMENT_PROOF_DOMAIN.len() + body_len());
     out.extend_from_slice(SETTLEMENT_PROOF_DOMAIN);
+    write_body(&mut out, public);
+    out
+}
+
+/// Field-set length of the body (everything after a domain tag).
+pub(crate) const fn body_len() -> usize {
+    32 + 32 + 4 + 8 + 8 + 32
+}
+
+/// Append the body field-set to `out`. Shared between
+/// [`public_bytes`] and [`super::SettlementClaim::signing_payload`]
+/// so the two cannot drift on field count, order, or encoding.
+pub(crate) fn write_body(out: &mut Vec<u8>, public: &Public) {
     out.extend_from_slice(&public.claimant.0);
     out.extend_from_slice(&public.peer.0);
     out.extend_from_slice(&public.currency.to_le_bytes());
     out.extend_from_slice(&public.window_start.to_le_bytes());
     out.extend_from_slice(&public.window_end.to_le_bytes());
     out.extend_from_slice(&public.net_flow_commit.0);
-    out
 }
 
 #[cfg(test)]

@@ -63,15 +63,23 @@ pub struct SettlementClaim {
 
 impl SettlementClaim {
     /// Canonical bytes covered by the signature.
+    ///
+    /// Body fields are serialized via [`proof::write_body`] — the same
+    /// helper [`proof::public_bytes`] uses — so the two payloads
+    /// cannot drift on field set, order, or encoding. They differ
+    /// only in the domain tag.
     pub fn signing_payload(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(SETTLEMENT_DOMAIN.len() + 32 + 32 + 4 + 8 + 8 + 32);
+        let public = proof::Public {
+            claimant: self.claimant_clerk,
+            peer: self.peer_clerk,
+            currency: self.currency,
+            window_start: self.window_start,
+            window_end: self.window_end,
+            net_flow_commit: self.net_flow,
+        };
+        let mut out = Vec::with_capacity(SETTLEMENT_DOMAIN.len() + proof::body_len());
         out.extend_from_slice(SETTLEMENT_DOMAIN);
-        out.extend_from_slice(&self.claimant_clerk.0);
-        out.extend_from_slice(&self.peer_clerk.0);
-        out.extend_from_slice(&self.currency.to_le_bytes());
-        out.extend_from_slice(&self.window_start.to_le_bytes());
-        out.extend_from_slice(&self.window_end.to_le_bytes());
-        out.extend_from_slice(&self.net_flow.0);
+        proof::write_body(&mut out, &public);
         out
     }
 
