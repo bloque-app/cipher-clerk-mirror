@@ -9,6 +9,26 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — CLI: `shielded-send --fmd-precision`
+
+Pairs with `--to-address`. When set, wraps the `ShieldedVoucher` in
+a `FlaggedShieldedVoucher::new_compact` using the address's bundled
+`ck_d`. One CLI call produces both halves of the L3 ladder
+(encrypted note via `pk_d`, FMD flag via `ck_d`).
+
+`shielded-receive` auto-detects via the
+`cipher-clerk/flagged-shielded-voucher/v1` domain prefix; the bare-
+voucher path is unchanged. Output annotates with `fmd: flagged at
+γ=N` on both sides.
+
+Validation:
+- `--fmd-precision` requires `--to-address` (clap + runtime).
+- Precision parsed via `Precision::new` (rejects 0 and γ > 14).
+- ck_d decompression failures surface as clean errors.
+
+Smoke-tested cross-clerk: 608-byte flagged voucher round-trips
+through the pool.
+
 ### Added — v0.6: compact ck + 80-byte stealth Address
 
 Ports Penumbra's `decaf377-fmd2` **BIP32-style HKD compact clue-key

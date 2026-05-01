@@ -300,10 +300,10 @@ follow-up `--fmd-precision` flag on `shielded-send`.
 
 ## Wishlist — short-term follow-ups to v0.6
 
-- **CLI: `shielded-send --fmd-precision <γ>`.** When set, the
-  voucher is wrapped in a `FlaggedShieldedVoucher::new_compact`
-  using the bundled `ck_d`. `shielded-receive` auto-detects the
-  flagged form. Keeps the seal+flag flow to one CLI call.
+- ✅ **CLI: `shielded-send --fmd-precision <γ>`.** Shipped. Wraps
+  the voucher in `FlaggedShieldedVoucher::new_compact` using the
+  bundled `ck_d`; `shielded-receive` auto-detects via the wire
+  domain tag.
 - **CLI: `account fmd-detection-key --address <bech>`.** Hands out
   per-address detection capability without leaking ivk; pairs with
   a `fmd-prefilter --compact` mode.

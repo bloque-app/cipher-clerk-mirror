@@ -63,7 +63,7 @@ state under `--path`. Subcommands:
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
 | Same-clerk | `deposit`, `transfer`, `close`, `pending` / `post` / `void`, `exchange [--fee]` |
-| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send [--to-ivk-pk <hex>` \| `--to-address <bech>]` / `shielded-receive` |
+| Cross-clerk | `cross-send` / `cross-receive [--expected-root-before]`, `shielded-send [--to-ivk-pk <hex>` \| `--to-address <bech>] [--fmd-precision <γ>]` / `shielded-receive` (auto-detects flagged form) |
 | Settlement | `settle`, `settle-verify`, `settle-reconcile` |
 | Disclosure | `prove balance-at-least`, `prove transfer-existed`, `prove transfer-amount-equals`, `verify` |
 | L2 notes | `seal`, `open`, `notes-list` |

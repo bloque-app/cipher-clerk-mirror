@@ -226,10 +226,10 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
 
 ## Follow-ups
 
-- **CLI: `shielded-send --fmd-precision <γ>`.** When set, wraps the
-  voucher in `FlaggedShieldedVoucher::new_compact` using the
-  bundled `ck_d`. `shielded-receive` auto-detects the flagged form.
-  Library primitives are in place; this is plumbing.
+- ✅ **CLI: `shielded-send --fmd-precision <γ>`.** Shipped. Wraps
+  the voucher in `FlaggedShieldedVoucher::new_compact` using the
+  bundled `ck_d`. `shielded-receive` auto-detects the flagged form
+  via the wire domain tag.
 - **CLI: `account fmd-detection-key --address <bech>`.** Hands out
   per-address detection capability without revealing `ivk`.
 

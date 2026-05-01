@@ -312,9 +312,10 @@ detection key.
   yet. The compact path lands a `Flag` next to a `ShieldedVoucher`
   via `FlaggedShieldedVoucher::new_compact`; tighter binding (flag
   inside the envelope) is a future wire-format consolidation.
-- **CLI: `shielded-send --fmd-precision`.** Library has
-  `FlaggedShieldedVoucher::new_compact` ready; CLI plumbing for
-  one-shot seal+flag is a follow-up.
+- ~~**CLI: `shielded-send --fmd-precision`.**~~ ✅ Shipped: pairs
+  with `--to-address` and produces a `FlaggedShieldedVoucher` via
+  `new_compact` using the bundled `ck_d`; `shielded-receive`
+  auto-detects via the wire domain tag.
 - **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24; we kept
   14 from the original port. Bump is a wire break on `Flag`
   (CIPHERTEXT_BYTES 2 → 3) — costs nothing if we touch wire formats
