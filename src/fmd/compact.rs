@@ -89,6 +89,12 @@ const HKD_DOMAIN: &[u8] = b"cipher-clerk/fmd2/hkd/v1";
 /// shared_point[32], Q[32])`. Output: low bit of byte 0.
 const BIT_DOMAIN: &[u8] = b"cipher-clerk/fmd2/bit/v1";
 
+/// Domain tag prefixed onto serialized [`CompactDetectionKey`] bytes.
+/// Disjoint from the standard-form [`super::DETECTION_KEY_DOMAIN`]
+/// (`cipher-clerk/fmd/detection-key/v1`) so the two cannot be
+/// accidentally swapped at the wire boundary.
+const COMPACT_DETECTION_KEY_DOMAIN: &[u8] = b"cipher-clerk/fmd2/detection-key/v1";
+
 /// Domain tag for the challenge-scalar hash. Inputs: `(P[32],
 /// precision[1], ciphertext[CIPHERTEXT_BYTES])`. Output: scalar via
 /// wide reduction.
@@ -259,6 +265,49 @@ pub struct CompactDetectionKey {
 impl CompactDetectionKey {
     pub fn precision(&self) -> Precision {
         self.precision
+    }
+
+    /// Canonical wire bytes: domain tag || precision (1) || precision
+    /// × 32-byte canonical scalar bytes. Disjoint from
+    /// [`super::DetectionKey::to_bytes`] by domain tag — the two
+    /// schemes' detection keys cannot be confused at the wire
+    /// boundary.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let n = self.precision.bits();
+        let mut out = Vec::with_capacity(COMPACT_DETECTION_KEY_DOMAIN.len() + 1 + n * 32);
+        out.extend_from_slice(COMPACT_DETECTION_KEY_DOMAIN);
+        out.push(self.precision.as_u8());
+        for s in &self.xs {
+            out.extend_from_slice(&s.to_bytes());
+        }
+        out
+    }
+
+    /// Parse from canonical wire bytes. Returns `None` on domain
+    /// mismatch, invalid precision, length mismatch, or any non-
+    /// canonical scalar.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < COMPACT_DETECTION_KEY_DOMAIN.len() + 1 {
+            return None;
+        }
+        if &bytes[..COMPACT_DETECTION_KEY_DOMAIN.len()] != COMPACT_DETECTION_KEY_DOMAIN {
+            return None;
+        }
+        let mut p = COMPACT_DETECTION_KEY_DOMAIN.len();
+        let precision = Precision::new(bytes[p])?;
+        p += 1;
+        let n = precision.bits();
+        if bytes.len() != p + n * 32 {
+            return None;
+        }
+        let mut xs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut buf = [0u8; 32];
+            buf.copy_from_slice(&bytes[p..p + 32]);
+            xs.push(Scalar::from_canonical_bytes(buf).into_option()?);
+            p += 32;
+        }
+        Some(Self { xs, precision })
     }
 
     /// Test a flag. Returns:
@@ -596,6 +645,55 @@ mod tests {
             let x_priv_pub = &x_priv * RISTRETTO_BASEPOINT_TABLE;
             assert_eq!(x_pub, x_priv_pub, "HKD identity broken at i={i}");
         }
+    }
+
+    #[test]
+    fn detection_key_round_trips_through_bytes() {
+        let sk = CompactSecretKey::from_seed(&[0x99u8; 32]);
+        let ck = sk.clue_key();
+        for gamma in [1, 4, 8, MAX_PRECISION as u8] {
+            let prec = p(gamma);
+            let dk = sk.detection_key(prec);
+            let bytes = dk.to_bytes();
+            let parsed = CompactDetectionKey::from_bytes(&bytes).expect("round-trip");
+            assert_eq!(parsed.precision().bits(), gamma as usize);
+            // Recovered dk passes for the matching flag.
+            let flag = ck.flag(prec, &mut rng()).unwrap();
+            assert!(parsed.test(&flag));
+        }
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_wrong_domain() {
+        // Bytes shaped like a STANDARD detection key (different domain)
+        // must not parse as a compact detection key.
+        let standard = super::super::RootKey::from_seed(&[0x80u8; 32])
+            .detection_key(p(8));
+        let bad = standard.to_bytes();
+        assert!(CompactDetectionKey::from_bytes(&bad).is_none());
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_invalid_precision() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(COMPACT_DETECTION_KEY_DOMAIN);
+        buf.push(0);
+        assert!(CompactDetectionKey::from_bytes(&buf).is_none());
+
+        let mut buf2 = Vec::new();
+        buf2.extend_from_slice(COMPACT_DETECTION_KEY_DOMAIN);
+        buf2.push((MAX_PRECISION + 1) as u8);
+        buf2.extend_from_slice(&[0u8; 32 * MAX_PRECISION]);
+        assert!(CompactDetectionKey::from_bytes(&buf2).is_none());
+    }
+
+    #[test]
+    fn detection_key_from_bytes_rejects_length_mismatch() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(COMPACT_DETECTION_KEY_DOMAIN);
+        buf.push(8);
+        buf.extend_from_slice(&[0u8; 32 * 7]);
+        assert!(CompactDetectionKey::from_bytes(&buf).is_none());
     }
 
     #[test]
