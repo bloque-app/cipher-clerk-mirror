@@ -16,16 +16,16 @@ load-bearing items:
    9 🟢 documented as design choices or future-caller recommendations.
 2. ✅ **L3 stealth addresses (Ristretto-native).** Phases 1+2+3 shipped
    behind `stealth-experimental`. See `docs/stealth.md`.
-3. **Compact 32-byte ClueKey + 80-byte Penumbra-shape Address**
-   (in progress, see milestone v0.6 below).
+3. ✅ **Compact 32-byte ClueKey + 80-byte Penumbra-shape Address.**
+   Done — see milestone v0.6 below. `fmd::compact` ships the
+   BIP32-HKD construction; `stealth::Address` carries `ck_d`.
 4. **First real-world consumer.** A VOS actor in a sibling repo will
    exercise the API. Crates.io publication waits until that consumer
    has validated the surface — no churn after publishing.
 
-The library has reached a "feature-frozen pending consumer-shaped
-testing" state for everything except the v0.6 ck_d work. Crypto
-modules behind `*-experimental` flags stay there pending external
-review or first-real-deployment self-validation.
+The library is feature-frozen pending consumer-shaped testing.
+Crypto modules behind `*-experimental` flags stay there pending
+external review or first-real-deployment self-validation.
 
 ## Milestone v0.2 — proof API & VOS host wiring (✅ closed)
 
@@ -243,49 +243,74 @@ Lower-priority polish that makes the library more pleasant to adopt.
 
 **v0.5 status:** every item shipped or explicitly held back.
 
-## Milestone v0.6 — compact ck + 80-byte Address (in progress)
+## Milestone v0.6 — compact ck + 80-byte Address (✅ closed)
 
-The 48-byte stealth `Address` shipped in v0.4 (`d || pk_d`) doesn't
-carry an FMD clue. To match Penumbra's 80-byte payment address
-shape `(d, pk_d, ck_d)` we need a **compact 32-byte clue-key form**
-that the address can bundle. Today's `fmd::ClueKey` is 448 bytes
-(γ_max × 32 compressed Ristretto points), too big for an address.
+The 48-byte stealth `Address` shipped in v0.4 (`d || pk_d`) didn't
+carry an FMD clue. v0.6 ports Penumbra's `decaf377-fmd2`
+**BIP32-style HKD compact clue-key construction** onto Ristretto255
+and bundles it into the stealth address as `ck_d`, matching
+Penumbra's 80-byte payment-address shape.
 
 **Outcome:** one published address gives a sender everything needed
 for the full L3 ladder — payment target (`pk_d`) AND FMD clue
-(`ck_d`) — without out-of-band coordination.
+(`ck_d`) — without out-of-band coordination. ✅
 
 **Definition of done:**
 
-- [ ] **Port Penumbra's `decaf377-fmd2` construction onto Ristretto.**
-      Discipline rules from `docs/fmd.md` and `docs/stealth.md`
-      apply: paper/source-line-by-code-line port, vetted primitives
-      only, distinct domain tags, type-system safety boundaries,
-      `fmd-experimental` flag stays until external review. The
-      construction must be Penumbra's, not first-principles
-      reinvention.
-- [ ] **`fmd::CompactClueKey` (32 bytes).** Sender flag-time math
-      derives per-bit `X_i` from the compact form via the public
-      derivation Penumbra specifies; receiver detection-key
-      extraction stays per-precision γ ∈ 1..=14. Existing
-      `fmd::ClueKey` (γ_max-points form) stays for back-compat
-      reference; new code uses the compact form.
-- [ ] **`stealth::Address` v2 → 80-byte `(d, pk_d, ck_d)`.** Bech32m
-      stays (HRP `cclerk`); checksum catches the new length.
-- [ ] **CLI updates.** `cipherclerk account stealth-address` emits
-      80-byte form by default; `shielded-send --to-address` resolves
-      the bundled `ck_d` for FMD flag generation in one call.
-- [ ] **Tests.** Round-trip across compact ↔ standard ClueKey,
-      end-to-end seal-via-80-byte-address → FMD flag generation →
-      detection-key prefilter, plus the existing FMD test surface
-      ported to the compact form.
-- [ ] **Docs.** `docs/fmd.md` extends with the compact-ck section;
-      `docs/stealth.md` updates the address shape.
+- [x] **Port Penumbra's `decaf377-fmd2` construction onto Ristretto.**
+      Done. Module docs in `src/fmd/compact.rs` map the construction
+      line-by-line against Penumbra's source
+      (`crates/crypto/decaf377-fmd/`). `fmd-experimental` flag stays
+      on — no audit lift.
+- [x] **`fmd::CompactClueKey` (32 bytes).** Done.
+      `CompactSecretKey { dtk, xs }` holds the master scalar plus
+      pre-expanded HKD children. `CompactClueKey(CompressedRistretto)`
+      is the 32-byte public form. `CompactDetectionKey` carries the
+      precision-truncated subset. Wire-format-compatible `Flag`
+      shared with the standard scheme; cross-scheme flags do NOT
+      match (pinned by `cross_scheme_flags_do_not_match`).
+- [x] **`stealth::Address` → 80-byte `(d, pk_d, ck_d)`.** Done.
+      Wire-format break: 48 → 80 bytes, `from_bytes` returns
+      `Option<Self>`. Bech32m HRP stays `cclerk`; encoded length
+      grows from 76 → 128 chars. Per-address `dtk_d` derived as
+      `scalar_from_wide(blake2b_512("cipher-clerk/fmd2/dtk-d/v1",
+      [ivk_bytes, d.0]))`; receiver recovers via the new
+      `IncomingViewingKey::compact_fmd_secret(d)` method.
+- [x] **CLI updates.** Done at the byte-level: `account
+      stealth-address` automatically emits the 80-byte Bech32m form
+      (~141 char string) and `shielded-send --to-address` parses the
+      new shape transparently. Library piece for ck_d-bundled
+      flagging: `FlaggedShieldedVoucher::new_compact /
+      matches_compact`. CLI surfacing `--fmd-precision` on
+      `shielded-send` for one-shot seal+flag remains as a small
+      follow-up; the library primitives are in place.
+- [x] **Tests.** 24 new tests: 18 in `fmd::compact::tests`
+      (HKD identity, FP-rate scaling, three tampering checks,
+      cross-scheme distinguishability, wire round-trip), 4 in
+      `stealth::tests` (ck_d derivation identity, per-address
+      divergence, end-to-end flag/detect, malformed-ck_d rejection),
+      2 in `fmd::voucher::tests` (compact constructor + wire).
+- [x] **Docs.** Module docs in `src/fmd/compact.rs` carry the
+      construction; `docs/fmd.md` and `docs/stealth.md` updated to
+      reflect the 80-byte Address and ck_d bundling.
 
-**Scope guard:** the compact construction Penumbra ships is unaudited
-in cipher-clerk just like everything else under `fmd-experimental`.
-This milestone doesn't lift the experimental flag — it adds the
-compact form alongside the existing one.
+**v0.6 closed.** Internal-audit-equivalent test surface in place,
+end-to-end CLI smoke verified, library primitives ready for the
+follow-up `--fmd-precision` flag on `shielded-send`.
+
+## Wishlist — short-term follow-ups to v0.6
+
+- **CLI: `shielded-send --fmd-precision <γ>`.** When set, the
+  voucher is wrapped in a `FlaggedShieldedVoucher::new_compact`
+  using the bundled `ck_d`. `shielded-receive` auto-detects the
+  flagged form. Keeps the seal+flag flow to one CLI call.
+- **CLI: `account fmd-detection-key --address <bech>`.** Hands out
+  per-address detection capability without leaking ivk; pairs with
+  a `fmd-prefilter --compact` mode.
+- **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24 (FP rate
+  ≤ 1/16M); we kept 14 from the original port. Bumping is a wire
+  break on the standard `Flag` (CIPHERTEXT_BYTES 2 → 3) that comes
+  cheaply if we touch wire formats again before publish.
 
 ## Self-audit (closed)
 

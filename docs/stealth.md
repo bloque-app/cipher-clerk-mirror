@@ -36,7 +36,7 @@ The module (`cipher_clerk::stealth`) exposes:
 |---|---|
 | `Diversifier` | Public 16-byte handle that distinguishes one stealth address from another. |
 | `DiversifierKey` | 32-byte symmetric secret. Holder uses this to deterministically derive diversifiers from indices. Drop zeroizes. |
-| `Address` | `(d, pk_d)` payment address. 48-byte wire encoding; Bech32m human form `cclerk1...` via `to_bech32` / `from_bech32`. |
+| `Address` | `(d, pk_d, ck_d)` payment address. **80-byte** wire encoding (matches Penumbra's payment-address shape); Bech32m human form `cclerk1...` via `to_bech32` / `from_bech32`. |
 
 Operations:
 
@@ -107,14 +107,33 @@ random to anyone without `ivk`.
 ### Address shape
 
 ```text
-Address = d (16 bytes) || pk_d (32 bytes) = 48 bytes
+Address = d (16 bytes) || pk_d (32 bytes) || ck_d (32 bytes) = 80 bytes
 ```
 
-Bech32m HRP is `cclerk` — encoded strings start with `cclerk1...`.
-Future extension: `(d, pk_d, ck_d)` where `ck_d` is an FMD clue key
-bound to the same diversifier (80 bytes total, matching Penumbra).
-Gated on a compact 32-byte `ClueKey` design — today's `ClueKey` is
-448 bytes (γ_max × 32 compressed Ristretto points).
+Matches Penumbra's payment-address layout. `ck_d` is the per-address
+compact FMD clue key (`fmd::CompactClueKey`). Bech32m HRP is `cclerk`
+— encoded strings start with `cclerk1...` and are ~141 chars.
+
+**`ck_d` derivation:**
+
+```text
+dtk_d = scalar_from_wide(blake2b_512(
+          b"cipher-clerk/fmd2/dtk-d/v1",
+          [ivk.to_bytes(), d.0]))
+ck_d  = [dtk_d] · B
+```
+
+Bound to both `ivk` and `d`. Different diversifiers from the same
+holder produce unlinkable `ck_d` values (PRF on `(ivk, d)`); same
+ivk + same d is reproducible by the holder, which is how the receiver
+recovers detection capability for a specific address.
+
+**Receiver path:** `IncomingViewingKey::compact_fmd_secret(d)` runs
+the same derivation and returns a `fmd::CompactSecretKey` from which
+the holder builds a `fmd::CompactDetectionKey` at any precision
+γ ∈ 1..=14. Capability handoff (handing `dtk_d` to a remote scanner)
+gives detection authority for ONE address — no leak to other
+addresses, no leak of `ivk`.
 
 ### Sender ECDH
 
@@ -183,7 +202,7 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
    `stealth-experimental` feature flag stays as a structural
    reminder until reviewed.
 
-## What's shipped (phases 1, 2, 3)
+## What's shipped
 
 - ✅ **Phase 1: types and derivation.** `Diversifier`,
   `DiversifierKey`, `Address`, `dk` derivation from `ivk`,
@@ -194,19 +213,25 @@ Same rules as the FMD port (recorded in `docs/fmd.md`):
   because ECDH collapses to `r * pk_d` regardless of basepoint
   (one scan per recipient regardless of address count).
 - ✅ **Phase 3: human encoding + CLI.**
-  `Address::{to_bech32, from_bech32}` with HRP `cclerk` (encoded
-  strings start with `cclerk1...`). Bech32m's checksum catches
-  single-character typos. CLI: `cipherclerk account stealth-address
-  <name> --index <i>` to publish; `cipherclerk shielded-send
-  --to-address <cclerk1...>` to spend toward.
+  `Address::{to_bech32, from_bech32}` with HRP `cclerk`. Bech32m's
+  checksum catches single-character typos. CLI: `cipherclerk account
+  stealth-address <name> --index <i>` to publish; `cipherclerk
+  shielded-send --to-address <cclerk1...>` to spend toward.
+- ✅ **v0.6: ck_d bundling (80-byte Penumbra-shape Address).**
+  `Address` carries `ck_d` (`fmd::CompactClueKey`) derived from
+  `(ivk, d)` via `cipher-clerk/fmd2/dtk-d/v1`. Receiver recovers
+  detection capability via `IncomingViewingKey::compact_fmd_secret`.
+  Library helper for ck_d-bundled flagging:
+  `FlaggedShieldedVoucher::new_compact / matches_compact`.
 
-## Deferred extensions
+## Follow-ups
 
-- **`ck_d` (clue-key-per-address).** Each address could carry its
-  own FMD clue key, letting the holder hand out per-address detection
-  keys for an 80-byte Penumbra-shape `Address`. Gated on a compact
-  32-byte `ClueKey` design first — today's `ClueKey` at 448 bytes
-  would bloat the address past usefulness.
+- **CLI: `shielded-send --fmd-precision <γ>`.** When set, wraps the
+  voucher in `FlaggedShieldedVoucher::new_compact` using the
+  bundled `ck_d`. `shielded-receive` auto-detects the flagged form.
+  Library primitives are in place; this is plumbing.
+- **CLI: `account fmd-detection-key --address <bech>`.** Hands out
+  per-address detection capability without revealing `ivk`.
 
 ## References
 

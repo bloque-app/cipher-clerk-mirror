@@ -237,29 +237,91 @@ code at `--release`.
 
 Run: `cargo bench --features fmd-experimental --bench fmd`.
 
+## Compact form (BIP32-HKD; in `fmd::compact`)
+
+The standard scheme above ships γ_max-independent secret scalars and
+a γ_max × 32 = 448-byte public clue key. That doesn't fit in a
+stealth payment address. v0.6 ports Penumbra's `decaf377-fmd2`
+**BIP32-style HKD compact construction** alongside, giving a 32-byte
+public form (`CompactClueKey`) that bundles directly into the 80-byte
+stealth `Address` as `ck_d`.
+
+**Construction:**
+
+- Pick `dtk ← Z_q`. Set `ck = [dtk] · B` (32 bytes).
+- Per-bit derivation (BIP32-style HKD):
+  - Public side (sender / anyone holding `ck`):
+    `X_i = ck + [H_hkd(ck || i)] · B`
+  - Private side (holder of `dtk`):
+    `x_i = dtk + H_hkd(ck || i)`
+  - Identity: `X_i = [x_i] · B`. Pinned by `hkd_identity_holds`.
+- Flag / test math is identical to standard S-FMD2 — only the per-bit
+  `X_i` derivation changes.
+
+**Tradeoff vs. standard form:** capability separation across
+precisions is given up. Knowing any one `xs[i]` recovers
+`dtk = x_i - H_hkd(ck || i)`, so a holder hands out `dtk` (or the
+precision-truncated `CompactDetectionKey` that derives from it) as
+an all-or-nothing detection capability. Standard S-FMD2 keeps the
+per-bit secrets independent and lets a holder selectively disclose
+`(x_1, …, x_γ)` without revealing `dtk`. Penumbra accepts the
+all-or-nothing tradeoff for the 32-byte address footprint.
+
+**Cross-scheme distinguishability:** flags from the compact scheme
+have the same wire bytes as standard-scheme flags (`super::Flag`
+struct), but the per-bit `X_i` differ, so testing a compact flag
+against a standard `DetectionKey` (or vice versa) lands at the
+natural 2^-γ FP rate. Pinned by
+`fmd::compact::tests::cross_scheme_flags_do_not_match`.
+
+**Domain tags** (distinct from standard form):
+
+| Use | Tag |
+|---|---|
+| Master scalar derivation from seed | `cipher-clerk/fmd2/master/v1` |
+| Per-bit child derivation (HKD) | `cipher-clerk/fmd2/hkd/v1` |
+| Per-bit ciphertext hash | `cipher-clerk/fmd2/bit/v1` |
+| Challenge-scalar hash | `cipher-clerk/fmd2/scalar/v1` |
+| Per-address detection-scalar PRF (used in `Address::ck_d`) | `cipher-clerk/fmd2/dtk-d/v1` |
+
+**Test guards** ported verbatim from
+`penumbra-zone/penumbra/crates/crypto/decaf377-fmd/src/detection.rs`:
+
+- Reject `P` that decompresses to identity.
+- Reject `y == 0`.
+- Reject `flag.precision < dk.precision`.
+
+These close an attack where a malformed clue would match any
+detection key.
+
 ## What's not yet shipped
 
 - **Behavioral oracle vs. Penumbra.** A curve-translated test corpus
   generated from `decaf377-fmd`. Note: domain tags differ between
-  implementations (we use `cipher-clerk/fmd/...`, Penumbra uses
-  `decaf377-fmd.bit`/`decaf377-fmd.zdv`/`...`), so cross-implementation
+  implementations (we use `cipher-clerk/fmd2/...`, Penumbra uses
+  `decaf377-fmd.hkd`/`.bit`/`.sca`/...), so cross-implementation
   byte-level vector matching is not possible. The cross-impl property
   we'd validate is the *security claim*: same FP rate, same true-
   positive rate, same tamper resistance. Our existing statistical
   tests cover those — the same properties Penumbra's tests cover for
   their curve.
-- ~~**Compact ClueKey.**~~ ✅ Shipped (for the secret root): `RootKey`
-  stores a 32-byte seed and derives the γ_max scalars via
-  `blake2b_512` with per-index domain bytes. `seed_bytes` and
-  `from_seed` round-trip the seed for backup/restore. The PUBLIC
-  clue key (`ClueKey::to_bytes`) is still γ_max × 32 = 448 bytes —
-  there's no escape from sending the actual points to senders.
+- ~~**Compact ClueKey.**~~ ✅ Shipped — see "Compact form" section
+  above. `fmd::CompactClueKey` (32 bytes) bundles into stealth
+  `Address` as `ck_d` for an 80-byte Penumbra-shape address.
 - **Envelope integration.** No `EncryptedNoteEnvelope.flag` field
-  yet. Wire-format v3 with FMD is the next user-visible deliverable.
-- **CLI integration.** `cipherclerk audit-scan --detection-key`
-  lighter-weight alternative to the existing `--fvk` audit path.
-- **Constant-time benchmark.** `criterion` runtime-variance assertion
-  across (true-pos, false-pos, decompression-fail) inputs.
+  yet. The compact path lands a `Flag` next to a `ShieldedVoucher`
+  via `FlaggedShieldedVoucher::new_compact`; tighter binding (flag
+  inside the envelope) is a future wire-format consolidation.
+- **CLI: `shielded-send --fmd-precision`.** Library has
+  `FlaggedShieldedVoucher::new_compact` ready; CLI plumbing for
+  one-shot seal+flag is a follow-up.
+- **MAX_PRECISION bump 14 → 24.** Penumbra ships γ_max=24; we kept
+  14 from the original port. Bump is a wire break on `Flag`
+  (CIPHERTEXT_BYTES 2 → 3) — costs nothing if we touch wire formats
+  again before publish.
+- **Constant-time benchmark for compact form.** Existing `benches/fmd.rs`
+  covers the standard-scheme `test()`; an analog for compact `test()`
+  is straightforward.
 
 ## References
 

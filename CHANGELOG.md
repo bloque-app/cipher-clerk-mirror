@@ -9,6 +9,109 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
 ## Unreleased — v0.1.x track
 
+### Added — v0.6: compact ck + 80-byte stealth Address
+
+Ports Penumbra's `decaf377-fmd2` **BIP32-style HKD compact clue-key
+construction** onto Ristretto255 and bundles it into the stealth
+address as `ck_d`, matching Penumbra's 80-byte payment-address shape.
+
+Construction (in `src/fmd/compact.rs`):
+
+- `CompactSecretKey { dtk: Scalar, xs: [Scalar; γ_max] }` — master
+  scalar plus pre-expanded HKD per-bit children
+  `xs[i] = dtk + H_hkd(ck || i)`. Cached because `test()` walks them
+  in order.
+- `CompactClueKey(CompressedRistretto)` — 32-byte `ck = [dtk] · B`.
+- `CompactDetectionKey` — precision-truncated view onto cached `xs`.
+
+Per-bit derivation (BIP32-style HKD, identity `X_i = [x_i] · B` pinned
+by `hkd_identity_holds`):
+- Public:  `X_i = ck + [H_hkd(ck || i)] · B`
+- Private: `x_i = dtk + H_hkd(ck || i)`
+
+Senders compute `[r] X_i` directly from `ck`; receivers compute
+`[x_i] P` from cached `xs`. Match correctness identical to the
+existing standard S-FMD2 in `super::`. Capability separation across
+precisions is given up — any one `xs[i]` reveals `dtk` — so detection
+is all-or-nothing (Penumbra's deliberate tradeoff for compactness).
+
+Wire format reuses `super::Flag` bytes. **Cross-scheme flags do NOT
+match** — the per-bit `X_i` derivation differs, so a compact-scheme
+flag tested against a standard detector lands at the natural FP rate
+(≤3/50 at γ=8, pinned by `cross_scheme_flags_do_not_match`).
+
+Stealth address bumped 48 → **80 bytes** to match Penumbra's
+`(d, pk_d, ck_d)` shape:
+
+- Per-address derivation:
+  ```
+  dtk_d = scalar_from_wide(blake2b_512(
+            "cipher-clerk/fmd2/dtk-d/v1",
+            [ivk_bytes, d.0]))
+  ck_d  = [dtk_d] · B
+  ```
+- New method: `IncomingViewingKey::compact_fmd_secret(d)`.
+- `Address::from_bytes` now returns `Option<Self>` (was `Self`)
+  since `ck_d` may not decompress.
+- `ADDRESS_BYTES` = 80; Bech32m HRP stays `cclerk`; encoded length
+  76 → 128 chars.
+
+Wire-format break (acceptable pre-publish): old 48-byte addresses no
+longer parse via `from_bytes` / `from_bech32`.
+
+`FlaggedShieldedVoucher` extended with compact-scheme constructor +
+matcher:
+
+- `FlaggedShieldedVoucher::new_compact(voucher, &CompactClueKey,
+  prec, rng) -> Option<Self>` — the path used when the recipient was
+  identified via a stealth address.
+- `FlaggedShieldedVoucher::matches_compact(&CompactDetectionKey)
+  -> bool`. Wire format unchanged from `new`; receiver must use the
+  matching detection scheme.
+
+CLI: `account stealth-address` automatically emits the 80-byte form
+(~141 char Bech32m string); `shielded-send --to-address` parses
+transparently. Cross-clerk smoke-test confirmed end-to-end:
+
+```text
+clerkB$ account stealth-address bob --index 0
+        cclerk157aqv9s5ssaeqwfkr0a4400fk2lx0p637p7ayrgxyne4xc0zeza08ymdwm8...
+clerkA$ shielded-send alice 250 --to-clerk <bob-clerk-pk> --to-address cclerk1...
+        → voucher.bin
+clerkB$ shielded-receive --from-clerk <alice-clerk-pk> voucher.bin
+        → 250 USD added to local pool
+```
+
+**Domain tags** (distinct from standard form):
+- `cipher-clerk/fmd2/master/v1`  (seed → master scalar)
+- `cipher-clerk/fmd2/hkd/v1`     (per-bit child derivation)
+- `cipher-clerk/fmd2/bit/v1`     (per-bit ciphertext hash)
+- `cipher-clerk/fmd2/scalar/v1`  (challenge hash)
+- `cipher-clerk/fmd2/dtk-d/v1`   (per-address detection-scalar PRF)
+
+**Test guards** ported verbatim from Penumbra's source:
+- Reject `P` that decompresses to identity.
+- Reject `y == 0`.
+- Reject precision mismatch (`flag.precision < dk.precision`).
+
+24 new tests: 18 in `fmd::compact::tests` (HKD identity, FP-rate
+scaling, three tampering checks, cross-scheme distinguishability,
+malformed-input rejection, wire round-trips, deterministic seed +
+scalar round-trips, distinct-keys/distinct-flags, identity-P guard,
+zero-y guard, per-index distinctness); 4 in `stealth::tests`
+(`from_bytes_rejects_non_canonical_ck_d`,
+`ck_d_matches_compact_fmd_secret`, `ck_d_diverges_per_address`,
+`end_to_end_flag_and_detect_via_address`); 2 in `fmd::voucher::tests`
+(compact constructor + wire round-trip with compact detection).
+
+289 → 313 tests workspace-wide.
+
+**EXPERIMENTAL** — same `fmd-experimental` and `stealth-experimental`
+gates. Construction is a port of `penumbra-zone/penumbra` master
+(`crates/crypto/decaf377-fmd/`); line-by-line mapping in
+`src/fmd/compact.rs` module docs. Flag stays on until external
+review or first-real-deployment self-validation.
+
 ### Added — FMD: full Ristretto-native S-FMD2 (experimental)
 
 The `fmd-experimental` feature gates a complete Ristretto port of the
