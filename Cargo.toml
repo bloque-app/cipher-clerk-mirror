@@ -58,6 +58,14 @@ stealth-experimental = ["signing", "viewing-keys", "fmd-experimental", "dep:bech
 # Umbrella turning on every roadmap module at once.
 roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
 
+# zkpvm precompile integration: replaces the four scalar-mult call
+# sites (Amount::commit, sign, verify_signature, Note::commitment)
+# with calls to the zkpvm-precompiles shim, which on PVM targets
+# issues `ecalli 200` to invoke the chip-accelerated host
+# computation.  On non-PVM builds the shim falls through to dalek
+# via host-fallback, so the same code path runs in tests.
+pvm-precompile = ["dep:zkpvm-precompiles"]
+
 [dependencies]
 rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck", "little_endian", "pointer_width_32"] }
 curve25519-dalek = { version = "4.1", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
@@ -75,6 +83,11 @@ subtle = { version = "2", default-features = false, optional = true }
 # Bech32m human-readable address encoding for stealth addresses.
 # no_std-friendly, alloc-only.
 bech32 = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
+# zkpvm precompile shim (guest-side ECALL into zkpvm's RistrettoChip).
+# On non-PVM builds the shim's typed API falls through to dalek,
+# so the same code path runs in tests.  Enabled by the
+# `pvm-precompile` feature.
+zkpvm-precompiles = { path = "/home/daniel/src/virto/kunekt/.wt_alt/crates/zkpvm-precompiles", optional = true }
 
 [dev-dependencies]
 proptest = "1"

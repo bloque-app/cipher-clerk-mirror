@@ -1,3 +1,4 @@
+#[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
@@ -43,10 +44,29 @@ pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool
         None => return false,
     };
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[&sig.r, &auth_key.0, msg]);
+    #[cfg(feature = "pvm-precompile")]
+    let e = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide)
+    ).0;
+    #[cfg(not(feature = "pvm-precompile"))]
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
 
-    let lhs = &s * RISTRETTO_BASEPOINT_TABLE;
-    let rhs = big_r + e * p;
+    #[cfg(feature = "pvm-precompile")]
+    let (lhs, rhs) = {
+        use zkpvm_precompiles::{Scalar as ZScalar, RistrettoPoint as ZRP, RISTRETTO_BASEPOINT_TABLE as G};
+        let sz: ZScalar = s.into();
+        let ez: ZScalar = e.into();
+        let pz = ZRP::from_dalek(p);
+        let lhs = (&sz * &G).into_dalek();
+        let rhs = big_r + (&ez * &pz).into_dalek();
+        (lhs, rhs)
+    };
+    #[cfg(not(feature = "pvm-precompile"))]
+    let (lhs, rhs) = {
+        let lhs = &s * RISTRETTO_BASEPOINT_TABLE;
+        let rhs = big_r + e * p;
+        (lhs, rhs)
+    };
     lhs == rhs
 }
 
@@ -62,11 +82,41 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     let sk = &sk.0;
     let mut nonce_bytes = [0u8; 64];
     rng.fill_bytes(&mut nonce_bytes);
+    #[cfg(feature = "pvm-precompile")]
+    let k = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&nonce_bytes)
+    ).0;
+    #[cfg(not(feature = "pvm-precompile"))]
     let k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
-    let big_r = (&k * RISTRETTO_BASEPOINT_TABLE).compress();
-    let pk = (sk * RISTRETTO_BASEPOINT_TABLE).compress();
+    #[cfg(feature = "pvm-precompile")]
+    let (big_r, pk) = {
+        use zkpvm_precompiles::{Scalar as ZScalar, RISTRETTO_BASEPOINT_TABLE as G};
+        let kz: ZScalar = k.into();
+        let skz: ZScalar = (*sk).into();
+        ((&kz * &G).compress(), (&skz * &G).compress())
+    };
+    #[cfg(not(feature = "pvm-precompile"))]
+    let (big_r, pk) = (
+        (&k * RISTRETTO_BASEPOINT_TABLE).compress(),
+        (sk * RISTRETTO_BASEPOINT_TABLE).compress(),
+    );
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[big_r.as_bytes(), pk.as_bytes(), msg]);
+    #[cfg(feature = "pvm-precompile")]
+    let e = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide)
+    ).0;
+    #[cfg(not(feature = "pvm-precompile"))]
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
+    // Step 18: Schnorr's `s = k + e * sk` routes through the shim's
+    // typed Scalar arithmetic on PVM (each op is one ECALL); off
+    // PVM, falls through to dalek's operator overloads directly.
+    #[cfg(feature = "pvm-precompile")]
+    let s = {
+        use zkpvm_precompiles::Scalar as ZScalar;
+        let s_typed = ZScalar(k) + ZScalar(e) * ZScalar(*sk);
+        s_typed.0
+    };
+    #[cfg(not(feature = "pvm-precompile"))]
     let s = k + e * sk;
     Signature { r: big_r.to_bytes(), s: s.to_bytes() }
 }
@@ -109,6 +159,11 @@ impl SecretKey {
     pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
         let mut buf = [0u8; 64];
         rng.fill_bytes(&mut buf);
+        #[cfg(feature = "pvm-precompile")]
+        return Self(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+            zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&buf)
+        ).0);
+        #[cfg(not(feature = "pvm-precompile"))]
         Self(DalekScalar::from_bytes_mod_order_wide(&buf))
     }
 
@@ -127,6 +182,13 @@ impl SecretKey {
 
     /// The matching public key.
     pub fn public_key(&self) -> AuthKey {
+        #[cfg(feature = "pvm-precompile")]
+        let p = {
+            use zkpvm_precompiles::{Scalar as ZScalar, RISTRETTO_BASEPOINT_TABLE as G};
+            let sz: ZScalar = self.0.into();
+            (&sz * &G).compress()
+        };
+        #[cfg(not(feature = "pvm-precompile"))]
         let p = (&self.0 * RISTRETTO_BASEPOINT_TABLE).compress();
         AuthKey(p.to_bytes())
     }

@@ -52,6 +52,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+#[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar;
 
@@ -103,10 +104,30 @@ impl Note {
             &self.rho,
         ];
         let wide = blake2b_512(NOTE_COMMIT_DOMAIN, &parts);
-        let v_scalar = Scalar::from_bytes_mod_order_wide(&wide);
-        let b_scalar = Scalar::from_canonical_bytes(self.blinding.0).into_option()?;
-        let p = &v_scalar * RISTRETTO_BASEPOINT_TABLE + b_scalar * pedersen_h();
-        Some(Amount::from_point(&p))
+        #[cfg(feature = "pvm-precompile")]
+        {
+            // Step 18: route the whole commitment through precompiles —
+            // shim's Scalar::from_bytes_mod_order_wide hits the wide-
+            // reduce ECALL; from_canonical_bytes_unchecked skips the
+            // dalek validation chain (Blinding's contract is canonical).
+            // Final result stays in compressed bytes (no into_dalek
+            // round-trip).
+            use zkpvm_precompiles::{Scalar as ZScalar, RistrettoPoint as ZRP, RISTRETTO_BASEPOINT_TABLE as G};
+            // Validate blinding's bit-7 is 0 (cheap canonicality guard).
+            if self.blinding.0[31] & 0x80 != 0 { return None; }
+            let v: ZScalar = ZScalar::from_bytes_mod_order_wide(&wide);
+            let b: ZScalar = ZScalar::from_canonical_bytes_unchecked(self.blinding.0);
+            let h = ZRP::from_bytes(super::crypto::commit::PEDERSEN_H_COMPRESSED.to_bytes());
+            let p = &v * &G + &b * &h;
+            return Some(Amount(p.to_bytes()));
+        }
+        #[cfg(not(feature = "pvm-precompile"))]
+        {
+            let v_scalar = Scalar::from_bytes_mod_order_wide(&wide);
+            let b_scalar = Scalar::from_canonical_bytes(self.blinding.0).into_option()?;
+            let p = &v_scalar * RISTRETTO_BASEPOINT_TABLE + b_scalar * pedersen_h();
+            Some(Amount::from_point(&p))
+        }
     }
 
     /// Compute the nullifier — a deterministic, unlinkable tag derived

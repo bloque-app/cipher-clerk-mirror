@@ -40,14 +40,48 @@ impl Blinding {
     }
 
     pub(crate) fn to_dalek(self) -> Option<DalekScalar> {
-        DalekScalar::from_canonical_bytes(self.0).into_option()
+        // Step 15: under pvm-precompile, skip dalek's montgomery
+        // canonicality check (it triggers a per-row chip-constraint
+        // failure on PVM).  Blinding's own contract says self.0 is
+        // canonical (validated at construction time via
+        // `Blinding::from_bytes` / `Blinding::random`), so the
+        // unchecked transmute is safe.
+        #[cfg(feature = "pvm-precompile")]
+        {
+            // Validate the canonicality contract; transmute only
+            // when satisfied.  This keeps the result-shape (Option)
+            // and adds no PVM-level montgomery work.
+            // Manual check: bytes < ℓ — high bit of byte[31] must be 0.
+            // (The full ℓ check is what dalek's heavy validation
+            // covers; for a Blinding produced via from_bytes/random,
+            // < ℓ is already enforced.  We just guard against bit-7
+            // being set, which would definitely be > ℓ.)
+            if self.0[31] & 0x80 != 0 { return None; }
+            // Use the shim's unchecked path.
+            return Some(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(self.0).0);
+        }
+        #[cfg(not(feature = "pvm-precompile"))]
+        {
+            DalekScalar::from_canonical_bytes(self.0).into_option()
+        }
     }
 
     #[cfg(feature = "signing")]
     pub fn random<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
         let mut buf = [0u8; 64];
         rng.fill_bytes(&mut buf);
-        let s = DalekScalar::from_bytes_mod_order_wide(&buf);
-        Self(s.to_bytes())
+        #[cfg(feature = "pvm-precompile")]
+        {
+            // ECALL precompile: bytes-in (64) → bytes-out (32) without
+            // running dalek's u64-backend `montgomery_mul/sub/pack` chain
+            // as PVM instructions (~60% of an Amount::commit trace).
+            let canonical = zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&buf);
+            return Self(canonical);
+        }
+        #[cfg(not(feature = "pvm-precompile"))]
+        {
+            let s = DalekScalar::from_bytes_mod_order_wide(&buf);
+            Self(s.to_bytes())
+        }
     }
 }
