@@ -60,7 +60,13 @@ use crate::crypto::{Amount, AuthKey, Blinding};
 pub const VOUCHER_PROOF_DOMAIN: &[u8] = b"cipher-clerk/voucher-proof/v1";
 
 /// What everyone sees about a voucher.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// rkyv-archivable so external proof runtimes can take it as an
+/// argument over a wire ABI (zkVM guest message, Worker invoke,
+/// etc.). The on-wire format matches the in-memory shape:
+/// `(AuthKey, Amount, [u8;32], [u8;32])` — all four fields are
+/// already `Archive`able from `crate::crypto`.
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Public {
     pub issuer: AuthKey,
     pub amount_commit: Amount,
@@ -69,7 +75,11 @@ pub struct Public {
 }
 
 /// What only the voucher's issuer knows.
-#[derive(Clone, Debug)]
+///
+/// rkyv-archivable for symmetry with `Public` (see its docs). On the
+/// wire `Secret` only ever travels TO a privacy-preserving runtime
+/// (e.g. a zkVM guest); a verifier never sees it.
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug)]
 pub struct Secret {
     pub amount: u64,
     pub amount_blinding: Blinding,
