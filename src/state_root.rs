@@ -77,6 +77,15 @@ pub fn journal_leaf_content(j: &Journal) -> Vec<u8> {
 /// `smt_node_hash(smt_node_hash(accounts_root, transfers_root),
 /// journals_root)`.
 ///
+/// This is the canonical, `no_std`, allocation-light state root for a
+/// **single-journal** ledger (one journal per ledger — the VOS
+/// clerk-ledger shape). A storage backend implements
+/// [`crate::state::LedgerState::root`] by calling this. Multi-journal
+/// callers (e.g. [`crate::helpers::MemLedger`]) keep the incremental
+/// [`crate::merkle::SparseMerkleTree`], which also serves Merkle proofs;
+/// the two agree for a single journal (pinned by the
+/// `state_root_mem_ledger` integration test).
+///
 /// PRECONDITION: `accounts` and `transfers` MUST be sorted ascending
 /// by `id`. (The actor's `LedgerView` maintains this via its
 /// binary-search-based `put_*` invariant.) The journal contributes at

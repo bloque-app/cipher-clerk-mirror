@@ -35,6 +35,33 @@ pub struct Reveal {
     pub blinding: Blinding,
 }
 
+/// A caller-supplied opening of an `Amount` commitment: the `amount` it
+/// opens plus the `(value, blinding)` that produce it
+/// (`value·G + blinding·H == amount`).
+///
+/// A storage/oracle backend that holds openings off-ledger — e.g. the
+/// VOS clerk-ledger actor, which receives a `Vec<Opening>` alongside a
+/// transfer and answers `Oracle::reveal_amount` by byte-matching on
+/// `amount` — uses this as its wire type. rkyv-archivable so it crosses
+/// such an ABI; field order is the wire contract (do not reorder).
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    pub amount: Amount,
+    pub value: u64,
+    pub blinding: Blinding,
+}
+
+impl Opening {
+    /// The `(value, blinding)` half as a [`Reveal`] — what an `Oracle`
+    /// hands back once it has matched on `amount`.
+    pub fn reveal(&self) -> Reveal {
+        Reveal {
+            value: self.value,
+            blinding: self.blinding,
+        }
+    }
+}
+
 /// A blake2b Merkle authentication path. The host's tree implementation
 /// dictates the shape; the kernel verifies it against a root it trusts.
 pub struct MerklePath {

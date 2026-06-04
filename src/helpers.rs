@@ -386,40 +386,12 @@ impl MemLedger {
     }
 }
 
-/// Domain tags for the per-kind sub-SMT leaves. Distinguishes
-/// `accounts_smt[id] = LEAF_ACCOUNT || rkyv(account)` from
-/// `transfers_smt[id] = LEAF_TRANSFER || rkyv(transfer)` even though
-/// the account ↔ transfer id spaces could in principle collide.
-const LEAF_ACCOUNT: u8 = 0;
-const LEAF_TRANSFER: u8 = 1;
-const LEAF_JOURNAL: u8 = 2;
-
-fn account_leaf_content(a: &Account) -> Vec<u8> {
-    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(a)
-        .expect("Account rkyv archive must succeed (allocator OOM otherwise)");
-    let mut out = Vec::with_capacity(archive.len() + 1);
-    out.push(LEAF_ACCOUNT);
-    out.extend_from_slice(archive.as_ref());
-    out
-}
-
-fn transfer_leaf_content(t: &Transfer) -> Vec<u8> {
-    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(t)
-        .expect("Transfer rkyv archive must succeed (allocator OOM otherwise)");
-    let mut out = Vec::with_capacity(archive.len() + 1);
-    out.push(LEAF_TRANSFER);
-    out.extend_from_slice(archive.as_ref());
-    out
-}
-
-fn journal_leaf_content(j: &Journal) -> Vec<u8> {
-    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(j)
-        .expect("Journal rkyv archive must succeed (allocator OOM otherwise)");
-    let mut out = Vec::with_capacity(archive.len() + 1);
-    out.push(LEAF_JOURNAL);
-    out.extend_from_slice(archive.as_ref());
-    out
-}
+// The SMT-leaf encoders live in `crate::state_root` (the ungated,
+// no_std, canonical home next to `composite_state_root`). Re-use them
+// here so MemLedger's incremental SMT and the alloc-free composite root
+// share ONE definition rather than two byte-pinned copies that could
+// drift. (D3 — de-duplicated 2026-06-04.)
+use crate::state_root::{account_leaf_content, journal_leaf_content, transfer_leaf_content};
 
 impl LedgerState for MemLedger {
     /// Composite root: `node_hash(node_hash(accounts_root,
