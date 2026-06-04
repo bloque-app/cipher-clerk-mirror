@@ -73,15 +73,35 @@ pub struct MerklePath {
 pub trait Oracle {
     /// Reveal the integer value and blinding that produce this `Amount`.
     /// The kernel checks consistency: `value · G + blinding · H == amount`.
+    ///
+    /// This is the ONLY `Oracle` method any current kernel path calls
+    /// (see `kernel::verify`), hence the only one a consumer must impl.
     fn reveal_amount(&mut self, amount: &Amount) -> Reveal;
 
     /// Produce a Merkle path the kernel will verify against a known root.
-    fn merkle_path(&mut self, key: &[u8; 32]) -> MerklePath;
+    ///
+    /// DEFAULTED (D5): no current kernel path calls this — it is forward
+    /// surface for an unbuilt state-transition circuit. Providing a
+    /// default frees the (today ~15) `Oracle` impls from writing dead
+    /// `unimplemented!()` stubs. The default is never reached in practice
+    /// because nothing calls it; when a circuit genuinely needs Merkle
+    /// paths it should introduce its own oracle surface (a dedicated
+    /// trait) rather than lean on this panic.
+    fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
+        unimplemented!("Oracle::merkle_path: no kernel path consumes Merkle paths yet")
+    }
 
     /// Draw a fresh blinding scalar for an amount the kernel constructs
     /// (e.g. a new rolling balance). Each call must return a distinct
     /// value; that's an oracle obligation.
-    fn next_blinding(&mut self) -> Blinding;
+    ///
+    /// DEFAULTED (D5) for the same reason as [`Oracle::merkle_path`] — no
+    /// current kernel path constructs commitments needing fresh blindings
+    /// (balance updates use the Pedersen homomorphism). Override only if
+    /// your path actually draws blindings.
+    fn next_blinding(&mut self) -> Blinding {
+        unimplemented!("Oracle::next_blinding: no kernel path draws fresh blindings yet")
+    }
 }
 
 pub trait LedgerState {

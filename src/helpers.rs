@@ -23,7 +23,7 @@ use crate::crypto::pedersen_h;
 use crate::crypto::{Amount, AuthKey, Blinding};
 use crate::error::EventResult;
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
-use crate::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use crate::state::{LedgerState, Oracle, PendingStatus, Reveal};
 use crate::types::flags::{AccountFlags, Direction, Layer, TransferFlags};
 use crate::types::{Account, Entry, Journal, Transfer};
 
@@ -534,15 +534,8 @@ impl Oracle for MemOracle {
         // the reveal failure to `EventStatus::BalanceMustNotBeNegative`.
         Reveal { value: 0, blinding: Blinding::ZERO }
     }
-    fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        // No kernel codepath needs Merkle paths today; if a future
-        // codepath does, this panic will surface the omission loudly
-        // rather than silently verifying against an empty-root sentinel.
-        // For real Merkle proofs use `crate::merkle::SparseMerkleTree`
-        // alongside `MemLedger` and feed proofs through `Oracle` impls
-        // that actually source them.
-        panic!("MemOracle does not provide Merkle paths — use SparseMerkleTree directly");
-    }
+    // merkle_path: uses the `Oracle` default (no kernel path needs Merkle
+    // paths; for real proofs use `crate::merkle::SparseMerkleTree`).
     fn next_blinding(&mut self) -> Blinding {
         Blinding::random(&mut rand_core::OsRng)
     }
