@@ -94,6 +94,10 @@ proptest = "1"
 rand_core = { version = "0.6", features = ["getrandom"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 
+[[test]]
+name = "state_root_mem_ledger"
+required-features = ["helpers"]
+
 [[bench]]
 name = "kernel"
 harness = false

@@ -77,6 +77,15 @@ pub struct Voucher {
 /// `v1` files no longer round-trip through `from_bytes`.
 pub const VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/voucher/v2";
 
+/// Domain-separation tag for the cross-clerk voucher redemption /
+/// dedup key (see [`Voucher::redemption_key`]). The string deliberately
+/// says `clerk-bridge` (not `cipher-clerk`) because this value is
+/// consumed on the wire by the vos `clerk-bridge` actor's replay set and
+/// is mirrored into the ledger inflow's `external_id`. It MUST NOT
+/// change: the federation e2e and on-wire dedup depend on byte-stable
+/// keys across versions.
+pub const VOUCHER_REDEMPTION_DOMAIN: &[u8] = b"clerk-bridge/voucher-redemption/v1";
+
 impl Voucher {
     /// Build and sign a voucher with the issuing clerk's secret key.
     /// `proof` may be a stub today; the signature still covers the
@@ -200,6 +209,112 @@ impl Voucher {
             signature: Signature { r, s },
         })
     }
+
+    /// Stable 32-byte redemption / dedup key for this voucher.
+    ///
+    /// Derived as `blake2b_256(VOUCHER_REDEMPTION_DOMAIN, [amount_commit,
+    /// state_root_before, state_root_after])`. A redeeming clerk uses it
+    /// both as its replay-set entry AND as the value an inflow `Transfer`
+    /// must carry in its `external_id` to be accepted as the credit leg
+    /// of this voucher (see [`Self::validate_inflow`]).
+    ///
+    /// It binds only the voucher *triple*, not the proof or signature, so
+    /// it is stable across the issuer re-signing or re-sealing the
+    /// envelope: two vouchers carrying the same amount commitment and the
+    /// same before/after roots are the same redemption. The value is
+    /// on-wire load-bearing — do not change the domain or the field order.
+    pub fn redemption_key(&self) -> [u8; 32] {
+        crate::crypto::blake2b_256(
+            VOUCHER_REDEMPTION_DOMAIN,
+            &[
+                &self.amount_commit.0,
+                &self.state_root_before,
+                &self.state_root_after,
+            ],
+        )
+    }
+
+    /// Enforce the voucher-link shape on a candidate inflow `Transfer`
+    /// (the local credit leg a redeeming clerk hands to its ledger).
+    ///
+    /// The kernel's zero-sum check would catch a multi-entry inflow that
+    /// nets out, but a redeeming bridge could let a malicious operator
+    /// slip phantom entries past if it only validated the first one.
+    /// Tighter rule = less attack surface; a legitimate cross-bank inflow
+    /// is always this 1-debit-1-credit shape (the voucher carries exactly
+    /// one `Amount`).
+    ///
+    /// Checks, in order:
+    /// 1. `inflow.external_id == Some(ExternalId(self.redemption_key()))`,
+    /// 2. exactly 2 entries,
+    /// 3. exactly 1 debit + 1 credit,
+    /// 4. both the debit and the credit amount equal `self.amount_commit`.
+    pub fn validate_inflow(&self, inflow: &crate::types::Transfer) -> Result<(), InflowError> {
+        let expected_eid = crate::ids::ExternalId(self.redemption_key());
+        if inflow.external_id != Some(expected_eid) {
+            return Err(InflowError::ExternalIdMismatch);
+        }
+        if inflow.entries.len() != 2 {
+            return Err(InflowError::EntryCount);
+        }
+        let (debits, credits): (Vec<_>, Vec<_>) = inflow
+            .entries
+            .iter()
+            .partition(|e| matches!(e.direction, crate::types::Direction::Debit));
+        if debits.len() != 1 || credits.len() != 1 {
+            return Err(InflowError::Shape);
+        }
+        if debits[0].amount != self.amount_commit || credits[0].amount != self.amount_commit {
+            return Err(InflowError::AmountMismatch);
+        }
+        Ok(())
+    }
+
+    /// The proof [`Public`](crate::proof::Public) this voucher attests to
+    /// — i.e. the public inputs an External-mode proof was produced over
+    /// and must verify against.
+    ///
+    /// `issuer` is the **verifying** clerk's pubkey: the field the voucher
+    /// signature covers and the producer proved over. The voucher body
+    /// itself does not carry the issuer (the receiver already knows which
+    /// peer it's checking against), so the caller supplies it — pass the
+    /// peer clerk pubkey you resolved the voucher to. The remaining three
+    /// fields are copied verbatim from the voucher body.
+    ///
+    /// The field set and order are exactly what a proving guest binds via
+    /// `bind_io(&public, ..)`, so
+    /// `voucher.proof_public(issuer).canonical_bytes()` reproduces the
+    /// `public_bytes` half of the zk io-hash byte-for-byte.
+    pub fn proof_public(&self, issuer: &AuthKey) -> proof::Public {
+        proof::Public {
+            issuer: *issuer,
+            amount_commit: self.amount_commit,
+            state_root_before: self.state_root_before,
+            state_root_after: self.state_root_after,
+        }
+    }
+
+    /// Consumer-facing acceptance check: "is this voucher acceptable from
+    /// this issuer?" Bundles the signature check with an optional
+    /// state-root anchor — the two pieces an ingress front-end always
+    /// needs before it acts on a voucher. This is the named entry point
+    /// for consumers; it is exactly [`Self::verify_against`] and carries
+    /// no extra logic of its own. Pass `None` for `expected_root_before`
+    /// when the receiver has no anchor (then it reduces to
+    /// [`Self::verify_signature`]); pass `Some(root)` to additionally pin
+    /// the issuer to a known pre-state.
+    ///
+    /// The proof dispatch (external zk verification) and any replay/dedup
+    /// bookkeeping are deliberately NOT part of this method — they are
+    /// integration-layer concerns (prover wiring and per-consumer state),
+    /// not properties of the voucher itself.
+    pub fn verify(
+        &self,
+        issuer_clerk_key: &AuthKey,
+        expected_root_before: Option<[u8; 32]>,
+    ) -> Result<(), VoucherError> {
+        self.verify_against(issuer_clerk_key, expected_root_before)
+    }
 }
 
 // ----- bounded byte-stream readers -----
@@ -261,6 +376,21 @@ pub enum VoucherError {
     PublicInputMismatch,
     MalformedProof,
     StateRootMismatch,
+}
+
+/// Why an inflow `Transfer` failed [`Voucher::validate_inflow`]. The
+/// consumer (a redeeming bridge) collapses all variants to a single wire
+/// status; the distinct variants exist for tests and diagnostics.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InflowError {
+    /// `external_id` is absent or != the voucher's `redemption_key()`.
+    ExternalIdMismatch,
+    /// The inflow does not have exactly 2 entries.
+    EntryCount,
+    /// The 2 entries are not exactly 1 debit + 1 credit.
+    Shape,
+    /// The debit or credit amount != `voucher.amount_commit`.
+    AmountMismatch,
 }
 
 /// Successful return of [`ShieldedVoucher::verify_with_envelope`]:
@@ -523,6 +653,197 @@ mod tests {
             ephemeral_pub: AuthKey([7u8; 32]),
             ciphertext: alloc::vec![1, 2, 3, 4],
         }
+    }
+
+    // ── Extraction tests (E2 redemption_key / E3 validate_inflow /
+    //    E4 proof_public / E5 verify) ──────────────────────────────
+
+    /// A signed voucher carrying `amount_commit`. The internal issuer is
+    /// throwaway — these tests don't check the signature (E5 does, with
+    /// a known issuer).
+    fn voucher_with(amount_commit: Amount) -> Voucher {
+        let issuer = Keypair::generate();
+        Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [1u8; 32],
+            [2u8; 32],
+            crate::proof::Proof::default(),
+            &issuer.secret,
+        )
+    }
+
+    /// A 1-debit + 1-credit inflow whose external_id and amounts can be
+    /// overridden by the caller.
+    fn inflow(
+        external_id: Option<crate::ids::ExternalId>,
+        debit_amt: Amount,
+        credit_amt: Amount,
+    ) -> crate::types::Transfer {
+        use crate::ids::{AccountId, EntryId, JournalId, TransferId};
+        use crate::types::entry::Entry;
+        use crate::types::{Layer, Transfer};
+        let jid = JournalId::ZERO;
+        let tid = TransferId::ZERO;
+        let debit = Entry::debit(
+            EntryId::ZERO, tid, jid, AccountId::ZERO, Layer::Settled, debit_amt, 0, 0,
+        );
+        let credit = Entry::credit(
+            EntryId([1u8; 16]), tid, jid, AccountId([2u8; 16]), Layer::Settled, credit_amt, 0, 0,
+        );
+        let mut t = Transfer::draft(tid, jid, alloc::vec![debit, credit]);
+        t.external_id = external_id;
+        t
+    }
+
+    #[test]
+    fn redemption_key_matches_inline_actor_derivation() {
+        // Byte-identity guard against the vos clerk-bridge actor's
+        // historical inline derivation. If the domain or field order
+        // changes, on-wire dedup + the federation e2e break.
+        let v = voucher_with(Amount([0x33; 32]));
+        let expected = crate::crypto::blake2b_256(
+            b"clerk-bridge/voucher-redemption/v1",
+            &[&v.amount_commit.0, &v.state_root_before, &v.state_root_after],
+        );
+        assert_eq!(v.redemption_key(), expected);
+        // Deterministic + survives a wire round-trip (binds only the triple).
+        assert_eq!(v.redemption_key(), v.redemption_key());
+        let v2 = Voucher::from_bytes(&v.to_bytes()).expect("round-trip");
+        assert_eq!(v.redemption_key(), v2.redemption_key());
+    }
+
+    #[test]
+    fn redemption_key_is_sensitive_to_each_triple_field_only() {
+        let base = voucher_with(Amount([0x01; 32]));
+        let base_key = base.redemption_key();
+
+        let mut diff_amount = base.clone();
+        diff_amount.amount_commit = Amount([0xAA; 32]);
+        assert_ne!(diff_amount.redemption_key(), base_key);
+
+        let mut diff_before = base.clone();
+        diff_before.state_root_before = [0xBB; 32];
+        assert_ne!(diff_before.redemption_key(), base_key);
+
+        let mut diff_after = base.clone();
+        diff_after.state_root_after = [0xCC; 32];
+        assert_ne!(diff_after.redemption_key(), base_key);
+
+        // Binds ONLY the triple: changing the proof must NOT change the key.
+        let mut diff_proof = base.clone();
+        diff_proof.proof = crate::proof::Proof {
+            mode: crate::proof::Mode::Signature,
+            bytes: alloc::vec![0xFF; 8],
+        };
+        assert_eq!(diff_proof.redemption_key(), base_key);
+
+        // before/after are order-sensitive (not interchangeable).
+        let mut swapped = base.clone();
+        swapped.state_root_before = base.state_root_after;
+        swapped.state_root_after = base.state_root_before;
+        assert_ne!(swapped.redemption_key(), base_key);
+    }
+
+    #[test]
+    fn validate_inflow_accepts_well_formed() {
+        let amt = Amount([9u8; 32]);
+        let v = voucher_with(amt);
+        let eid = crate::ids::ExternalId(v.redemption_key());
+        assert_eq!(v.validate_inflow(&inflow(Some(eid), amt, amt)), Ok(()));
+    }
+
+    #[test]
+    fn validate_inflow_rejects_each_rule() {
+        use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId};
+        use crate::types::entry::Entry;
+        use crate::types::{Layer, Transfer};
+
+        let amt = Amount([9u8; 32]);
+        let other = Amount([8u8; 32]);
+        let v = voucher_with(amt);
+        let eid = ExternalId(v.redemption_key());
+
+        // 1. wrong external_id (and None).
+        assert_eq!(
+            v.validate_inflow(&inflow(Some(ExternalId([0xAA; 32])), amt, amt)),
+            Err(InflowError::ExternalIdMismatch)
+        );
+        assert_eq!(
+            v.validate_inflow(&inflow(None, amt, amt)),
+            Err(InflowError::ExternalIdMismatch)
+        );
+
+        // 2. wrong entry count.
+        let mut t1 = inflow(Some(eid), amt, amt);
+        t1.entries.truncate(1);
+        assert_eq!(v.validate_inflow(&t1), Err(InflowError::EntryCount));
+
+        // 3. not exactly 1 debit + 1 credit (two debits).
+        let jid = JournalId::ZERO;
+        let tid = TransferId::ZERO;
+        let d1 = Entry::debit(EntryId::ZERO, tid, jid, AccountId::ZERO, Layer::Settled, amt, 0, 0);
+        let d2 = Entry::debit(
+            EntryId([1u8; 16]), tid, jid, AccountId([2u8; 16]), Layer::Settled, amt, 0, 0,
+        );
+        let mut t2 = Transfer::draft(tid, jid, alloc::vec![d1, d2]);
+        t2.external_id = Some(eid);
+        assert_eq!(v.validate_inflow(&t2), Err(InflowError::Shape));
+
+        // 4. amount mismatch (debit then credit).
+        assert_eq!(
+            v.validate_inflow(&inflow(Some(eid), other, amt)),
+            Err(InflowError::AmountMismatch)
+        );
+        assert_eq!(
+            v.validate_inflow(&inflow(Some(eid), amt, other)),
+            Err(InflowError::AmountMismatch)
+        );
+    }
+
+    #[test]
+    fn proof_public_maps_fields_and_canonical_bytes_is_rkyv() {
+        let v = voucher_with(Amount([0x44; 32]));
+        let verifier = Keypair::generate();
+        let p = v.proof_public(&verifier.public);
+        // issuer is caller-supplied; the other three copied from the body.
+        assert_eq!(p.issuer, verifier.public);
+        assert_eq!(p.amount_commit.0, v.amount_commit.0);
+        assert_eq!(p.state_root_before, v.state_root_before);
+        assert_eq!(p.state_root_after, v.state_root_after);
+        // canonical_bytes == raw rkyv, deterministic.
+        let raw = rkyv::to_bytes::<rkyv::rancor::Error>(&p).unwrap().to_vec();
+        assert_eq!(p.canonical_bytes(), raw);
+        assert_eq!(p.canonical_bytes(), p.canonical_bytes());
+        // Distinct from the hand-rolled Signature-mode encoding (D1 wart).
+        assert_ne!(p.canonical_bytes(), proof::public_bytes(&p));
+        // A different issuer rebinds the canonical bytes.
+        let p2 = v.proof_public(&Keypair::generate().public);
+        assert_ne!(p.canonical_bytes(), p2.canonical_bytes());
+    }
+
+    #[test]
+    fn verify_is_byte_for_byte_verify_against() {
+        let issuer = Keypair::generate();
+        let other = Keypair::generate();
+        let amount_commit = Amount::commit(100, &Blinding::random(&mut rand_core::OsRng));
+        let v = Voucher::sign(
+            amount_commit,
+            dummy_envelope(),
+            [42u8; 32],
+            [99u8; 32],
+            crate::proof::Proof::default(),
+            &issuer.secret,
+        );
+        for key in [&issuer.public, &other.public] {
+            for anchor in [None, Some([42u8; 32]), Some([7u8; 32])] {
+                assert_eq!(v.verify(key, anchor), v.verify_against(key, anchor));
+            }
+        }
+        // verify(.., None) is the signature-only path the bridge uses.
+        assert_eq!(v.verify(&issuer.public, None), v.verify_signature(&issuer.public));
+        assert_eq!(v.verify(&issuer.public, None), Ok(()));
+        assert_eq!(v.verify(&other.public, None), Err(VoucherError::BadSignature));
     }
 
     #[test]

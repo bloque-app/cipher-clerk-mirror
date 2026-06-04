@@ -98,6 +98,7 @@ pub mod merkle;
 pub mod proof;
 pub mod refine;
 pub mod state;
+pub mod state_root;
 pub mod types;
 
 #[cfg(feature = "helpers")]
