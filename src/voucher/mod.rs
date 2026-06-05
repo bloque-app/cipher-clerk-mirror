@@ -281,10 +281,9 @@ impl Voucher {
     /// peer clerk pubkey you resolved the voucher to. The remaining three
     /// fields are copied verbatim from the voucher body.
     ///
-    /// The field set and order are exactly what a proving guest binds via
-    /// `bind_io(&public, ..)`, so
-    /// `voucher.proof_public(issuer).canonical_bytes()` reproduces the
-    /// `public_bytes` half of the zk io-hash byte-for-byte.
+    /// The field set and order are exactly what a proving guest binds, so
+    /// `proof::public_bytes(&voucher.proof_public(issuer))` reproduces the
+    /// `public` half of the zk io-hash byte-for-byte.
     pub fn proof_public(&self, issuer: &AuthKey) -> proof::Public {
         proof::Public {
             issuer: *issuer,
@@ -802,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn proof_public_maps_fields_and_canonical_bytes_is_rkyv() {
+    fn proof_public_maps_fields_and_public_bytes_rebinds() {
         let v = voucher_with(Amount([0x44; 32]));
         let verifier = Keypair::generate();
         let p = v.proof_public(&verifier.public);
@@ -811,15 +810,11 @@ mod tests {
         assert_eq!(p.amount_commit.0, v.amount_commit.0);
         assert_eq!(p.state_root_before, v.state_root_before);
         assert_eq!(p.state_root_after, v.state_root_after);
-        // canonical_bytes == raw rkyv, deterministic.
-        let raw = rkyv::to_bytes::<rkyv::rancor::Error>(&p).unwrap().to_vec();
-        assert_eq!(p.canonical_bytes(), raw);
-        assert_eq!(p.canonical_bytes(), p.canonical_bytes());
-        // Distinct from the hand-rolled Signature-mode encoding (D1 wart).
-        assert_ne!(p.canonical_bytes(), proof::public_bytes(&p));
-        // A different issuer rebinds the canonical bytes.
+        // The caller-supplied issuer flows into THE canonical proof-input
+        // encoding, so a different issuer rebinds `public_bytes` (the half
+        // the zk io-hash binds and the Signature-mode proof signs).
         let p2 = v.proof_public(&Keypair::generate().public);
-        assert_ne!(p.canonical_bytes(), p2.canonical_bytes());
+        assert_ne!(proof::public_bytes(&p), proof::public_bytes(&p2));
     }
 
     #[test]

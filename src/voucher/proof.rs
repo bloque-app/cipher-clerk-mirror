@@ -109,31 +109,24 @@ pub fn check(public: &Public, secret: &Secret) {
     let _ = public.state_root_after;
 }
 
-impl Public {
-    /// Canonical rkyv encoding of this `Public`.
-    ///
-    /// This is `rkyv::to_bytes::<rkyv::rancor::Error>(self)` — the SAME
-    /// byte sequence a consumer using rkyv 0.8 produces (e.g. VOS's
-    /// `Encode::encode`, which is a blanket `rkyv::to_bytes` over the
-    /// identical rkyv config). It is the encoding bound into the VOS zk
-    /// actor-IO hash (`compute_io_hash`): the External-mode verifier
-    /// hands the prover `canonical_bytes(&public)` as the `public_bytes`
-    /// half, byte-identical to what the proving guest bound via
-    /// `bind_io(&public, ..)`.
-    ///
-    /// NB: this is **distinct** from [`public_bytes`], the hand-rolled
-    /// domain-separated Signature-mode encoding. The two serializations
-    /// of one struct are the dual-encoding wart tracked as D1; do not
-    /// conflate them. `canonical_bytes` is the rkyv/External one.
-    pub fn canonical_bytes(&self) -> Vec<u8> {
-        rkyv::to_bytes::<rkyv::rancor::Error>(self)
-            .expect("Public is infallibly rkyv-serializable")
-            .to_vec()
-    }
-}
-
-/// Canonical, domain-separated public-input bytes for this voucher.
-/// What the verifier checks the proof against.
+/// THE canonical public-input encoding of a voucher proof — the
+/// explicit, domain-separated byte sequence both proof modes agree on.
+///
+/// Used by:
+/// - **[`Mode::Signature`](crate::proof::Mode)** — the clerk signs
+///   exactly these bytes (`proof::signature::sign`).
+/// - **[`Mode::External`](crate::proof::Mode)** — the runtime binds
+///   these bytes as the `public` half of the VOS zk actor-IO hash
+///   (`vos::zk::compute_io_hash`): the proving guest binds
+///   `public_bytes(&public)` and the verifier reconstructs the same
+///   bytes, byte-identical by construction (no rkyv-layout / cross-crate
+///   coupling — that fragility is exactly what unifying on this explicit
+///   encoding removed, the D1 cleanup).
+///
+/// One struct, one encoding: "the bytes the clerk signs" == "the bytes
+/// the zk proof binds". `Public` keeps its rkyv derives for *wire
+/// transport* (the witness a zkVM guest decodes), but its proof-input
+/// identity is this function.
 pub fn public_bytes(public: &Public) -> Vec<u8> {
     let mut out = Vec::with_capacity(VOUCHER_PROOF_DOMAIN.len() + 32 * 4);
     out.extend_from_slice(VOUCHER_PROOF_DOMAIN);
