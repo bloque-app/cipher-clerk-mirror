@@ -97,6 +97,7 @@ pub mod kernel;
 pub mod merkle;
 pub mod proof;
 pub mod refine;
+pub mod snapshot;
 pub mod state;
 pub mod state_root;
 pub mod types;
@@ -134,6 +135,7 @@ pub use kernel::{apply_account_creations, apply_batch};
 
 pub use error::{Error, EventResult, EventStatus};
 pub use ids::{AccountId, EntryId, JournalId, TransferId};
+pub use snapshot::{OpeningsOracle, VecLedger};
 pub use state::{LedgerState, Oracle};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
