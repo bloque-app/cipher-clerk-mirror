@@ -100,6 +100,7 @@ pub mod refine;
 pub mod snapshot;
 pub mod state;
 pub mod state_root;
+pub mod succinct;
 pub mod types;
 
 #[cfg(feature = "helpers")]
