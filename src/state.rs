@@ -17,7 +17,9 @@ use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::types::{Account, Journal, Transfer};
 
 /// Status of a `PENDING` transfer's two-phase lifecycle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq,
+)]
 pub enum PendingStatus {
     /// Reservation is live; can be posted or voided.
     Pending,

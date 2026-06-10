@@ -392,7 +392,9 @@ fn compute_subtree_root(
 /// branches don't change. Soundness rests on the final `root ==
 /// root_before` equality: a wrong, missing, or extra frontier hash shifts
 /// the recomputed root and is rejected.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(
+    rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, Default, PartialEq, Eq,
+)]
 pub struct BatchProof {
     /// Cached hashes of untouched **non-empty** subtrees, sorted by
     /// `(level, prefix)`. `level` = number of MSB key bits fixed by the
@@ -402,7 +404,7 @@ pub struct BatchProof {
     frontier: Vec<FrontierNode>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq)]
 struct FrontierNode {
     level: u16,
     prefix: [u8; 16],

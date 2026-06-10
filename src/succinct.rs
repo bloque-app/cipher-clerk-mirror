@@ -186,8 +186,9 @@ impl LedgerState for SparseLedger {
 
 /// A succinct witness for one `apply_batch` transition. Replaces
 /// [`crate::snapshot::TransitionWitness`]'s full `VecLedger` snapshot with
-/// per-sub-SMT [`BatchProof`]s plus the touched leaf contents.
-#[derive(Clone)]
+/// per-sub-SMT [`BatchProof`]s plus the touched leaf contents. rkyv-archivable
+/// so it crosses the zkVM witness ABI (the guest decodes it from `__VOS_WITNESS`).
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone)]
 pub struct SuccinctTransitionWitness {
     accounts_proof: BatchProof,
     transfers_proof: BatchProof,
@@ -605,5 +606,17 @@ mod tests {
             base_touched, bloated_touched,
             "touched-leaf count must be independent of ledger size"
         );
+    }
+
+    #[test]
+    fn rkyv_round_trip_then_verify() {
+        // The witness must survive the zkVM wire (rkyv) and still verify —
+        // this is the format the guest decodes from __VOS_WITNESS.
+        let (snapshot, events, oracle, rb, ra) = sample();
+        let w = SuccinctTransitionWitness::from_full(&snapshot, &events, &oracle, 600_000);
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&w).expect("serialize");
+        let w2 = rkyv::from_bytes::<SuccinctTransitionWitness, rkyv::rancor::Error>(&bytes)
+            .expect("deserialize");
+        w2.verify_transition(rb, ra);
     }
 }
