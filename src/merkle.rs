@@ -378,6 +378,252 @@ fn compute_subtree_root(
     smt_node_hash(&l, &r)
 }
 
+/// A sparse Merkle **multiproof** over one sub-SMT (accounts, transfers,
+/// or journals). Where [`SmtProof`] proves a single key with 128
+/// siblings, a `BatchProof` composes N touched keys into ONE consistent
+/// root: the caller supplies the touched leaf hashes and the proof
+/// supplies a *frontier* of cached hashes for every untouched branch, so
+/// the subtree root recomputes exactly as [`compute_subtree_root`] /
+/// [`crate::state_root::sparse_root_sorted`] would over the full tree.
+///
+/// This is the heart of a succinct state-transition witness: verify all
+/// touched leaves against `root_before`, then recompute `root_after` from
+/// their *updated* values — reusing the same frontier, since untouched
+/// branches don't change. Soundness rests on the final `root ==
+/// root_before` equality: a wrong, missing, or extra frontier hash shifts
+/// the recomputed root and is rejected.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchProof {
+    /// Cached hashes of untouched **non-empty** subtrees, sorted by
+    /// `(level, prefix)`. `level` = number of MSB key bits fixed by the
+    /// path to the subtree (0 = whole tree); `prefix` holds those bits
+    /// MSB-first with trailing zeros. Empty subtrees are omitted (the
+    /// verifier falls back to the empty-subtree cache).
+    frontier: Vec<FrontierNode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FrontierNode {
+    level: u16,
+    prefix: [u8; 16],
+    hash: [u8; 32],
+}
+
+impl BatchProof {
+    /// Build a multiproof for `touched_keys` against `tree`. The proof
+    /// plus the touched leaf hashes reconstruct `tree.root()`. Keys not
+    /// present in `tree` are valid (non-inclusion): their leaf is the
+    /// empty sentinel.
+    pub fn build(tree: &SparseMerkleTree, touched_keys: &[[u8; 16]]) -> Self {
+        let cache = build_empty_chain();
+        let mut keys: Vec<[u8; 16]> = touched_keys.to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        let full: Vec<([u8; 16], [u8; 32])> = tree.leaves.iter().map(|(k, v)| (*k, *v)).collect();
+        let mut frontier = Vec::new();
+        build_frontier_rec(&keys, &full, [0u8; 16], 0, &cache, &mut frontier);
+        frontier.sort_unstable_by(|a, b| (a.level, a.prefix).cmp(&(b.level, b.prefix)));
+        Self { frontier }
+    }
+
+    /// Recompute the sub-SMT root from `touched` (MUST be sorted ascending
+    /// by key; `(key, leaf_hash)`, `leaf_hash == SMT_EMPTY_LEAF` for a
+    /// non-included / removed key) and this proof's frontier.
+    pub fn root(&self, touched: &[([u8; 16], [u8; 32])]) -> [u8; 32] {
+        debug_assert!(
+            touched.windows(2).all(|w| w[0].0 < w[1].0),
+            "BatchProof::root requires touched sorted+deduped ascending by key"
+        );
+        let cache = build_empty_chain();
+        self.root_rec(touched, [0u8; 16], 0, &cache)
+    }
+
+    fn frontier_get(&self, level: usize, prefix: &[u8; 16]) -> Option<[u8; 32]> {
+        self.frontier
+            .binary_search_by(|n| (n.level as usize, &n.prefix).cmp(&(level, prefix)))
+            .ok()
+            .map(|i| self.frontier[i].hash)
+    }
+
+    fn root_rec(
+        &self,
+        touched: &[([u8; 16], [u8; 32])],
+        prefix: [u8; 16],
+        level: usize,
+        cache: &[[u8; 32]; SMT_DEPTH + 1],
+    ) -> [u8; 32] {
+        let depth_from_leaf = SMT_DEPTH - level;
+        if touched.is_empty() {
+            return self
+                .frontier_get(level, &prefix)
+                .unwrap_or(cache[depth_from_leaf]);
+        }
+        if depth_from_leaf == 0 {
+            return touched[0].1;
+        }
+        let byte_idx = level / 8;
+        let bit_idx = 7 - (level % 8);
+        let split = touched.partition_point(|(k, _)| (k[byte_idx] >> bit_idx) & 1 == 0);
+        let (left, right) = touched.split_at(split);
+        let mut prefix_r = prefix;
+        prefix_r[byte_idx] |= 1 << bit_idx;
+        let l = self.root_rec(left, prefix, level + 1, cache);
+        let r = self.root_rec(right, prefix_r, level + 1, cache);
+        smt_node_hash(&l, &r)
+    }
+}
+
+/// Build the frontier by walking `touched` and `full` (both sorted) in
+/// lockstep: at any subtree with no touched key, record its real hash if
+/// non-empty. Mirrors [`BatchProof::root_rec`]'s split exactly so the
+/// `(level, prefix)` keys line up.
+fn build_frontier_rec(
+    touched: &[[u8; 16]],
+    full: &[([u8; 16], [u8; 32])],
+    prefix: [u8; 16],
+    level: usize,
+    cache: &[[u8; 32]; SMT_DEPTH + 1],
+    out: &mut Vec<FrontierNode>,
+) {
+    let depth_from_leaf = SMT_DEPTH - level;
+    if touched.is_empty() {
+        if !full.is_empty() {
+            out.push(FrontierNode {
+                level: level as u16,
+                prefix,
+                hash: crate::state_root::sparse_root_sorted(full, level, depth_from_leaf, cache),
+            });
+        }
+        return;
+    }
+    if depth_from_leaf == 0 {
+        return;
+    }
+    let byte_idx = level / 8;
+    let bit_idx = 7 - (level % 8);
+    let t_split = touched.partition_point(|k| (k[byte_idx] >> bit_idx) & 1 == 0);
+    let (t_left, t_right) = touched.split_at(t_split);
+    let f_split = full.partition_point(|(k, _)| (k[byte_idx] >> bit_idx) & 1 == 0);
+    let (f_left, f_right) = full.split_at(f_split);
+    let mut prefix_r = prefix;
+    prefix_r[byte_idx] |= 1 << bit_idx;
+    build_frontier_rec(t_left, f_left, prefix, level + 1, cache, out);
+    build_frontier_rec(t_right, f_right, prefix_r, level + 1, cache, out);
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// Deterministic well-spread 16-byte key from an index.
+    fn key(i: u64) -> [u8; 16] {
+        let h = blake2b_256(b"batchproof-test-key", &[&i.to_le_bytes()]);
+        let mut k = [0u8; 16];
+        k.copy_from_slice(&h[..16]);
+        k
+    }
+
+    /// Sorted (key, leaf_hash) for a set of keys under a tree.
+    fn touched_hashes(tree: &SparseMerkleTree, keys: &[[u8; 16]]) -> Vec<([u8; 16], [u8; 32])> {
+        let mut v: Vec<_> = keys
+            .iter()
+            .map(|k| (*k, tree.get(k).unwrap_or(SMT_EMPTY_LEAF)))
+            .collect();
+        v.sort_unstable_by_key(|(k, _)| *k);
+        v.dedup_by_key(|(k, _)| *k);
+        v
+    }
+
+    fn tree_of(n: u64) -> SparseMerkleTree {
+        let mut t = SparseMerkleTree::new();
+        for i in 0..n {
+            t.insert(key(i), &i.to_le_bytes());
+        }
+        t
+    }
+
+    #[test]
+    fn roundtrip_reconstructs_root_for_present_keys() {
+        let tree = tree_of(64);
+        let keys = [key(3), key(17), key(40), key(63)];
+        let proof = BatchProof::build(&tree, &keys);
+        assert_eq!(proof.root(&touched_hashes(&tree, &keys)), tree.root());
+    }
+
+    #[test]
+    fn roundtrip_with_non_inclusion_keys() {
+        let tree = tree_of(50);
+        let keys = [key(10), key(20), key(1000), key(1001)];
+        let proof = BatchProof::build(&tree, &keys);
+        let touched = touched_hashes(&tree, &keys);
+        assert_eq!(
+            touched.iter().filter(|(_, h)| *h == SMT_EMPTY_LEAF).count(),
+            2
+        );
+        assert_eq!(proof.root(&touched), tree.root());
+    }
+
+    #[test]
+    fn update_recomputes_root_after_like_a_full_rebuild() {
+        let mut tree = tree_of(80);
+        let keys = [key(5), key(33), key(79), key(2000)]; // last is an insertion
+        let proof = BatchProof::build(&tree, &keys);
+        assert_eq!(proof.root(&touched_hashes(&tree, &keys)), tree.root());
+
+        tree.insert(key(5), b"new-5");
+        tree.insert(key(33), b"new-33");
+        tree.insert(key(79), b"new-79");
+        tree.insert(key(2000), b"inserted");
+
+        let after = touched_hashes(&tree, &keys);
+        assert_eq!(proof.root(&after), tree.root());
+    }
+
+    #[test]
+    fn removal_reverts_leaf_to_empty() {
+        let mut tree = tree_of(40);
+        let keys = [key(7), key(8)];
+        let proof = BatchProof::build(&tree, &keys);
+        assert_eq!(proof.root(&touched_hashes(&tree, &keys)), tree.root());
+        tree.remove(&key(7));
+        assert_eq!(proof.root(&touched_hashes(&tree, &keys)), tree.root());
+    }
+
+    #[test]
+    fn tampered_leaf_breaks_the_root() {
+        let tree = tree_of(32);
+        let keys = [key(1), key(2), key(3)];
+        let proof = BatchProof::build(&tree, &keys);
+        let mut touched = touched_hashes(&tree, &keys);
+        touched[1].1[0] ^= 1; // forge one leaf hash
+        assert_ne!(proof.root(&touched), tree.root());
+    }
+
+    #[test]
+    fn empty_tree_and_single_leaf_edges() {
+        let empty = SparseMerkleTree::new();
+        let p = BatchProof::build(&empty, &[key(0)]);
+        assert_eq!(p.root(&touched_hashes(&empty, &[key(0)])), empty.root());
+
+        let one = tree_of(1);
+        let p1 = BatchProof::build(&one, &[key(0)]);
+        assert_eq!(p1.root(&touched_hashes(&one, &[key(0)])), one.root());
+    }
+
+    #[test]
+    fn agrees_with_single_leaf_smtproof() {
+        let tree = tree_of(70);
+        for &i in &[0u64, 13, 69] {
+            let k = key(i);
+            let single = tree.prove(k);
+            assert!(single.verify(&tree.root()));
+            let batch = BatchProof::build(&tree, &[k]);
+            assert_eq!(batch.root(&touched_hashes(&tree, &[k])), tree.root());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
