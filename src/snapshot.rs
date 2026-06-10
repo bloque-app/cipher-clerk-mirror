@@ -27,14 +27,10 @@ use crate::state::{LedgerState, Opening, Oracle, PendingStatus, Reveal};
 use crate::state_root::composite_state_root;
 use crate::types::{Account, Direction, Journal, Transfer};
 
-// Pending-status lifecycle codes — mirror the VOS clerk-ledger actor's
-// `PendingStatusEntry` so a snapshot built from actor state round-trips.
-const PENDING: u8 = 0;
-const POSTED: u8 = 1;
-const VOIDED: u8 = 2;
-
 /// rkyv pending-status entry: a `TransferId` (16 bytes) → lifecycle code
-/// (`0`=Pending, `1`=Posted, `2`=Voided). Kept sorted by `id` in
+/// ([`PendingStatus::code`]: `0`=Pending, `1`=Posted, `2`=Voided —
+/// mirrors the VOS clerk-ledger actor's `PendingStatusEntry` so a
+/// snapshot built from actor state round-trips). Kept sorted by `id` in
 /// [`VecLedger::pending_statuses`].
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PendingEntry {
@@ -80,7 +76,19 @@ impl VecLedger {
 
 impl LedgerState for VecLedger {
     fn root(&self) -> [u8; 32] {
-        composite_state_root(&self.accounts, &self.transfers, self.journal.as_ref())
+        let pending: alloc::vec::Vec<([u8; 16], u8)> = self
+            .pending_statuses
+            .iter()
+            .map(|p| (p.id, p.status))
+            .collect();
+        composite_state_root(
+            &self.accounts,
+            &self.transfers,
+            self.journal.as_ref(),
+            &self.external_ids,
+            &self.voided_transfers,
+            &pending,
+        )
     }
 
     fn get_account(&self, id: &AccountId, _o: &mut dyn Oracle) -> Option<Account> {
@@ -143,20 +151,14 @@ impl LedgerState for VecLedger {
         self.pending_statuses
             .binary_search_by_key(&id.0, |e| e.id)
             .ok()
-            .map(|i| match self.pending_statuses[i].status {
-                PENDING => PendingStatus::Pending,
-                POSTED => PendingStatus::Posted,
-                VOIDED => PendingStatus::Voided,
-                _ => unreachable!("pending status code set only via mark_pending_status"),
+            .map(|i| {
+                PendingStatus::from_code(self.pending_statuses[i].status)
+                    .expect("pending status code set only via mark_pending_status")
             })
     }
 
     fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _o: &mut dyn Oracle) {
-        let code = match status {
-            PendingStatus::Pending => PENDING,
-            PendingStatus::Posted => POSTED,
-            PendingStatus::Voided => VOIDED,
-        };
+        let code = status.code();
         match self.pending_statuses.binary_search_by_key(&id.0, |e| e.id) {
             Ok(i) => self.pending_statuses[i].status = code,
             Err(i) => self.pending_statuses.insert(
@@ -395,9 +397,18 @@ mod tests {
     fn vec_ledger_root_matches_composite_state_root() {
         let (_public, secret) = build_sample();
         let s = &secret.snapshot;
+        let pending: alloc::vec::Vec<([u8; 16], u8)> =
+            s.pending_statuses.iter().map(|p| (p.id, p.status)).collect();
         assert_eq!(
             s.root(),
-            composite_state_root(&s.accounts, &s.transfers, s.journal.as_ref()),
+            composite_state_root(
+                &s.accounts,
+                &s.transfers,
+                s.journal.as_ref(),
+                &s.external_ids,
+                &s.voided_transfers,
+                &pending
+            ),
         );
     }
 

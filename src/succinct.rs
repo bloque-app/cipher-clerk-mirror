@@ -21,14 +21,13 @@
 //! interface (the voucher's `public_bytes` / io-hash binding) is
 //! unchanged; this only replaces the witness and the verify internals.
 //!
-//! **Soundness note (pre-existing):** the composite root commits only
-//! accounts + transfers + journal (see [`crate::state_root`]). The kernel
-//! also checks `external_ids` / `voided_transfers` / `pending_statuses`,
-//! which are NOT root-committed — so here, as in the full-snapshot
-//! witness, the prover supplies their pre-batch state freely. Phase 0 of
-//! the succinct-witness plan root-commits them; until then idempotency /
-//! double-void / pending-lifecycle carry the same trust assumption the
-//! full-snapshot path already has.
+//! The composite root commits all SIX state components — accounts,
+//! transfers, journal, plus the bookkeeping sets the kernel enforces
+//! (`external_ids` / `voided_transfers` / `pending_statuses`, see
+//! [`crate::state_root`]) — so idempotency, double-void, and
+//! pending-lifecycle checks bind to `root_before` exactly like balances:
+//! the witness proves each touched bookkeeping slot's pre-batch state
+//! (inclusion or non-inclusion) and any read of an unproven slot panics.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -36,11 +35,15 @@ use core::cell::RefCell;
 
 use crate::error::EventStatus;
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
-use crate::merkle::{smt_leaf_hash, smt_node_hash, BatchProof, SparseMerkleTree, SMT_EMPTY_LEAF};
+use crate::merkle::{smt_leaf_hash, BatchProof, SparseMerkleTree, SMT_EMPTY_LEAF};
 use crate::refine::apply_batch_refine;
 use crate::snapshot::{OpeningsOracle, VecLedger};
 use crate::state::{LedgerState, Oracle, PendingStatus};
-use crate::state_root::{account_leaf_content, journal_leaf_content, transfer_leaf_content};
+use crate::state_root::{
+    account_leaf_content, composite_root_from_subroots, external_id_key,
+    external_id_leaf_content, journal_leaf_content, pending_leaf_content, transfer_leaf_content,
+    voided_leaf_content,
+};
 use crate::types::{Account, Journal, Transfer};
 
 /// Leaf hash of an optional account leaf: the tagged content hash for a
@@ -60,6 +63,28 @@ fn journal_leaf(j: &Option<Journal>) -> [u8; 32] {
         .map(|j| smt_leaf_hash(&journal_leaf_content(j)))
         .unwrap_or(SMT_EMPTY_LEAF)
 }
+/// Leaf hash of an external-id slot: `Some(eid)` = the full 32-byte id
+/// occupying the slot, `None` = proven-absent.
+fn external_id_leaf(e: &Option<[u8; 32]>) -> [u8; 32] {
+    e.as_ref()
+        .map(|eid| smt_leaf_hash(&external_id_leaf_content(eid)))
+        .unwrap_or(SMT_EMPTY_LEAF)
+}
+/// Leaf hash of a voided-transfer slot keyed by `id`: `true` = voided
+/// (presence marker), `false` = proven-absent.
+fn voided_leaf(id: &[u8; 16], voided: bool) -> [u8; 32] {
+    if voided {
+        smt_leaf_hash(&voided_leaf_content(id))
+    } else {
+        SMT_EMPTY_LEAF
+    }
+}
+/// Leaf hash of a pending-lifecycle slot keyed by `id`.
+fn pending_leaf(id: &[u8; 16], status: &Option<PendingStatus>) -> [u8; 32] {
+    status
+        .map(|s| smt_leaf_hash(&pending_leaf_content(id, s.code())))
+        .unwrap_or(SMT_EMPTY_LEAF)
+}
 
 /// A [`LedgerState`] backed only by the witness's proven touched leaves.
 ///
@@ -74,24 +99,27 @@ pub struct SparseLedger {
     accounts_proof: BatchProof,
     transfers_proof: BatchProof,
     journals_proof: BatchProof,
+    external_ids_proof: BatchProof,
+    voided_proof: BatchProof,
+    pending_proof: BatchProof,
     /// Proven account leaves: `Some` = present (inclusion), `None` =
     /// proven-absent (non-inclusion, e.g. a to-be-created id). A key not
     /// present here is unproven → reads panic.
     accounts: BTreeMap<[u8; 16], Option<Account>>,
     transfers: BTreeMap<[u8; 16], Option<Transfer>>,
     journals: BTreeMap<[u8; 16], Option<Journal>>,
-    /// Unrooted bookkeeping (pre-batch state + in-batch marks). Not part
-    /// of `root()`; the prover supplies the pre-batch sets (see module
-    /// soundness note).
-    external_ids: BTreeSet<[u8; 32]>,
-    voided: BTreeSet<[u8; 16]>,
-    pending: BTreeMap<[u8; 16], PendingStatus>,
+    /// Proven bookkeeping slots, same semantics: map-entry presence =
+    /// proven, value = the slot's content. External ids are keyed by
+    /// [`external_id_key`] and carry the full 32-byte id when present.
+    external_ids: BTreeMap<[u8; 16], Option<[u8; 32]>>,
+    voided: BTreeMap<[u8; 16], bool>,
+    pending: BTreeMap<[u8; 16], Option<PendingStatus>>,
 }
 
 impl SparseLedger {
     /// Composite root from the current leaves, mirroring
-    /// [`crate::state_root::composite_state_root`]:
-    /// `node(node(accounts_root, transfers_root), journals_root)`.
+    /// [`crate::state_root::composite_state_root`] — see
+    /// [`composite_root_from_subroots`] for the committed shape.
     fn composite_root(&self) -> [u8; 32] {
         let accts: Vec<([u8; 16], [u8; 32])> = self
             .accounts
@@ -108,10 +136,28 @@ impl SparseLedger {
             .iter()
             .map(|(k, v)| (*k, journal_leaf(v)))
             .collect();
+        let eids: Vec<([u8; 16], [u8; 32])> = self
+            .external_ids
+            .iter()
+            .map(|(k, v)| (*k, external_id_leaf(v)))
+            .collect();
+        let voids: Vec<([u8; 16], [u8; 32])> = self
+            .voided
+            .iter()
+            .map(|(k, v)| (*k, voided_leaf(k, *v)))
+            .collect();
+        let pends: Vec<([u8; 16], [u8; 32])> = self
+            .pending
+            .iter()
+            .map(|(k, v)| (*k, pending_leaf(k, v)))
+            .collect();
         let ar = self.accounts_proof.root(&accts);
         let tr = self.transfers_proof.root(&xfers);
         let jr = self.journals_proof.root(&jrnls);
-        smt_node_hash(&smt_node_hash(&ar, &tr), &jr)
+        let er = self.external_ids_proof.root(&eids);
+        let vr = self.voided_proof.root(&voids);
+        let pr = self.pending_proof.root(&pends);
+        composite_root_from_subroots(&ar, &tr, &jr, &er, &vr, &pr)
     }
 }
 
@@ -149,17 +195,41 @@ impl LedgerState for SparseLedger {
     }
 
     fn external_id_seen(&self, eid: &ExternalId, _o: &mut dyn Oracle) -> bool {
-        self.external_ids.contains(&eid.0)
+        let key = external_id_key(&eid.0);
+        match self.external_ids.get(&key) {
+            None => panic!("SparseLedger: unproven external-id read (incomplete witness)"),
+            Some(None) => false,
+            Some(Some(stored)) if stored == &eid.0 => true,
+            // A different id occupying this slot can only come from a
+            // 2^64-hard key collision (or a corrupt witness): reject
+            // rather than mis-answer for either id.
+            Some(Some(_)) => panic!("SparseLedger: external-id key collision"),
+        }
     }
     fn mark_external_id(&mut self, eid: &ExternalId, _o: &mut dyn Oracle) {
-        self.external_ids.insert(eid.0);
+        let key = external_id_key(&eid.0);
+        match self.external_ids.get(&key) {
+            None => panic!("SparseLedger: mark_external_id on an unproven slot"),
+            Some(Some(stored)) if stored != &eid.0 => {
+                panic!("SparseLedger: external-id key collision")
+            }
+            _ => {}
+        }
+        self.external_ids.insert(key, Some(eid.0));
     }
 
     fn transfer_voided(&self, id: &TransferId, _o: &mut dyn Oracle) -> bool {
-        self.voided.contains(&id.0)
+        match self.voided.get(&id.0) {
+            Some(v) => *v,
+            None => panic!("SparseLedger: unproven voided-transfer read (incomplete witness)"),
+        }
     }
     fn mark_transfer_voided(&mut self, id: &TransferId, _o: &mut dyn Oracle) {
-        self.voided.insert(id.0);
+        assert!(
+            self.voided.contains_key(&id.0),
+            "SparseLedger: mark_transfer_voided on an unproven slot"
+        );
+        self.voided.insert(id.0, true);
     }
 
     fn get_journal(&self, id: &JournalId, _o: &mut dyn Oracle) -> Option<Journal> {
@@ -177,10 +247,17 @@ impl LedgerState for SparseLedger {
     }
 
     fn pending_status(&self, id: &TransferId, _o: &mut dyn Oracle) -> Option<PendingStatus> {
-        self.pending.get(&id.0).copied()
+        match self.pending.get(&id.0) {
+            Some(opt) => *opt,
+            None => panic!("SparseLedger: unproven pending-status read (incomplete witness)"),
+        }
     }
     fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _o: &mut dyn Oracle) {
-        self.pending.insert(id.0, status);
+        assert!(
+            self.pending.contains_key(&id.0),
+            "SparseLedger: mark_pending_status on an unproven slot"
+        );
+        self.pending.insert(id.0, Some(status));
     }
 }
 
@@ -193,6 +270,9 @@ pub struct SuccinctTransitionWitness {
     accounts_proof: BatchProof,
     transfers_proof: BatchProof,
     journals_proof: BatchProof,
+    external_ids_proof: BatchProof,
+    voided_proof: BatchProof,
+    pending_proof: BatchProof,
     /// Present (included) account/transfer/journal contents.
     present_accounts: Vec<Account>,
     present_transfers: Vec<Transfer>,
@@ -201,10 +281,16 @@ pub struct SuccinctTransitionWitness {
     absent_accounts: Vec<[u8; 16]>,
     absent_transfers: Vec<[u8; 16]>,
     absent_journals: Vec<[u8; 16]>,
-    /// Pre-batch unrooted bookkeeping the kernel reads.
-    external_ids_before: Vec<[u8; 32]>,
-    voided_before: Vec<[u8; 16]>,
-    pending_before: Vec<([u8; 16], PendingStatus)>,
+    /// Touched bookkeeping slots, proven against `root_before` like the
+    /// record leaves. Present external ids carry the full 32-byte id
+    /// (their SMT key is its [`external_id_key`] hash); absent slots
+    /// carry just the key.
+    present_external_ids: Vec<[u8; 32]>,
+    absent_external_ids: Vec<[u8; 16]>,
+    present_voided: Vec<[u8; 16]>,
+    absent_voided: Vec<[u8; 16]>,
+    present_pending: Vec<([u8; 16], PendingStatus)>,
+    absent_pending: Vec<[u8; 16]>,
     /// Openings, batch, anchor — same as the full-snapshot witness.
     pub oracle: OpeningsOracle,
     pub events: Vec<Transfer>,
@@ -234,16 +320,40 @@ impl SuccinctTransitionWitness {
         for j in &self.present_journals {
             journals.insert(j.id.0, Some(j.clone()));
         }
+        let mut external_ids: BTreeMap<[u8; 16], Option<[u8; 32]>> = BTreeMap::new();
+        for k in &self.absent_external_ids {
+            external_ids.insert(*k, None);
+        }
+        for eid in &self.present_external_ids {
+            external_ids.insert(external_id_key(eid), Some(*eid));
+        }
+        let mut voided: BTreeMap<[u8; 16], bool> = BTreeMap::new();
+        for k in &self.absent_voided {
+            voided.insert(*k, false);
+        }
+        for k in &self.present_voided {
+            voided.insert(*k, true);
+        }
+        let mut pending: BTreeMap<[u8; 16], Option<PendingStatus>> = BTreeMap::new();
+        for k in &self.absent_pending {
+            pending.insert(*k, None);
+        }
+        for (k, st) in &self.present_pending {
+            pending.insert(*k, Some(*st));
+        }
         SparseLedger {
             accounts_proof: self.accounts_proof.clone(),
             transfers_proof: self.transfers_proof.clone(),
             journals_proof: self.journals_proof.clone(),
+            external_ids_proof: self.external_ids_proof.clone(),
+            voided_proof: self.voided_proof.clone(),
+            pending_proof: self.pending_proof.clone(),
             accounts,
             transfers,
             journals,
-            external_ids: self.external_ids_before.iter().copied().collect(),
-            voided: self.voided_before.iter().copied().collect(),
-            pending: self.pending_before.iter().copied().collect(),
+            external_ids,
+            voided,
+            pending,
         }
     }
 
@@ -320,11 +430,17 @@ impl SuccinctTransitionWitness {
         let mut acct_keys = rec.accounts.into_inner();
         let mut xfer_keys = rec.transfers.into_inner();
         let mut jrnl_keys = rec.journals.into_inner();
+        let mut eid_keys = rec.external_ids.into_inner();
+        let mut void_keys = rec.voided.into_inner();
+        let mut pend_keys = rec.pending.into_inner();
         acct_keys.extend(refined.delta.accounts.keys().copied());
         xfer_keys.extend(refined.delta.transfers.keys().copied());
         jrnl_keys.extend(refined.delta.journals.keys().copied());
+        eid_keys.extend(refined.delta.external_ids.iter().map(external_id_key));
+        void_keys.extend(refined.delta.voided_transfers.iter().copied());
+        pend_keys.extend(refined.delta.pending_statuses.keys().copied());
 
-        // Build the three sub-SMTs from the snapshot (matches
+        // Build the six sub-SMTs from the snapshot (matches
         // composite_state_root's leaf hashing).
         let mut atree = SparseMerkleTree::new();
         for a in &snapshot.accounts {
@@ -338,14 +454,32 @@ impl SuccinctTransitionWitness {
         if let Some(j) = &snapshot.journal {
             jtree.insert(j.id.0, &journal_leaf_content(j));
         }
+        let mut etree = SparseMerkleTree::new();
+        for eid in &snapshot.external_ids {
+            etree.insert(external_id_key(eid), &external_id_leaf_content(eid));
+        }
+        let mut vtree = SparseMerkleTree::new();
+        for id in &snapshot.voided_transfers {
+            vtree.insert(*id, &voided_leaf_content(id));
+        }
+        let mut ptree = SparseMerkleTree::new();
+        for p in &snapshot.pending_statuses {
+            ptree.insert(p.id, &pending_leaf_content(&p.id, p.status));
+        }
 
         let acct_vec: Vec<[u8; 16]> = acct_keys.iter().copied().collect();
         let xfer_vec: Vec<[u8; 16]> = xfer_keys.iter().copied().collect();
         let jrnl_vec: Vec<[u8; 16]> = jrnl_keys.iter().copied().collect();
+        let eid_vec: Vec<[u8; 16]> = eid_keys.iter().copied().collect();
+        let void_vec: Vec<[u8; 16]> = void_keys.iter().copied().collect();
+        let pend_vec: Vec<[u8; 16]> = pend_keys.iter().copied().collect();
 
         let accounts_proof = BatchProof::build(&atree, &acct_vec);
         let transfers_proof = BatchProof::build(&ttree, &xfer_vec);
         let journals_proof = BatchProof::build(&jtree, &jrnl_vec);
+        let external_ids_proof = BatchProof::build(&etree, &eid_vec);
+        let voided_proof = BatchProof::build(&vtree, &void_vec);
+        let pending_proof = BatchProof::build(&ptree, &pend_vec);
 
         // Split touched keys into present (carry content) vs absent.
         let mut present_accounts = Vec::new();
@@ -373,33 +507,59 @@ impl SuccinctTransitionWitness {
             }
         }
 
-        // Pre-batch unrooted bookkeeping for the touched ids.
-        let external_ids_before: Vec<[u8; 32]> = snapshot.external_ids.clone();
-        let voided_before: Vec<[u8; 16]> = snapshot.voided_transfers.clone();
+        // Split the touched bookkeeping slots into present (inclusion,
+        // content carried) vs absent (non-inclusion). Only the TOUCHED
+        // slots travel — the sets' full history stays behind the root.
+        let mut present_external_ids = Vec::new();
+        let mut absent_external_ids = Vec::new();
+        for k in &eid_vec {
+            match snapshot
+                .external_ids
+                .iter()
+                .find(|eid| &external_id_key(eid) == k)
+            {
+                Some(eid) => present_external_ids.push(*eid),
+                None => absent_external_ids.push(*k),
+            }
+        }
+        let mut present_voided = Vec::new();
+        let mut absent_voided = Vec::new();
+        for k in &void_vec {
+            if snapshot.voided_transfers.binary_search(k).is_ok() {
+                present_voided.push(*k);
+            } else {
+                absent_voided.push(*k);
+            }
+        }
+        let mut present_pending = Vec::new();
+        let mut absent_pending = Vec::new();
         let mut po = oracle.clone();
-        let pending_before: Vec<([u8; 16], PendingStatus)> = snapshot
-            .pending_statuses
-            .iter()
-            .filter_map(|p| {
-                snapshot
-                    .pending_status(&TransferId(p.id), &mut po)
-                    .map(|st| (p.id, st))
-            })
-            .collect();
+        for k in &pend_vec {
+            match snapshot.pending_status(&TransferId(*k), &mut po) {
+                Some(st) => present_pending.push((*k, st)),
+                None => absent_pending.push(*k),
+            }
+        }
 
         Self {
             accounts_proof,
             transfers_proof,
             journals_proof,
+            external_ids_proof,
+            voided_proof,
+            pending_proof,
             present_accounts,
             present_transfers,
             present_journals,
             absent_accounts,
             absent_transfers,
             absent_journals,
-            external_ids_before,
-            voided_before,
-            pending_before,
+            present_external_ids,
+            absent_external_ids,
+            present_voided,
+            absent_voided,
+            present_pending,
+            absent_pending,
             oracle: oracle.clone(),
             events: events.to_vec(),
             batch_seed_timestamp,
@@ -417,6 +577,11 @@ struct RecordingLedger<'a> {
     accounts: RefCell<BTreeSet<[u8; 16]>>,
     transfers: RefCell<BTreeSet<[u8; 16]>>,
     journals: RefCell<BTreeSet<[u8; 16]>>,
+    /// Touched bookkeeping slots, by sub-SMT key (external ids via
+    /// [`external_id_key`]).
+    external_ids: RefCell<BTreeSet<[u8; 16]>>,
+    voided: RefCell<BTreeSet<[u8; 16]>>,
+    pending: RefCell<BTreeSet<[u8; 16]>>,
 }
 
 impl<'a> RecordingLedger<'a> {
@@ -426,6 +591,9 @@ impl<'a> RecordingLedger<'a> {
             accounts: RefCell::new(BTreeSet::new()),
             transfers: RefCell::new(BTreeSet::new()),
             journals: RefCell::new(BTreeSet::new()),
+            external_ids: RefCell::new(BTreeSet::new()),
+            voided: RefCell::new(BTreeSet::new()),
+            pending: RefCell::new(BTreeSet::new()),
         }
     }
 }
@@ -449,11 +617,12 @@ impl LedgerState for RecordingLedger<'_> {
         self.transfers.borrow_mut().insert(t.id.0);
     }
     fn external_id_seen(&self, eid: &ExternalId, o: &mut dyn Oracle) -> bool {
+        self.external_ids.borrow_mut().insert(external_id_key(&eid.0));
         self.inner.external_id_seen(eid, o)
     }
     fn mark_external_id(&mut self, _eid: &ExternalId, _o: &mut dyn Oracle) {}
     fn transfer_voided(&self, id: &TransferId, o: &mut dyn Oracle) -> bool {
-        self.transfers.borrow_mut().insert(id.0);
+        self.voided.borrow_mut().insert(id.0);
         self.inner.transfer_voided(id, o)
     }
     fn mark_transfer_voided(&mut self, _id: &TransferId, _o: &mut dyn Oracle) {}
@@ -465,7 +634,7 @@ impl LedgerState for RecordingLedger<'_> {
         self.journals.borrow_mut().insert(j.id.0);
     }
     fn pending_status(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<PendingStatus> {
-        self.transfers.borrow_mut().insert(id.0);
+        self.pending.borrow_mut().insert(id.0);
         self.inner.pending_status(id, o)
     }
     fn mark_pending_status(&mut self, _id: &TransferId, _s: PendingStatus, _o: &mut dyn Oracle) {}
@@ -482,6 +651,15 @@ mod tests {
     /// Honest 2-account, 1-settled-debit transition over a VecLedger:
     /// returns (snapshot-at-root_before, events, oracle, root_before, root_after).
     fn sample() -> (VecLedger, Vec<Transfer>, OpeningsOracle, [u8; 32], [u8; 32]) {
+        sample_with(None)
+    }
+
+    /// Like [`sample`] but the debit carries `external_id` (signed in —
+    /// the id is part of the signing payload, so it cannot be patched on
+    /// after the fact).
+    fn sample_with(
+        external_id: Option<crate::ids::ExternalId>,
+    ) -> (VecLedger, Vec<Transfer>, OpeningsOracle, [u8; 32], [u8; 32]) {
         let registrar = Keypair::generate();
         let journal = Journal::new(JournalId::random(), registrar.public, 1);
         let jid = journal.id;
@@ -526,10 +704,13 @@ mod tests {
             assert_eq!(r.status, EventStatus::Created);
         }
 
-        let t = Transfer::builder(jid)
+        let mut builder = Transfer::builder(jid)
             .debit(&alice, Layer::Settled, amt)
-            .credit(&bob, Layer::Settled, amt)
-            .signed_with(&[(&alice, &alice_kp.secret)]);
+            .credit(&bob, Layer::Settled, amt);
+        if let Some(eid) = external_id {
+            builder = builder.external_id(eid);
+        }
+        let t = builder.signed_with(&[(&alice, &alice_kp.secret)]);
 
         let snapshot = ledger.clone();
         let events = alloc::vec![t];
@@ -606,6 +787,91 @@ mod tests {
             base_touched, bloated_touched,
             "touched-leaf count must be independent of ledger size"
         );
+    }
+
+    /// A transfer carrying a fresh external id round-trips both witness
+    /// flavours: the eid slot is proven absent against `root_before`, the
+    /// kernel marks it, and the recomputed `root_after` (which now
+    /// commits the eid sub-SMT) matches the full ledger's.
+    #[test]
+    fn succinct_handles_external_id_transition() {
+        let eid = crate::ids::ExternalId([0xE5; 32]);
+        let (snapshot, events, oracle, root_before, root_after) = sample_with(Some(eid));
+        // The applied ledger must have marked the id (sanity that the
+        // flow exercises the eid sub-SMT, not just empty placeholders).
+        let mut probe = snapshot.clone();
+        let mut probe_oracle = oracle.clone();
+        let results = crate::apply_batch(&mut probe, &events, &mut probe_oracle, 600_000);
+        for r in &results {
+            assert_eq!(r.status, EventStatus::Created, "{:?}", r.status);
+        }
+        assert!(
+            probe.external_ids.contains(&eid.0),
+            "the applied ledger must have marked the external id"
+        );
+
+        TransitionWitness {
+            snapshot: snapshot.clone(),
+            oracle: oracle.clone(),
+            events: events.clone(),
+            batch_seed_timestamp: 600_000,
+        }
+        .verify_transition(root_before, root_after);
+        let w = SuccinctTransitionWitness::from_full(&snapshot, &events, &oracle, 600_000);
+        w.verify_transition(root_before, root_after);
+    }
+
+    /// THE Phase-0 gap-closure test: pre-root-commitment, a prover could
+    /// freely claim an already-used external id was unseen (idempotency
+    /// was a trust assumption). Now the eid set is in the composite root:
+    /// a witness built from a doctored snapshot (the seen id erased)
+    /// reconstructs a DIFFERENT `root_before` and must be rejected.
+    #[test]
+    #[should_panic(expected = "root != root_before")]
+    fn succinct_rejects_hidden_external_id_replay() {
+        let eid = crate::ids::ExternalId([0xE6; 32]);
+        let (mut snapshot, events, oracle, _rb, _ra) = sample_with(Some(eid));
+        // The id is already on the books at root_before — the kernel
+        // would reject the batch as a replay.
+        let mut o = oracle.clone();
+        snapshot.mark_external_id(&eid, &mut o);
+        let root_before = snapshot.root();
+        // The cheating prover erases the mark so the kernel re-run
+        // accepts — but the doctored eid sub-SMT cannot reconstruct the
+        // committed root_before.
+        let mut doctored = snapshot.clone();
+        doctored.external_ids.clear();
+        let w = SuccinctTransitionWitness::from_full(&doctored, &events, &oracle, 600_000);
+        w.verify_transition(root_before, [0u8; 32]);
+    }
+
+    /// The bookkeeping history must NOT travel with the witness: only the
+    /// touched slots do. (Pre-Phase-0 the whole sets were copied — the
+    /// witness scaled with ledger history.)
+    #[test]
+    fn bookkeeping_witness_is_touched_only() {
+        let (mut snapshot, events, oracle, _rb, _ra) =
+            sample_with(Some(crate::ids::ExternalId([0xFF; 32])));
+        let mut o = oracle.clone();
+        for i in 0..100u8 {
+            snapshot.mark_external_id(&crate::ids::ExternalId([i; 32]), &mut o);
+        }
+        let w = SuccinctTransitionWitness::from_full(&snapshot, &events, &oracle, 600_000);
+        let touched_eids = w.present_external_ids.len() + w.absent_external_ids.len();
+        assert!(
+            touched_eids <= 1,
+            "only the touched eid slot travels, got {touched_eids} (history must stay \
+             behind the root)"
+        );
+        // And the witness still verifies against the 100-entry ledger.
+        let root_before = snapshot.root();
+        let mut probe = snapshot.clone();
+        let mut probe_oracle = oracle.clone();
+        let results = crate::apply_batch(&mut probe, &events, &mut probe_oracle, 600_000);
+        for r in &results {
+            assert_eq!(r.status, EventStatus::Created, "{:?}", r.status);
+        }
+        w.verify_transition(root_before, probe.root());
     }
 
     #[test]

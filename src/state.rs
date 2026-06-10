@@ -29,6 +29,30 @@ pub enum PendingStatus {
     Voided,
 }
 
+impl PendingStatus {
+    /// Canonical 1-byte lifecycle code — the wire encoding shared by the
+    /// VOS clerk-ledger actor state, [`crate::snapshot::PendingEntry`],
+    /// and the state-root leaf content
+    /// ([`crate::state_root::pending_leaf_content`]).
+    pub fn code(self) -> u8 {
+        match self {
+            PendingStatus::Pending => 0,
+            PendingStatus::Posted => 1,
+            PendingStatus::Voided => 2,
+        }
+    }
+
+    /// Inverse of [`Self::code`]; `None` for an unknown code.
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(PendingStatus::Pending),
+            1 => Some(PendingStatus::Posted),
+            2 => Some(PendingStatus::Voided),
+            _ => None,
+        }
+    }
+}
+
 /// What the oracle returns when the kernel asks "what's hidden behind
 /// this amount?" Holds the integer value (so it must be in `[0, 2^64)`
 /// — the type forces it) and the blinding that opens the commitment.

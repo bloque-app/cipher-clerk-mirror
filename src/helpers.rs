@@ -394,15 +394,48 @@ impl MemLedger {
 use crate::state_root::{account_leaf_content, journal_leaf_content, transfer_leaf_content};
 
 impl LedgerState for MemLedger {
-    /// Composite root: `node_hash(node_hash(accounts_root,
-    /// transfers_root), journals_root)`. Each sub-root is the
-    /// `SparseMerkleTree::root` of the matching sub-SMT, which is
-    /// maintained incrementally by `put_*`. O(1) lookup.
+    /// Composite root over the full kernel-checked state — see
+    /// [`crate::state_root::composite_root_from_subroots`] for the
+    /// shape. The record sub-roots come from the incrementally
+    /// maintained `SparseMerkleTree`s (O(1)); the bookkeeping
+    /// sub-roots are recomputed from the sets on each call (they're
+    /// small, and MemLedger is the std-side reference, not the hot
+    /// path).
     fn root(&self) -> [u8; 32] {
+        use crate::merkle::{build_empty_chain, smt_leaf_hash, SMT_DEPTH};
+        use crate::state_root::{
+            composite_root_from_subroots, external_id_key, external_id_leaf_content,
+            pending_leaf_content, sparse_root_sorted, voided_leaf_content,
+        };
         let a = self.accounts_smt.root();
         let t = self.transfers_smt.root();
         let j = self.journals_smt.root();
-        crate::merkle::smt_node_hash(&crate::merkle::smt_node_hash(&a, &t), &j)
+        let empty_chain = build_empty_chain();
+        let mut eid_leaves: Vec<([u8; 16], [u8; 32])> = self
+            .external_ids
+            .iter()
+            .map(|eid| {
+                (
+                    external_id_key(eid),
+                    smt_leaf_hash(&external_id_leaf_content(eid)),
+                )
+            })
+            .collect();
+        eid_leaves.sort_unstable_by(|x, y| x.0.cmp(&y.0));
+        let voided_leaves: Vec<([u8; 16], [u8; 32])> = self
+            .voided
+            .iter()
+            .map(|id| (*id, smt_leaf_hash(&voided_leaf_content(id))))
+            .collect();
+        let pending_leaves: Vec<([u8; 16], [u8; 32])> = self
+            .pending_statuses
+            .iter()
+            .map(|(id, st)| (*id, smt_leaf_hash(&pending_leaf_content(id, st.code()))))
+            .collect();
+        let e = sparse_root_sorted(&eid_leaves, 0, SMT_DEPTH, &empty_chain);
+        let v = sparse_root_sorted(&voided_leaves, 0, SMT_DEPTH, &empty_chain);
+        let p = sparse_root_sorted(&pending_leaves, 0, SMT_DEPTH, &empty_chain);
+        composite_root_from_subroots(&a, &t, &j, &e, &v, &p)
     }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()

@@ -15,8 +15,8 @@
 
 use cipher_clerk::crypto::AuthKey;
 use cipher_clerk::helpers::{MemLedger, MemOracle};
-use cipher_clerk::ids::{AccountId, JournalId, TransferId};
-use cipher_clerk::state::LedgerState;
+use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
+use cipher_clerk::state::{LedgerState, PendingStatus};
 use cipher_clerk::state_root::composite_state_root;
 use cipher_clerk::types::{Account, Direction, Journal, Transfer};
 
@@ -52,7 +52,23 @@ fn state_root_matches_mem_ledger() {
     t.correlation_id = t.id;
     transfers.push(t.clone());
 
-    let our_root = composite_state_root(&accounts, &transfers, Some(&journal));
+    // Bookkeeping sets — one entry each so the new sub-SMTs are
+    // exercised, not just empty placeholders.
+    let eid = [0xE7u8; 32];
+    let voided_id = [0x77u8; 16];
+    let pending_id = t.id.0;
+    let external_ids = [eid];
+    let voided = [voided_id];
+    let pending = [(pending_id, PendingStatus::Posted.code())];
+
+    let our_root = composite_state_root(
+        &accounts,
+        &transfers,
+        Some(&journal),
+        &external_ids,
+        &voided,
+        &pending,
+    );
 
     // ── reference (MemLedger) side ───────────────────────────────
     let mut mem = MemLedger::new();
@@ -72,6 +88,9 @@ fn state_root_matches_mem_ledger() {
         mem.put_account(a.clone(), &mut oracle);
     }
     mem.put_transfer(t.clone(), &mut oracle);
+    mem.mark_external_id(&ExternalId(eid), &mut oracle);
+    mem.mark_transfer_voided(&TransferId(voided_id), &mut oracle);
+    mem.mark_pending_status(&TransferId(pending_id), PendingStatus::Posted, &mut oracle);
     let reference_root = mem.root();
 
     assert_eq!(
