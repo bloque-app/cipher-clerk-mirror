@@ -766,7 +766,6 @@ mod tests {
         let (mut snapshot, events, oracle, _rb, _ra) = sample();
         let base = SuccinctTransitionWitness::from_full(&snapshot, &events, &oracle, 600_000);
         let base_touched = base.present_accounts.len() + base.absent_accounts.len();
-        let registrar = Keypair::generate();
         for _ in 0..50 {
             let kp = Keypair::generate();
             let acct = Account::open(
@@ -779,7 +778,6 @@ mod tests {
             // Insert directly (sorted) to bloat the ledger without the kernel.
             let mut o = oracle.clone();
             snapshot.put_account(acct, &mut o);
-            let _ = &registrar;
         }
         let bloated = SuccinctTransitionWitness::from_full(&snapshot, &events, &oracle, 600_000);
         let bloated_touched = bloated.present_accounts.len() + bloated.absent_accounts.len();
@@ -846,8 +844,8 @@ mod tests {
     }
 
     /// The bookkeeping history must NOT travel with the witness: only the
-    /// touched slots do. (Pre-Phase-0 the whole sets were copied — the
-    /// witness scaled with ledger history.)
+    /// touched slots do, so the witness size is independent of how much
+    /// bookkeeping history the ledger has accumulated.
     #[test]
     fn bookkeeping_witness_is_touched_only() {
         let (mut snapshot, events, oracle, _rb, _ra) =

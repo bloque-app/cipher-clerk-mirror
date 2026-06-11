@@ -152,8 +152,12 @@ impl LedgerState for VecLedger {
             .binary_search_by_key(&id.0, |e| e.id)
             .ok()
             .map(|i| {
-                PendingStatus::from_code(self.pending_statuses[i].status)
-                    .expect("pending status code set only via mark_pending_status")
+                PendingStatus::from_code(self.pending_statuses[i].status).unwrap_or_else(|| {
+                    panic!(
+                        "out-of-range PendingStatus code {} in VecLedger (corrupt snapshot)",
+                        self.pending_statuses[i].status
+                    )
+                })
             })
     }
 
