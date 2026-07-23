@@ -106,8 +106,7 @@ fn main() {
     // each voucher with `scan_voucher`. The single call covers
     // signature verification (against the issuer pubkey),
     // envelope decryption, and the commitment-binding check.
-    let parsed_fvk = FullViewingKey::from_bytes(&exported)
-        .expect("FVK bytes are canonical");
+    let parsed_fvk = FullViewingKey::from_bytes(&exported).expect("FVK bytes are canonical");
     let decrypted = parsed_fvk
         .scan_voucher(&voucher, &issuer.public)
         .expect("FVK decrypts a voucher addressed to its IVK");

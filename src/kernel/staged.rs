@@ -52,7 +52,8 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
         }
         let pending = core::mem::take(&mut self.pending_statuses);
         for (tid_bytes, status) in pending {
-            self.base.mark_pending_status(&TransferId(tid_bytes), status, w);
+            self.base
+                .mark_pending_status(&TransferId(tid_bytes), status, w);
         }
     }
 }

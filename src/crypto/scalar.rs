@@ -36,7 +36,9 @@ impl Blinding {
     /// Build a blinding from canonical bytes; returns `None` if the
     /// input is not a valid scalar.
     pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
-        DalekScalar::from_canonical_bytes(b).into_option().map(|_| Self(b))
+        DalekScalar::from_canonical_bytes(b)
+            .into_option()
+            .map(|_| Self(b))
     }
 
     pub(crate) fn to_dalek(self) -> Option<DalekScalar> {
@@ -56,7 +58,9 @@ impl Blinding {
             // covers; for a Blinding produced via from_bytes/random,
             // < ℓ is already enforced.  We just guard against bit-7
             // being set, which would definitely be > ℓ.)
-            if self.0[31] & 0x80 != 0 { return None; }
+            if self.0[31] & 0x80 != 0 {
+                return None;
+            }
             // Use the shim's unchecked path.
             return Some(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(self.0).0);
         }

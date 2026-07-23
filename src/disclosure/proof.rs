@@ -172,11 +172,11 @@ pub mod aggregate_in_window {
 
     pub const DOMAIN: &[u8] = b"cipher-clerk/disclosure/aggregate/v1";
 
+    /// Re-exported from [`super::super::AggregateClaim`].
+    pub use super::super::AggregateClaim as Claim;
     /// Re-exported from [`super::super::AggregateFilter`] for the
     /// trait-light proof shape.
     pub use super::super::AggregateFilter as Filter;
-    /// Re-exported from [`super::super::AggregateClaim`].
-    pub use super::super::AggregateClaim as Claim;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Public {
@@ -251,7 +251,9 @@ mod tests {
             threshold: 100,
             state_root: [9u8; 32],
         };
-        let s = balance_at_least::Secret { actual_balance: 100 };
+        let s = balance_at_least::Secret {
+            actual_balance: 100,
+        };
         balance_at_least::check(&p, &s);
     }
 
@@ -263,7 +265,9 @@ mod tests {
             threshold: 100,
             state_root: [9u8; 32],
         };
-        let s = balance_at_least::Secret { actual_balance: 250 };
+        let s = balance_at_least::Secret {
+            actual_balance: 250,
+        };
         balance_at_least::check(&p, &s);
     }
 
@@ -368,10 +372,11 @@ mod tests {
 
     // ---- aggregate_in_window ----
 
-    fn agg_sample(claim_value: u64, actual: u64, kind: u8) -> (
-        aggregate_in_window::Public,
-        aggregate_in_window::Secret,
-    ) {
+    fn agg_sample(
+        claim_value: u64,
+        actual: u64,
+        kind: u8,
+    ) -> (aggregate_in_window::Public, aggregate_in_window::Secret) {
         let blinding = Blinding::random(&mut rand_core::OsRng);
         let claimed_commit = Amount::commit(claim_value, &blinding);
         let claim = match kind {

@@ -35,14 +35,13 @@ use core::cell::RefCell;
 
 use crate::error::EventStatus;
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
-use crate::merkle::{smt_leaf_hash, BatchProof, SparseMerkleTree, SMT_EMPTY_LEAF};
+use crate::merkle::{BatchProof, SMT_EMPTY_LEAF, SparseMerkleTree, smt_leaf_hash};
 use crate::refine::apply_batch_refine;
 use crate::snapshot::{OpeningsOracle, VecLedger};
 use crate::state::{LedgerState, Oracle, PendingStatus};
 use crate::state_root::{
-    account_leaf_content, composite_root_from_subroots, external_id_key,
-    external_id_leaf_content, journal_leaf_content, pending_leaf_content, transfer_leaf_content,
-    voided_leaf_content,
+    account_leaf_content, composite_root_from_subroots, external_id_key, external_id_leaf_content,
+    journal_leaf_content, pending_leaf_content, transfer_leaf_content, voided_leaf_content,
 };
 use crate::types::{Account, Journal, Transfer};
 
@@ -617,7 +616,9 @@ impl LedgerState for RecordingLedger<'_> {
         self.transfers.borrow_mut().insert(t.id.0);
     }
     fn external_id_seen(&self, eid: &ExternalId, o: &mut dyn Oracle) -> bool {
-        self.external_ids.borrow_mut().insert(external_id_key(&eid.0));
+        self.external_ids
+            .borrow_mut()
+            .insert(external_id_key(&eid.0));
         self.inner.external_id_seen(eid, o)
     }
     fn mark_external_id(&mut self, _eid: &ExternalId, _o: &mut dyn Oracle) {}

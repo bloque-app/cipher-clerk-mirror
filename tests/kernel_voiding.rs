@@ -13,11 +13,13 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{
+    Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, pedersen_h, sign,
+};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -33,7 +35,9 @@ struct MemState {
 }
 
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -88,32 +92,57 @@ impl Oracle for TestOracle {
             .get(&c.0)
             .copied()
             .expect("oracle asked for missing opening");
-        Reveal { value, blinding: Blinding(blinding.to_bytes()) }
+        Reveal {
+            value,
+            blinding: Blinding(blinding.to_bytes()),
+        }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
 fn rand_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
     Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn keypair() -> (SecretKey, AuthKey) {
     let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
-fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
+fn make_account(
+    journal: JournalId,
+    pk: AuthKey,
+    normal: Direction,
+    flags: AccountFlags,
+) -> Account {
     Account {
-        id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
-        ledger: 840, code: 100, flags, normal_balance: normal,
-        balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        id: AccountId(rand_id_16()),
+        journal_id: journal,
+        auth_key: pk,
+        ledger: 840,
+        code: 100,
+        flags,
+        normal_balance: normal,
+        balances: [BalancePair::ZERO; Layer::COUNT],
+        timestamp: 0,
         user_data: [0u8; 32],
     }
 }
@@ -137,44 +166,95 @@ fn void_reverses_balance_and_blocks_double_void() {
     w.record(&c, 100, r);
     let orig_id = TransferId(rand_id_16());
     let orig_entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: orig_id, journal_id: journal,
-                account_id: alice.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: orig_id, journal_id: journal,
-                account_id: bob.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: orig_id,
+            journal_id: journal,
+            account_id: alice.id,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: orig_id,
+            journal_id: journal,
+            account_id: bob.id,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut original = Transfer {
-        id: orig_id, journal_id: journal,
+        id: orig_id,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: orig_id, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries: orig_entries.clone(), signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: orig_id,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries: orig_entries.clone(),
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&original);
     original.signatures = alloc::vec![sign(&alice_sk, &m, &mut OsRng)];
     let r1 = cipher_clerk::apply_batch(&mut state, &[original.clone()], &mut w, 1_000_000);
     assert_eq!(r1[0].status, EventStatus::Created);
-    assert_eq!(state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr, c);
+    assert_eq!(
+        state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr,
+        c
+    );
 
     // Voiding transfer: mirror entries (debit→credit, credit→debit), same commitment.
     // Bob is now the debited side, so Bob signs.
     let void_id = TransferId(rand_id_16());
     let void_entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: void_id, journal_id: journal,
-                account_id: alice.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: void_id, journal_id: journal,
-                account_id: bob.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void_id,
+            journal_id: journal,
+            account_id: alice.id,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void_id,
+            journal_id: journal,
+            account_id: bob.id,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut voider = Transfer {
-        id: void_id, journal_id: journal,
+        id: void_id,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: void_id, void_of: Some(orig_id), pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries: void_entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: void_id,
+        void_of: Some(orig_id),
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries: void_entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&voider);
@@ -185,8 +265,14 @@ fn void_reverses_balance_and_blocks_double_void() {
     // Alice's debit balance was c; voiding adds c on credit; net is now zero
     // (dr commitment = c, cr commitment = c, so cr - dr or dr - cr = identity).
     let alice_after = &state.accounts[&alice.id.0];
-    let dr = alice_after.balances[Layer::Settled as usize].dr.to_point().unwrap();
-    let cr = alice_after.balances[Layer::Settled as usize].cr.to_point().unwrap();
+    let dr = alice_after.balances[Layer::Settled as usize]
+        .dr
+        .to_point()
+        .unwrap();
+    let cr = alice_after.balances[Layer::Settled as usize]
+        .cr
+        .to_point()
+        .unwrap();
     assert_eq!(dr, cr, "alice's net should be zero after void");
 
     // The original transfer is now flagged voided.
@@ -195,19 +281,43 @@ fn void_reverses_balance_and_blocks_double_void() {
     // Try to void again with a fresh transfer id but same void_of.
     let void2_id = TransferId(rand_id_16());
     let void2_entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: void2_id, journal_id: journal,
-                account_id: alice.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: void2_id, journal_id: journal,
-                account_id: bob.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void2_id,
+            journal_id: journal,
+            account_id: alice.id,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void2_id,
+            journal_id: journal,
+            account_id: bob.id,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut double_voider = Transfer {
-        id: void2_id, journal_id: journal,
+        id: void2_id,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: void2_id, void_of: Some(orig_id), pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries: void2_entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: void2_id,
+        void_of: Some(orig_id),
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries: void2_entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&double_voider);
@@ -233,19 +343,43 @@ fn void_with_mismatched_entries_is_rejected() {
     w.record(&c, 100, r);
     let orig_id = TransferId(rand_id_16());
     let orig_entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: orig_id, journal_id: journal,
-                account_id: alice.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: orig_id, journal_id: journal,
-                account_id: bob.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: orig_id,
+            journal_id: journal,
+            account_id: alice.id,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: orig_id,
+            journal_id: journal,
+            account_id: bob.id,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut original = Transfer {
-        id: orig_id, journal_id: journal,
+        id: orig_id,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: orig_id, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries: orig_entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: orig_id,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries: orig_entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&original);
@@ -260,19 +394,43 @@ fn void_with_mismatched_entries_is_rejected() {
     w.record(&c2, 100, r2);
     let void_id = TransferId(rand_id_16());
     let void_entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: void_id, journal_id: journal,
-                account_id: alice.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c2, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: void_id, journal_id: journal,
-                account_id: bob.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c2, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void_id,
+            journal_id: journal,
+            account_id: alice.id,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c2,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: void_id,
+            journal_id: journal,
+            account_id: bob.id,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c2,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut voider = Transfer {
-        id: void_id, journal_id: journal,
+        id: void_id,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: void_id, void_of: Some(orig_id), pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries: void_entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: void_id,
+        void_of: Some(orig_id),
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries: void_entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&voider);

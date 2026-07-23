@@ -16,7 +16,7 @@
 //!   cargo bench --features fmd-experimental --bench fmd
 
 use cipher_clerk::fmd::{ClueKey, DetectionKey, Flag, Precision, RootKey};
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::RngCore;
 
@@ -43,7 +43,9 @@ fn bench_test_false_positive(c: &mut Criterion) {
     let mut flag: Option<Flag> = None;
     for _ in 0..200 {
         let sender = RootKey::generate(&mut rand_core::OsRng);
-        let f = sender.clue_key().flag(Precision::new(8).unwrap(), &mut rand_core::OsRng);
+        let f = sender
+            .clue_key()
+            .flag(Precision::new(8).unwrap(), &mut rand_core::OsRng);
         if dk.test(&f) {
             flag = Some(f);
             break;

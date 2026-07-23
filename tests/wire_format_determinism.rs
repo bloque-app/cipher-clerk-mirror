@@ -9,20 +9,26 @@
 //! pinned strings below, and document in CHANGELOG. Don't update
 //! the constants without a domain-tag bump.
 
-#![cfg(all(feature = "helpers", feature = "voucher", feature = "settlement", feature = "disclosure", feature = "notes"))]
+#![cfg(all(
+    feature = "helpers",
+    feature = "voucher",
+    feature = "settlement",
+    feature = "disclosure",
+    feature = "notes"
+))]
 
 use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Signature};
 use cipher_clerk::disclosure::{prove_balance_at_least, prove_transfer_existed};
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::notes::Note;
 use cipher_clerk::prelude::*;
+use cipher_clerk::proof::Proof;
 use cipher_clerk::settlement::SettlementClaim;
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
 use cipher_clerk::viewing_keys::EncryptedEnvelope;
 use cipher_clerk::voucher::Voucher;
-use cipher_clerk::proof::Proof;
 
 /// A SecretKey constructed from a fixed 32-byte canonical scalar.
 /// Same bytes everywhere → deterministic signatures? No — Schnorr
@@ -30,10 +36,9 @@ use cipher_clerk::proof::Proof;
 /// pin tests focus on payload bytes, not signature bytes.
 fn fixed_secret() -> SecretKey {
     let bytes = [
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
     ];
     SecretKey::from_bytes(bytes).expect("canonical scalar")
 }
@@ -100,13 +105,26 @@ fn account_signing_payload_is_pinned() {
     // markers from the sample's id / journal / auth_key / ... fields.
     let bytes = sample_account().signing_payload();
     // Must include each marker prefix at least once.
-    assert!(bytes.windows(16).any(|w| w == [1u8; 16]), "id marker missing");
-    assert!(bytes.windows(16).any(|w| w == [2u8; 16]), "journal marker missing");
-    assert!(bytes.windows(32).any(|w| w == [3u8; 32]), "auth_key marker missing");
+    assert!(
+        bytes.windows(16).any(|w| w == [1u8; 16]),
+        "id marker missing"
+    );
+    assert!(
+        bytes.windows(16).any(|w| w == [2u8; 16]),
+        "journal marker missing"
+    );
+    assert!(
+        bytes.windows(32).any(|w| w == [3u8; 32]),
+        "auth_key marker missing"
+    );
     // Length is determined: no Vec fields in Account beyond fixed-size arrays.
     // 144 bytes archive shape is what the kernel currently produces;
     // breaking changes here = wire format change.
-    assert_eq!(bytes.len(), 312, "Account signing payload length changed — domain tag bump?");
+    assert_eq!(
+        bytes.len(),
+        312,
+        "Account signing payload length changed — domain tag bump?"
+    );
 }
 
 #[test]
@@ -120,7 +138,11 @@ fn transfer_signing_payload_is_pinned() {
     // header + entries(1) + footer. Locked at the rkyv layout.
     // If the assertion below changes, document in CHANGELOG and
     // bump rkyv archive's compat policy.
-    assert!(bytes.len() >= 200, "Transfer signing payload shrunk unexpectedly: {} bytes", bytes.len());
+    assert!(
+        bytes.len() >= 200,
+        "Transfer signing payload shrunk unexpectedly: {} bytes",
+        bytes.len()
+    );
 }
 
 #[test]
@@ -135,12 +157,17 @@ fn voucher_signing_payload_starts_with_domain_tag() {
         envelope,
         [0xBB; 32],
         [0xCC; 32],
-        Proof { mode: cipher_clerk::proof::Mode::Signature, bytes: vec![0xEE; 8] },
+        Proof {
+            mode: cipher_clerk::proof::Mode::Signature,
+            bytes: vec![0xEE; 8],
+        },
         &issuer,
     );
     let payload = v.signing_payload();
-    assert!(payload.starts_with(b"cipher-clerk/voucher/v2"),
-        "Voucher domain tag changed — bump signal");
+    assert!(
+        payload.starts_with(b"cipher-clerk/voucher/v2"),
+        "Voucher domain tag changed — bump signal"
+    );
     // v2 Layout: domain || amount(32) || eph(32) || u64-len ct || ct ||
     //         root_before(32) || root_after(32) || mode_tag(1) ||
     //         u64-len proof || proof bytes.
@@ -149,9 +176,12 @@ fn voucher_signing_payload_starts_with_domain_tag() {
         + 8 + 4                     // ct len + ct
         + 32 + 32                   // roots
         + 1                         // wire v2 mode tag
-        + 8 + 8;                    // proof len + proof
-    assert_eq!(payload.len(), expected,
-        "Voucher signing-payload length drifted from documented layout");
+        + 8 + 8; // proof len + proof
+    assert_eq!(
+        payload.len(),
+        expected,
+        "Voucher signing-payload length drifted from documented layout"
+    );
 }
 
 #[test]
@@ -185,7 +215,11 @@ fn disclosure_balance_proof_layout_is_pinned() {
         [0x22; 32],
         &clerk,
     );
-    assert!(proof.bytes.starts_with(b"cipher-clerk/disclosure/balance-at-least/v1"));
+    assert!(
+        proof
+            .bytes
+            .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1")
+    );
     let header_len = b"cipher-clerk/disclosure/balance-at-least/v1".len() + 16 + 1 + 8 + 32;
     assert_eq!(proof.bytes.len(), header_len + 64); // + signature
 }
@@ -194,7 +228,11 @@ fn disclosure_balance_proof_layout_is_pinned() {
 fn disclosure_transfer_existed_layout_is_pinned() {
     let clerk = fixed_secret();
     let proof = prove_transfer_existed(TransferId([0x33; 16]), [0x44; 32], &clerk);
-    assert!(proof.bytes.starts_with(b"cipher-clerk/disclosure/transfer-existed/v1"));
+    assert!(
+        proof
+            .bytes
+            .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1")
+    );
     let header_len = b"cipher-clerk/disclosure/transfer-existed/v1".len() + 16 + 32;
     assert_eq!(proof.bytes.len(), header_len + 64);
 }
@@ -230,7 +268,10 @@ fn memledger_root_is_deterministic_and_changes_on_writes() {
     let mut o2 = MemOracle::new();
     let r_empty_1 = l1.root();
     let r_empty_2 = l2.root();
-    assert_eq!(r_empty_1, r_empty_2, "empty ledgers must share the same root");
+    assert_eq!(
+        r_empty_1, r_empty_2,
+        "empty ledgers must share the same root"
+    );
 
     let pk = AuthKey([1u8; 32]);
     let _j1 = l1.bootstrap_journal(pk, 1);
@@ -260,8 +301,11 @@ fn memledger_root_is_deterministic_and_changes_on_writes() {
     // Rebuild SMT indexes from a freshly-loaded ledger should match.
     let mut l_clone = l1.clone();
     l_clone.rebuild_smt_indexes();
-    assert_eq!(l1.root(), l_clone.root(),
-        "rebuild_smt_indexes must produce the same root as incremental updates");
+    assert_eq!(
+        l1.root(),
+        l_clone.root(),
+        "rebuild_smt_indexes must produce the same root as incremental updates"
+    );
 }
 
 #[test]
@@ -276,7 +320,10 @@ fn voucher_round_trips_pinned_layout() {
         envelope,
         [0xBB; 32],
         [0xCC; 32],
-        Proof { mode: cipher_clerk::proof::Mode::Signature, bytes: vec![0xEE; 8] },
+        Proof {
+            mode: cipher_clerk::proof::Mode::Signature,
+            bytes: vec![0xEE; 8],
+        },
         &issuer,
     );
     let bytes = v.to_bytes();
@@ -360,7 +407,10 @@ fn kernel_proof_domain_tag_is_pinned() {
     };
     let bytes = kp::public_bytes(&p);
     assert!(bytes.starts_with(b"cipher-clerk/kernel-proof/v1"));
-    assert_eq!(bytes.len(), b"cipher-clerk/kernel-proof/v1".len() + 32 * 4 + 8);
+    assert_eq!(
+        bytes.len(),
+        b"cipher-clerk/kernel-proof/v1".len() + 32 * 4 + 8
+    );
 }
 
 #[test]
@@ -374,16 +424,20 @@ fn disclosure_proof_domain_tags_are_pinned() {
         threshold: 0,
         state_root: [0u8; 32],
     };
-    assert!(dp::balance_at_least::public_bytes(&p_bal)
-        .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1"));
+    assert!(
+        dp::balance_at_least::public_bytes(&p_bal)
+            .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1")
+    );
 
     // transfer_existed
     let p_tx = dp::transfer_existed::Public {
         transfer_id: TransferId([0u8; 16]),
         state_root: [0u8; 32],
     };
-    assert!(dp::transfer_existed::public_bytes(&p_tx)
-        .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1"));
+    assert!(
+        dp::transfer_existed::public_bytes(&p_tx)
+            .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1")
+    );
 
     // transfer_amount_equals
     let p_amt = dp::transfer_amount_equals::Public {
@@ -392,8 +446,10 @@ fn disclosure_proof_domain_tags_are_pinned() {
         amount_commit: Amount([0u8; 32]),
         state_root: [0u8; 32],
     };
-    assert!(dp::transfer_amount_equals::public_bytes(&p_amt)
-        .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v2"));
+    assert!(
+        dp::transfer_amount_equals::public_bytes(&p_amt)
+            .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v2")
+    );
 
     // aggregate_in_window
     let p_agg = dp::aggregate_in_window::Public {
@@ -407,8 +463,10 @@ fn disclosure_proof_domain_tags_are_pinned() {
         claim: dp::aggregate_in_window::Claim::Equals(Amount([0u8; 32])),
         state_root: [0u8; 32],
     };
-    assert!(dp::aggregate_in_window::public_bytes(&p_agg)
-        .starts_with(b"cipher-clerk/disclosure/aggregate/v1"));
+    assert!(
+        dp::aggregate_in_window::public_bytes(&p_agg)
+            .starts_with(b"cipher-clerk/disclosure/aggregate/v1")
+    );
 }
 
 #[test]

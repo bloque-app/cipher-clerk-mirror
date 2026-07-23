@@ -3,8 +3,17 @@ use rkyv::{Archive, Deserialize, Serialize};
 macro_rules! id_newtype {
     ($name:ident, $size:expr) => {
         #[derive(
-            Archive, Serialize, Deserialize,
-            Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord,
+            Archive,
+            Serialize,
+            Deserialize,
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
         )]
         #[rkyv(derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord))]
         #[repr(transparent)]
@@ -33,7 +42,9 @@ macro_rules! id_newtype {
         }
 
         impl From<[u8; $size]> for $name {
-            fn from(b: [u8; $size]) -> Self { Self(b) }
+            fn from(b: [u8; $size]) -> Self {
+                Self(b)
+            }
         }
     };
 }

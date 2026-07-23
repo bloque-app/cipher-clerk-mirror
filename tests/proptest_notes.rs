@@ -13,7 +13,7 @@
 #![cfg(all(feature = "helpers", feature = "viewing-keys", feature = "notes"))]
 
 use cipher_clerk::helpers::{MemLedger, MemOracle};
-use cipher_clerk::notes::{open as note_open, seal as note_seal, Note, NotePool, NotePoolError};
+use cipher_clerk::notes::{Note, NotePool, NotePoolError, open as note_open, seal as note_seal};
 use cipher_clerk::prelude::*;
 use cipher_clerk::viewing_keys::SpendKey;
 use proptest::prelude::*;
@@ -46,14 +46,16 @@ fn open_account(
 
 #[derive(Debug, Clone)]
 enum Op {
-    Seal { value: u8 },     // seal a note worth `value` to bob
-    OpenLatest,              // open the most-recent unspent note
-    DoubleOpen,              // attempt to open the most-recent SPENT note (must fail)
+    Seal { value: u8 }, // seal a note worth `value` to bob
+    OpenLatest,         // open the most-recent unspent note
+    DoubleOpen,         // attempt to open the most-recent SPENT note (must fail)
 }
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
-        any::<u8>().prop_map(|v| Op::Seal { value: v.max(1) / 2 + 1 }),
+        any::<u8>().prop_map(|v| Op::Seal {
+            value: v.max(1) / 2 + 1
+        }),
         Just(Op::OpenLatest),
         Just(Op::DoubleOpen),
     ]

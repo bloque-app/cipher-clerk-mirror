@@ -15,7 +15,9 @@ pub fn blake2b_256(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     {
         let mut h = Blake2b256::new();
         h.update(domain);
-        for p in parts { h.update(p); }
+        for p in parts {
+            h.update(p);
+        }
         let out = h.finalize();
         let mut buf = [0u8; 32];
         buf.copy_from_slice(&out);
@@ -35,7 +37,9 @@ pub fn blake2b_512(domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
     {
         let mut h = Blake2b512::new();
         h.update(domain);
-        for p in parts { h.update(p); }
+        for p in parts {
+            h.update(p);
+        }
         let out = h.finalize();
         let mut buf = [0u8; 64];
         buf.copy_from_slice(&out);

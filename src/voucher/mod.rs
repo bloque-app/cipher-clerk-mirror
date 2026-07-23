@@ -47,7 +47,7 @@
 
 use alloc::vec::Vec;
 
-use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
+use crate::crypto::{Amount, AuthKey, Signature, verify_signature};
 use crate::viewing_keys::{EncryptedEnvelope, EncryptedNoteEnvelope};
 
 pub mod proof;
@@ -139,9 +139,10 @@ impl Voucher {
     ) -> Result<(), VoucherError> {
         self.verify_signature(issuer_clerk_key)?;
         if let Some(expected) = expected_root_before
-            && self.state_root_before != expected {
-                return Err(VoucherError::StateRootMismatch);
-            }
+            && self.state_root_before != expected
+        {
+            return Err(VoucherError::StateRootMismatch);
+        }
         Ok(())
     }
 
@@ -152,9 +153,15 @@ impl Voucher {
     pub fn signing_payload(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
             VOUCHER_DOMAIN.len()
-                + 32 + 32 + 32 + 32
-                + 8 + self.envelope.ciphertext.len()
-                + 1 + 8 + self.proof.bytes.len(),
+                + 32
+                + 32
+                + 32
+                + 32
+                + 8
+                + self.envelope.ciphertext.len()
+                + 1
+                + 8
+                + self.proof.bytes.len(),
         );
         out.extend_from_slice(VOUCHER_DOMAIN);
         out.extend_from_slice(&self.amount_commit.0);
@@ -184,7 +191,9 @@ impl Voucher {
     /// [`Self::verify_signature`] separately.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut p = 0;
-        if !read_match(bytes, &mut p, VOUCHER_DOMAIN) { return None; }
+        if !read_match(bytes, &mut p, VOUCHER_DOMAIN) {
+            return None;
+        }
         let amount_bytes = read_array_32(bytes, &mut p)?;
         let ephemeral = read_array_32(bytes, &mut p)?;
         let ct_len = read_u64_as_usize(bytes, &mut p)?;
@@ -196,7 +205,9 @@ impl Voucher {
         let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
         let r = read_array_32(bytes, &mut p)?;
         let s = read_array_32(bytes, &mut p)?;
-        if p != bytes.len() { return None; }
+        if p != bytes.len() {
+            return None;
+        }
         Some(Self {
             amount_commit: Amount(amount_bytes),
             envelope: EncryptedEnvelope {
@@ -205,7 +216,10 @@ impl Voucher {
             },
             state_root_before: root_before,
             state_root_after: root_after,
-            proof: crate::proof::Proof { mode, bytes: proof_bytes },
+            proof: crate::proof::Proof {
+                mode,
+                bytes: proof_bytes,
+            },
             signature: Signature { r, s },
         })
     }
@@ -325,7 +339,9 @@ impl Voucher {
 
 fn read_u8(bytes: &[u8], p: &mut usize) -> Option<u8> {
     let end = p.checked_add(1)?;
-    if end > bytes.len() { return None; }
+    if end > bytes.len() {
+        return None;
+    }
     let b = bytes[*p];
     *p = end;
     Some(b)
@@ -333,7 +349,9 @@ fn read_u8(bytes: &[u8], p: &mut usize) -> Option<u8> {
 
 fn read_array_32(bytes: &[u8], p: &mut usize) -> Option<[u8; 32]> {
     let end = p.checked_add(32)?;
-    if end > bytes.len() { return None; }
+    if end > bytes.len() {
+        return None;
+    }
     let mut out = [0u8; 32];
     out.copy_from_slice(&bytes[*p..end]);
     *p = end;
@@ -342,7 +360,9 @@ fn read_array_32(bytes: &[u8], p: &mut usize) -> Option<[u8; 32]> {
 
 fn read_u64_as_usize(bytes: &[u8], p: &mut usize) -> Option<usize> {
     let end = p.checked_add(8)?;
-    if end > bytes.len() { return None; }
+    if end > bytes.len() {
+        return None;
+    }
     let mut buf = [0u8; 8];
     buf.copy_from_slice(&bytes[*p..end]);
     *p = end;
@@ -351,7 +371,9 @@ fn read_u64_as_usize(bytes: &[u8], p: &mut usize) -> Option<usize> {
 
 fn read_vec(bytes: &[u8], p: &mut usize, len: usize) -> Option<alloc::vec::Vec<u8>> {
     let end = p.checked_add(len)?;
-    if end > bytes.len() { return None; }
+    if end > bytes.len() {
+        return None;
+    }
     let v = bytes[*p..end].to_vec();
     *p = end;
     Some(v)
@@ -435,9 +457,16 @@ impl ShieldedVoucher {
     pub fn signing_payload(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
             SHIELDED_VOUCHER_DOMAIN.len()
-                + 32 + 32 + 32 + 32 + 32
-                + 8 + self.envelope.ciphertext.len()
-                + 1 + 8 + self.proof.bytes.len(),
+                + 32
+                + 32
+                + 32
+                + 32
+                + 32
+                + 8
+                + self.envelope.ciphertext.len()
+                + 1
+                + 8
+                + self.proof.bytes.len(),
         );
         out.extend_from_slice(SHIELDED_VOUCHER_DOMAIN);
         out.extend_from_slice(&self.amount_commit.0);
@@ -494,9 +523,10 @@ impl ShieldedVoucher {
     ) -> Result<(), VoucherError> {
         self.verify_signature(issuer_clerk_key)?;
         if let Some(expected) = expected_root_before
-            && self.state_root_before != expected {
-                return Err(VoucherError::StateRootMismatch);
-            }
+            && self.state_root_before != expected
+        {
+            return Err(VoucherError::StateRootMismatch);
+        }
         Ok(())
     }
 
@@ -616,7 +646,9 @@ impl ShieldedVoucher {
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut p = 0;
-        if !read_match(bytes, &mut p, SHIELDED_VOUCHER_DOMAIN) { return None; }
+        if !read_match(bytes, &mut p, SHIELDED_VOUCHER_DOMAIN) {
+            return None;
+        }
         let amount = read_array_32(bytes, &mut p)?;
         let note_commit = read_array_32(bytes, &mut p)?;
         let ephemeral = read_array_32(bytes, &mut p)?;
@@ -629,14 +661,22 @@ impl ShieldedVoucher {
         let proof_bytes = read_vec(bytes, &mut p, proof_len)?;
         let r = read_array_32(bytes, &mut p)?;
         let s = read_array_32(bytes, &mut p)?;
-        if p != bytes.len() { return None; }
+        if p != bytes.len() {
+            return None;
+        }
         Some(Self {
             amount_commit: Amount(amount),
             note_commit: Amount(note_commit),
-            envelope: EncryptedNoteEnvelope { ephemeral_pub: AuthKey(ephemeral), ciphertext: ct },
+            envelope: EncryptedNoteEnvelope {
+                ephemeral_pub: AuthKey(ephemeral),
+                ciphertext: ct,
+            },
             state_root_before: root_before,
             state_root_after: root_after,
-            proof: crate::proof::Proof { mode, bytes: proof_bytes },
+            proof: crate::proof::Proof {
+                mode,
+                bytes: proof_bytes,
+            },
             signature: Signature { r, s },
         })
     }
@@ -685,10 +725,24 @@ mod tests {
         let jid = JournalId::ZERO;
         let tid = TransferId::ZERO;
         let debit = Entry::debit(
-            EntryId::ZERO, tid, jid, AccountId::ZERO, Layer::Settled, debit_amt, 0, 0,
+            EntryId::ZERO,
+            tid,
+            jid,
+            AccountId::ZERO,
+            Layer::Settled,
+            debit_amt,
+            0,
+            0,
         );
         let credit = Entry::credit(
-            EntryId([1u8; 16]), tid, jid, AccountId([2u8; 16]), Layer::Settled, credit_amt, 0, 0,
+            EntryId([1u8; 16]),
+            tid,
+            jid,
+            AccountId([2u8; 16]),
+            Layer::Settled,
+            credit_amt,
+            0,
+            0,
         );
         let mut t = Transfer::draft(tid, jid, alloc::vec![debit, credit]);
         t.external_id = external_id;
@@ -703,7 +757,11 @@ mod tests {
         let v = voucher_with(Amount([0x33; 32]));
         let expected = crate::crypto::blake2b_256(
             b"clerk-bridge/voucher-redemption/v1",
-            &[&v.amount_commit.0, &v.state_root_before, &v.state_root_after],
+            &[
+                &v.amount_commit.0,
+                &v.state_root_before,
+                &v.state_root_after,
+            ],
         );
         assert_eq!(v.redemption_key(), expected);
         // Deterministic + survives a wire round-trip (binds only the triple).
@@ -781,9 +839,25 @@ mod tests {
         // 3. not exactly 1 debit + 1 credit (two debits).
         let jid = JournalId::ZERO;
         let tid = TransferId::ZERO;
-        let d1 = Entry::debit(EntryId::ZERO, tid, jid, AccountId::ZERO, Layer::Settled, amt, 0, 0);
+        let d1 = Entry::debit(
+            EntryId::ZERO,
+            tid,
+            jid,
+            AccountId::ZERO,
+            Layer::Settled,
+            amt,
+            0,
+            0,
+        );
         let d2 = Entry::debit(
-            EntryId([1u8; 16]), tid, jid, AccountId([2u8; 16]), Layer::Settled, amt, 0, 0,
+            EntryId([1u8; 16]),
+            tid,
+            jid,
+            AccountId([2u8; 16]),
+            Layer::Settled,
+            amt,
+            0,
+            0,
         );
         let mut t2 = Transfer::draft(tid, jid, alloc::vec![d1, d2]);
         t2.external_id = Some(eid);
@@ -836,9 +910,15 @@ mod tests {
             }
         }
         // verify(.., None) is the signature-only path the bridge uses.
-        assert_eq!(v.verify(&issuer.public, None), v.verify_signature(&issuer.public));
+        assert_eq!(
+            v.verify(&issuer.public, None),
+            v.verify_signature(&issuer.public)
+        );
         assert_eq!(v.verify(&issuer.public, None), Ok(()));
-        assert_eq!(v.verify(&other.public, None), Err(VoucherError::BadSignature));
+        assert_eq!(
+            v.verify(&other.public, None),
+            Err(VoucherError::BadSignature)
+        );
     }
 
     #[test]
@@ -850,7 +930,10 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            crate::proof::Proof { mode: crate::proof::Mode::Signature, bytes: alloc::vec![9; 16] },
+            crate::proof::Proof {
+                mode: crate::proof::Mode::Signature,
+                bytes: alloc::vec![9; 16],
+            },
             &issuer.secret,
         );
         assert_eq!(v.verify_signature(&issuer.public), Ok(()));
@@ -869,7 +952,10 @@ mod tests {
             crate::proof::Proof::default(),
             &issuer.secret,
         );
-        assert_eq!(v.verify_signature(&other.public), Err(VoucherError::BadSignature));
+        assert_eq!(
+            v.verify_signature(&other.public),
+            Err(VoucherError::BadSignature)
+        );
     }
 
     #[test]
@@ -904,7 +990,10 @@ mod tests {
             dummy_envelope(),
             [1u8; 32],
             [2u8; 32],
-            crate::proof::Proof { mode: crate::proof::Mode::Signature, bytes: alloc::vec![9; 16] },
+            crate::proof::Proof {
+                mode: crate::proof::Mode::Signature,
+                bytes: alloc::vec![9; 16],
+            },
             &issuer.secret,
         );
         let bytes = v.to_bytes();
@@ -962,7 +1051,10 @@ mod tests {
         );
         // Mutate the amount commit; signature must no longer verify.
         v.amount_commit = Amount::commit(101, &Blinding::random(&mut rand_core::OsRng));
-        assert_eq!(v.verify_signature(&issuer.public), Err(VoucherError::BadSignature));
+        assert_eq!(
+            v.verify_signature(&issuer.public),
+            Err(VoucherError::BadSignature)
+        );
     }
 
     #[cfg(feature = "notes")]
@@ -971,9 +1063,10 @@ mod tests {
         use crate::notes::Note;
         use crate::viewing_keys::{EncryptedNoteEnvelope, IncomingViewingKey, SpendKey};
 
-        fn build_for_recipient(recipient_ivk_pk: &AuthKey, issuer: &Keypair)
-            -> (ShieldedVoucher, Note, Blinding)
-        {
+        fn build_for_recipient(
+            recipient_ivk_pk: &AuthKey,
+            issuer: &Keypair,
+        ) -> (ShieldedVoucher, Note, Blinding) {
             // Construct a Note + matching ShieldedVoucher whose
             // envelope is sealed to `recipient_ivk_pk`.
             let owner_kp = Keypair::generate();
@@ -998,7 +1091,8 @@ mod tests {
                 &note.rho,
                 &transfer_blinding,
                 recipient_ivk_pk,
-            ).expect("seal");
+            )
+            .expect("seal");
             let amount_commit = Amount::commit(note.value, &transfer_blinding);
             let v = ShieldedVoucher::sign(
                 amount_commit,
@@ -1042,7 +1136,11 @@ mod tests {
             let stranger1 = SpendKey::generate().incoming_viewing_key();
             let stranger2 = SpendKey::generate().incoming_viewing_key();
             assert!(matches!(
-                v.scan(&issuer.public, alloc::vec![&stranger1, &stranger2].into_iter(), None),
+                v.scan(
+                    &issuer.public,
+                    alloc::vec![&stranger1, &stranger2].into_iter(),
+                    None
+                ),
                 Err(VoucherError::PublicInputMismatch)
             ));
         }
@@ -1067,7 +1165,11 @@ mod tests {
             let (v, _, _) = build_for_recipient(&target.incoming_viewing_key().public(), &issuer);
             let ivk = target.incoming_viewing_key();
             assert!(matches!(
-                v.scan(&issuer.public, alloc::vec![&ivk].into_iter(), Some([9u8; 32])),
+                v.scan(
+                    &issuer.public,
+                    alloc::vec![&ivk].into_iter(),
+                    Some([9u8; 32])
+                ),
                 Err(VoucherError::StateRootMismatch)
             ));
         }

@@ -11,7 +11,15 @@ use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
 use cipher_clerk::state::PendingStatus;
 
-fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account, Keypair) {
+fn opened_pair() -> (
+    MemLedger,
+    MemOracle,
+    JournalId,
+    Account,
+    Keypair,
+    Account,
+    Keypair,
+) {
     let mut ledger = MemLedger::new();
     let mut oracle = MemOracle::new();
     let registrar = Keypair::generate();
@@ -22,10 +30,16 @@ fn opened_pair() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account,
     let bob = Account::liability(journal, bob_kp.public, 840, 200);
     let r = cipher_clerk::apply_account_creations(
         &mut ledger,
-        &[CreateAccount::signed(alice.clone(), &registrar.secret),
-          CreateAccount::signed(bob.clone(), &registrar.secret)],
-        &mut oracle, 500_000);
-    for s in &r { assert_eq!(s.status, EventStatus::Created); }
+        &[
+            CreateAccount::signed(alice.clone(), &registrar.secret),
+            CreateAccount::signed(bob.clone(), &registrar.secret),
+        ],
+        &mut oracle,
+        500_000,
+    );
+    for s in &r {
+        assert_eq!(s.status, EventStatus::Created);
+    }
     (ledger, oracle, journal, alice, alice_kp, bob, bob_kp)
 }
 
@@ -36,7 +50,7 @@ fn pending_then_post_moves_balance_to_settled() {
     let amount = oracle.commit(100);
     let pending = Transfer::builder(journal)
         .debit(&alice, Layer::Pending, amount)
-        .credit(&bob,  Layer::Pending, amount)
+        .credit(&bob, Layer::Pending, amount)
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
@@ -45,8 +59,14 @@ fn pending_then_post_moves_balance_to_settled() {
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Balance is on Pending, not Settled.
-    assert_ne!(ledger.accounts[&alice.id.0].balance(Layer::Pending).dr, Amount::ZERO);
-    assert_eq!(ledger.accounts[&alice.id.0].balance(Layer::Settled).dr, Amount::ZERO);
+    assert_ne!(
+        ledger.accounts[&alice.id.0].balance(Layer::Pending).dr,
+        Amount::ZERO
+    );
+    assert_eq!(
+        ledger.accounts[&alice.id.0].balance(Layer::Settled).dr,
+        Amount::ZERO
+    );
 
     // Post the pending. Posting transfer has no entries; just pending_id + flag.
     let post = Transfer::draft(TransferId::random(), journal, vec![])
@@ -57,11 +77,20 @@ fn pending_then_post_moves_balance_to_settled() {
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
 
     // Pending released, Settled now holds the value.
-    assert_eq!(ledger.accounts[&alice.id.0].balance(Layer::Pending).dr, Amount::ZERO);
-    assert_ne!(ledger.accounts[&alice.id.0].balance(Layer::Settled).dr, Amount::ZERO);
+    assert_eq!(
+        ledger.accounts[&alice.id.0].balance(Layer::Pending).dr,
+        Amount::ZERO
+    );
+    assert_ne!(
+        ledger.accounts[&alice.id.0].balance(Layer::Settled).dr,
+        Amount::ZERO
+    );
 
     // Pending status is Posted.
-    assert_eq!(ledger.pending_statuses[&pending_id.0], PendingStatus::Posted);
+    assert_eq!(
+        ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Posted
+    );
 }
 
 #[test]
@@ -71,7 +100,7 @@ fn pending_then_void_releases_without_settling() {
     let amount = oracle.commit(100);
     let pending = Transfer::builder(journal)
         .debit(&alice, Layer::Pending, amount)
-        .credit(&bob,  Layer::Pending, amount)
+        .credit(&bob, Layer::Pending, amount)
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
@@ -87,9 +116,18 @@ fn pending_then_void_releases_without_settling() {
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Both Pending and Settled are zero again.
-    assert_eq!(ledger.accounts[&alice.id.0].balance(Layer::Pending).dr, Amount::ZERO);
-    assert_eq!(ledger.accounts[&alice.id.0].balance(Layer::Settled).dr, Amount::ZERO);
-    assert_eq!(ledger.pending_statuses[&pending_id.0], PendingStatus::Voided);
+    assert_eq!(
+        ledger.accounts[&alice.id.0].balance(Layer::Pending).dr,
+        Amount::ZERO
+    );
+    assert_eq!(
+        ledger.accounts[&alice.id.0].balance(Layer::Settled).dr,
+        Amount::ZERO
+    );
+    assert_eq!(
+        ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Voided
+    );
 }
 
 #[test]
@@ -98,7 +136,7 @@ fn cannot_double_finalize() {
     let amount = oracle.commit(100);
     let pending = Transfer::builder(journal)
         .debit(&alice, Layer::Pending, amount)
-        .credit(&bob,  Layer::Pending, amount)
+        .credit(&bob, Layer::Pending, amount)
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let pending_id = pending.id;
@@ -136,7 +174,7 @@ fn pending_with_settled_layer_entry_is_rejected() {
     // PENDING flag but entries on Settled — kernel must reject.
     let bad = Transfer::builder(journal)
         .debit(&alice, Layer::Settled, amount)
-        .credit(&bob,  Layer::Settled, amount)
+        .credit(&bob, Layer::Settled, amount)
         .flags(TransferFlags::PENDING)
         .signed_with(&[(&alice, &alice_kp.secret)]);
     let r = cipher_clerk::apply_batch(&mut ledger, &[bad], &mut oracle, 1_000_000);
@@ -147,7 +185,7 @@ fn pending_with_settled_layer_entry_is_rejected() {
 fn finalize_unknown_pending_is_rejected() {
     let (mut ledger, mut oracle, journal, _alice, alice_kp, _bob, _bob_kp) = opened_pair();
     let post = Transfer::draft(TransferId::random(), journal, vec![])
-        .finalizing(TransferId::random())  // nonexistent
+        .finalizing(TransferId::random()) // nonexistent
         .with_flags(TransferFlags::POST_PENDING_TRANSFER)
         .signed_by(&[&alice_kp.secret]);
     let r = cipher_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 1_000_000);

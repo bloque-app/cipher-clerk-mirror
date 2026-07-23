@@ -35,9 +35,7 @@ pub mod compact;
 #[cfg(feature = "voucher")]
 pub mod voucher;
 
-pub use compact::{
-    CompactClueKey, CompactDetectionKey, CompactSecretKey, COMPACT_CLUE_KEY_BYTES,
-};
+pub use compact::{COMPACT_CLUE_KEY_BYTES, CompactClueKey, CompactDetectionKey, CompactSecretKey};
 
 use alloc::vec::Vec;
 
@@ -145,10 +143,7 @@ impl RootKey {
         let mut scalars = [Scalar::ZERO; MAX_PRECISION];
         for (i, s) in scalars.iter_mut().enumerate() {
             let idx = (i as u8).to_le_bytes();
-            let wide = blake2b_512(
-                b"cipher-clerk/fmd/root-derive/v1",
-                &[seed, &idx],
-            );
+            let wide = blake2b_512(b"cipher-clerk/fmd/root-derive/v1", &[seed, &idx]);
             *s = Scalar::from_bytes_mod_order_wide(&wide);
         }
         Self {

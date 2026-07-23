@@ -12,11 +12,13 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{
+    Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, pedersen_h, sign,
+};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -32,7 +34,9 @@ struct MemState {
 }
 
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -87,40 +91,78 @@ impl Oracle for TestOracle {
             .get(&c.0)
             .copied()
             .expect("oracle asked for missing opening");
-        Reveal { value, blinding: Blinding(blinding.to_bytes()) }
+        Reveal {
+            value,
+            blinding: Blinding(blinding.to_bytes()),
+        }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
 fn rand_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
     Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn keypair() -> (SecretKey, AuthKey) {
     let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
-fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
+fn make_account(
+    journal: JournalId,
+    pk: AuthKey,
+    normal: Direction,
+    flags: AccountFlags,
+) -> Account {
     Account {
-        id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
-        ledger: 840, code: 100, flags, normal_balance: normal,
-        balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        id: AccountId(rand_id_16()),
+        journal_id: journal,
+        auth_key: pk,
+        ledger: 840,
+        code: 100,
+        flags,
+        normal_balance: normal,
+        balances: [BalancePair::ZERO; Layer::COUNT],
+        timestamp: 0,
         user_data: [0u8; 32],
     }
 }
-fn make_entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Amount) -> Entry {
+fn make_entry(
+    tid: TransferId,
+    journal: JournalId,
+    account: AccountId,
+    dir: Direction,
+    amount: Amount,
+) -> Entry {
     Entry {
-        id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
-        account_id: account, direction: dir, layer: Layer::Settled,
-        amount, ledger: 840, code: 100, timestamp: 0,
+        id: EntryId(rand_id_16()),
+        transfer_id: tid,
+        journal_id: journal,
+        account_id: account,
+        direction: dir,
+        layer: Layer::Settled,
+        amount,
+        ledger: 840,
+        code: 100,
+        timestamp: 0,
     }
 }
 
@@ -143,11 +185,17 @@ fn build_transfer(
         make_entry(tid, journal, credit_acct, Direction::Credit, c),
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags, timestamp: 0,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags,
+        timestamp: 0,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t);
@@ -167,10 +215,36 @@ fn successful_chain_commits_all_events() {
     state.accounts.insert(bob.id.0, bob.clone());
 
     let mut w = TestOracle::default();
-    let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t3 = build_transfer(journal, alice.id, bob.id, 30, &alice_sk, TransferFlags::NONE, &mut w);
-    let t1_id = t1.id; let t2_id = t2.id; let t3_id = t3.id;
+    let t1 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t2 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        20,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t3 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        30,
+        &alice_sk,
+        TransferFlags::NONE,
+        &mut w,
+    );
+    let t1_id = t1.id;
+    let t2_id = t2.id;
+    let t3_id = t3.id;
 
     let results = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
     assert_eq!(results.len(), 3);
@@ -198,10 +272,36 @@ fn failing_chain_rolls_back_all_events() {
 
     let mut w = TestOracle::default();
     // First two events are valid; third has a bad signature.
-    let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t3 = build_transfer(journal, alice.id, bob.id, 30, &attacker_sk, TransferFlags::NONE, &mut w);
-    let t1_id = t1.id; let t2_id = t2.id; let t3_id = t3.id;
+    let t1 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t2 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        20,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t3 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        30,
+        &attacker_sk,
+        TransferFlags::NONE,
+        &mut w,
+    );
+    let t1_id = t1.id;
+    let t2_id = t2.id;
+    let t3_id = t3.id;
 
     let results = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut w, 1_000_000);
     assert_eq!(results[0].status, EventStatus::LinkedEventFailed);
@@ -214,7 +314,10 @@ fn failing_chain_rolls_back_all_events() {
 
     // Alice's balance must be unchanged (still zero).
     let alice_after = state.accounts.get(&alice.id.0).unwrap();
-    assert_eq!(alice_after.balances[Layer::Settled as usize].dr, Amount::ZERO);
+    assert_eq!(
+        alice_after.balances[Layer::Settled as usize].dr,
+        Amount::ZERO
+    );
 }
 
 #[test]
@@ -230,9 +333,26 @@ fn open_chain_yields_chain_open_status() {
 
     let mut w = TestOracle::default();
     // Two LINKED events with no terminator -> open chain.
-    let t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::LINKED, &mut w);
-    let t1_id = t1.id; let t2_id = t2.id;
+    let t1 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t2 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        20,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let t1_id = t1.id;
+    let t2_id = t2.id;
 
     let results = cipher_clerk::apply_batch(&mut state, &[t1, t2], &mut w, 1_000_000);
     assert_eq!(results.len(), 2);
@@ -254,8 +374,24 @@ fn external_id_collision_within_chain_fails_chain() {
     state.accounts.insert(bob.id.0, bob.clone());
 
     let mut w = TestOracle::default();
-    let mut t1 = build_transfer(journal, alice.id, bob.id, 10, &alice_sk, TransferFlags::LINKED, &mut w);
-    let mut t2 = build_transfer(journal, alice.id, bob.id, 20, &alice_sk, TransferFlags::NONE, &mut w);
+    let mut t1 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::LINKED,
+        &mut w,
+    );
+    let mut t2 = build_transfer(
+        journal,
+        alice.id,
+        bob.id,
+        20,
+        &alice_sk,
+        TransferFlags::NONE,
+        &mut w,
+    );
     let shared_eid = ExternalId([42u8; 32]);
     t1.external_id = Some(shared_eid);
     t2.external_id = Some(shared_eid);

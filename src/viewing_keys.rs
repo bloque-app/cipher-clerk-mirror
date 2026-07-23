@@ -51,7 +51,7 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar;
 
-use crate::crypto::{blake2b_256, blake2b_512, AuthKey, Blinding};
+use crate::crypto::{AuthKey, Blinding, blake2b_256, blake2b_512};
 
 /// Domain-separation tag for the sealed-envelope sub-protocol.
 /// **v2** swapped the underlying AEAD from blake2b counter-mode to
@@ -91,12 +91,16 @@ impl SpendKey {
         use rand_core::RngCore;
         let mut buf = [0u8; 64];
         rand_core::OsRng.fill_bytes(&mut buf);
-        Self { scalar: Scalar::from_bytes_mod_order_wide(&buf) }
+        Self {
+            scalar: Scalar::from_bytes_mod_order_wide(&buf),
+        }
     }
 
     /// Build from canonical 32 bytes; returns `None` if non-canonical.
     pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
-        Scalar::from_canonical_bytes(b).into_option().map(|scalar| Self { scalar })
+        Scalar::from_canonical_bytes(b)
+            .into_option()
+            .map(|scalar| Self { scalar })
     }
 
     /// Derive the outgoing viewing key — a 32-byte symmetric secret.
@@ -111,7 +115,9 @@ impl SpendKey {
     /// encrypt to.
     pub fn incoming_viewing_key(&self) -> IncomingViewingKey {
         let bytes = blake2b_512(IVK_DOMAIN, &[&self.scalar.to_bytes()]);
-        IncomingViewingKey { scalar: Scalar::from_bytes_mod_order_wide(&bytes) }
+        IncomingViewingKey {
+            scalar: Scalar::from_bytes_mod_order_wide(&bytes),
+        }
     }
 
     /// Derive the full (incoming + outgoing) viewing key. Audit-grade.
@@ -300,7 +306,10 @@ impl EncryptedEnvelope {
         payload[8..].copy_from_slice(&blinding.0);
 
         let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
-        Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
+        Some(Self {
+            ephemeral_pub: AuthKey(e_pk),
+            ciphertext,
+        })
     }
 
     /// Open with the matching viewing secret, recovering
@@ -316,7 +325,9 @@ impl EncryptedEnvelope {
         let shared = (ivk.scalar * e_pk_point).compress().to_bytes();
 
         let plaintext_buf = aead_open(&shared, &self.ephemeral_pub.0, &self.ciphertext)?;
-        if plaintext_buf.len() != PAYLOAD_LEN { return None; }
+        if plaintext_buf.len() != PAYLOAD_LEN {
+            return None;
+        }
         let mut value_bytes = [0u8; 8];
         value_bytes.copy_from_slice(&plaintext_buf[..8]);
         let value = u64::from_le_bytes(value_bytes);
@@ -397,15 +408,24 @@ impl EncryptedNoteEnvelope {
 
         let mut payload = [0u8; NOTE_PAYLOAD_LEN];
         let mut p = 0;
-        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes()); p += 4;
-        payload[p..p + 8].copy_from_slice(&value.to_le_bytes()); p += 8;
-        payload[p..p + 32].copy_from_slice(&owner.0); p += 32;
-        payload[p..p + 32].copy_from_slice(&note_blinding.0); p += 32;
-        payload[p..p + 32].copy_from_slice(rho); p += 32;
-        payload[p..p + 32].copy_from_slice(&transfer_blinding.0); let _ = p;
+        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes());
+        p += 4;
+        payload[p..p + 8].copy_from_slice(&value.to_le_bytes());
+        p += 8;
+        payload[p..p + 32].copy_from_slice(&owner.0);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(&note_blinding.0);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(rho);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(&transfer_blinding.0);
+        let _ = p;
 
         let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
-        Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
+        Some(Self {
+            ephemeral_pub: AuthKey(e_pk),
+            ciphertext,
+        })
     }
 
     /// Seal a note to a stealth [`crate::stealth::Address`].
@@ -449,15 +469,24 @@ impl EncryptedNoteEnvelope {
 
         let mut payload = [0u8; NOTE_PAYLOAD_LEN];
         let mut p = 0;
-        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes()); p += 4;
-        payload[p..p + 8].copy_from_slice(&value.to_le_bytes()); p += 8;
-        payload[p..p + 32].copy_from_slice(&owner.0); p += 32;
-        payload[p..p + 32].copy_from_slice(&note_blinding.0); p += 32;
-        payload[p..p + 32].copy_from_slice(rho); p += 32;
-        payload[p..p + 32].copy_from_slice(&transfer_blinding.0); let _ = p;
+        payload[p..p + 4].copy_from_slice(&asset_tag.to_le_bytes());
+        p += 4;
+        payload[p..p + 8].copy_from_slice(&value.to_le_bytes());
+        p += 8;
+        payload[p..p + 32].copy_from_slice(&owner.0);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(&note_blinding.0);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(rho);
+        p += 32;
+        payload[p..p + 32].copy_from_slice(&transfer_blinding.0);
+        let _ = p;
 
         let ciphertext = aead_seal(&shared, &e_pk, &payload)?;
-        Some(Self { ephemeral_pub: AuthKey(e_pk), ciphertext })
+        Some(Self {
+            ephemeral_pub: AuthKey(e_pk),
+            ciphertext,
+        })
     }
 
     /// Open with the matching viewing secret. Returns the unpacked
@@ -475,26 +504,40 @@ impl EncryptedNoteEnvelope {
             .decompress()?;
         let shared = (ivk.scalar * e_pk_point).compress().to_bytes();
         let plaintext = aead_open(&shared, &self.ephemeral_pub.0, &self.ciphertext)?;
-        if plaintext.len() != NOTE_PAYLOAD_LEN { return None; }
+        if plaintext.len() != NOTE_PAYLOAD_LEN {
+            return None;
+        }
 
         let mut p = 0;
         let mut at = [0u8; 4];
-        at.copy_from_slice(&plaintext[p..p + 4]); p += 4;
+        at.copy_from_slice(&plaintext[p..p + 4]);
+        p += 4;
         let asset_tag = u32::from_le_bytes(at);
         let mut vb = [0u8; 8];
-        vb.copy_from_slice(&plaintext[p..p + 8]); p += 8;
+        vb.copy_from_slice(&plaintext[p..p + 8]);
+        p += 8;
         let value = u64::from_le_bytes(vb);
         let mut owner = [0u8; 32];
-        owner.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        owner.copy_from_slice(&plaintext[p..p + 32]);
+        p += 32;
         let mut nb = [0u8; 32];
-        nb.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        nb.copy_from_slice(&plaintext[p..p + 32]);
+        p += 32;
         let mut rho = [0u8; 32];
-        rho.copy_from_slice(&plaintext[p..p + 32]); p += 32;
+        rho.copy_from_slice(&plaintext[p..p + 32]);
+        p += 32;
         let mut tb = [0u8; 32];
         tb.copy_from_slice(&plaintext[p..p + 32]);
         let note_blinding = Blinding::from_bytes(nb)?;
         let transfer_blinding = Blinding::from_bytes(tb)?;
-        Some((asset_tag, value, AuthKey(owner), note_blinding, rho, transfer_blinding))
+        Some((
+            asset_tag,
+            value,
+            AuthKey(owner),
+            note_blinding,
+            rho,
+            transfer_blinding,
+        ))
     }
 }
 
@@ -519,9 +562,9 @@ mod tests {
         assert_eq!(ivk1.scalar, ivk2.scalar);
         let ovk1 = sk.outgoing_viewing_key();
         let ovk2 = sk.outgoing_viewing_key();
-        assert_eq!(ovk1.0 .0, ovk2.0 .0);
+        assert_eq!(ovk1.0.0, ovk2.0.0);
         // ivk-derived bytes and ovk bytes are distinct.
-        assert_ne!(ivk1.scalar.to_bytes(), ovk1.0 .0);
+        assert_ne!(ivk1.scalar.to_bytes(), ovk1.0.0);
     }
 
     #[test]
@@ -702,20 +745,29 @@ mod tests {
         let sk_b = SpendKey::generate();
         let prec = Precision::new(8).unwrap();
         let dk_b = sk_b.fmd_root_key().detection_key(prec);
-        let flag_a = sk_a.fmd_root_key().clue_key().flag(prec, &mut rand_core::OsRng);
+        let flag_a = sk_a
+            .fmd_root_key()
+            .clue_key()
+            .flag(prec, &mut rand_core::OsRng);
         // sk_b's detection key tests sk_a's flag — should mostly
         // reject. Single-trial test is flaky at 0.4%; just confirm
         // it doesn't deterministically pass.
         let mut accepts = 0;
         for _ in 0..50 {
-            let f = sk_a.fmd_root_key().clue_key().flag(prec, &mut rand_core::OsRng);
+            let f = sk_a
+                .fmd_root_key()
+                .clue_key()
+                .flag(prec, &mut rand_core::OsRng);
             if dk_b.test(&f) {
                 accepts += 1;
             }
         }
         let _ = flag_a;
         // Expected ~0.2 accepts; allow up to 5.
-        assert!(accepts <= 5, "{accepts}/50 cross-account flags wrongly accepted");
+        assert!(
+            accepts <= 5,
+            "{accepts}/50 cross-account flags wrongly accepted"
+        );
     }
 
     #[cfg(all(feature = "voucher", feature = "notes"))]

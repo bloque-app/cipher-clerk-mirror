@@ -97,7 +97,7 @@ pub enum ProofError {
 #[cfg(feature = "signing")]
 pub mod signature {
     use super::{Mode, Proof, ProofError};
-    use crate::crypto::{verify_signature, AuthKey, SecretKey, Signature};
+    use crate::crypto::{AuthKey, SecretKey, Signature, verify_signature};
     use alloc::vec::Vec;
 
     /// Sign `public_bytes` with `signer`. Returns a [`Mode::Signature`]
@@ -115,11 +115,7 @@ pub mod signature {
 
     /// Verify a [`Mode::Signature`] proof against `public_bytes` and
     /// the issuer's pubkey.
-    pub fn verify(
-        public_bytes: &[u8],
-        issuer: &AuthKey,
-        proof: &Proof,
-    ) -> Result<(), ProofError> {
+    pub fn verify(public_bytes: &[u8], issuer: &AuthKey, proof: &Proof) -> Result<(), ProofError> {
         if proof.mode != Mode::Signature {
             return Err(ProofError::WrongMode);
         }

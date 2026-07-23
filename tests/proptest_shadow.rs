@@ -22,11 +22,13 @@ use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{
+    Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, pedersen_h, sign,
+};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -43,15 +45,21 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
     fn get_transfer(&self, id: &TransferId, _w: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
     fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
@@ -79,7 +87,9 @@ impl LedgerState for MemState {
 }
 
 #[derive(Default)]
-struct TestOracle { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
+struct TestOracle {
+    openings: BTreeMap<[u8; 32], (u64, DalekScalar)>,
+}
 impl TestOracle {
     fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
@@ -89,13 +99,26 @@ impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         // Return a structurally-bogus opening when missing, so the kernel
         // treats it as an inconsistent witness rather than panicking.
-        let (value, b) = self.openings.get(&c.0).copied().unwrap_or((u64::MAX, DalekScalar::ZERO));
-        Reveal { value, blinding: Blinding(b.to_bytes()) }
+        let (value, b) = self
+            .openings
+            .get(&c.0)
+            .copied()
+            .unwrap_or((u64::MAX, DalekScalar::ZERO));
+        Reveal {
+            value,
+            blinding: Blinding(b.to_bytes()),
+        }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
 // ----- shadow / plaintext spec -----
@@ -145,18 +168,29 @@ struct PlainTransfer {
 /// Apply a proposed transfer against the shadow. Returns the EventStatus
 /// the spec believes the kernel should produce.
 fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
-    if t.id.is_zero() { return EventStatus::IdMustNotBeZero; }
-    if t.journal_id.is_zero() { return EventStatus::JournalIdMustNotBeZero; }
-    if t.entries.is_empty() { return EventStatus::EntriesMustNotBeEmpty; }
+    if t.id.is_zero() {
+        return EventStatus::IdMustNotBeZero;
+    }
+    if t.journal_id.is_zero() {
+        return EventStatus::JournalIdMustNotBeZero;
+    }
+    if t.entries.is_empty() {
+        return EventStatus::EntriesMustNotBeEmpty;
+    }
 
     if let Some(eid) = t.external_id
-        && shadow.external_ids.contains(&eid.0) {
-            return EventStatus::ExternalIdAlreadyUsed;
-        }
+        && shadow.external_ids.contains(&eid.0)
+    {
+        return EventStatus::ExternalIdAlreadyUsed;
+    }
 
     if let Some(orig) = t.void_of {
-        if !shadow.transfers.contains(&orig.0) { return EventStatus::TransferNotFound; }
-        if shadow.voided.contains(&orig.0) { return EventStatus::TransferAlreadyVoided; }
+        if !shadow.transfers.contains(&orig.0) {
+            return EventStatus::TransferNotFound;
+        }
+        if shadow.voided.contains(&orig.0) {
+            return EventStatus::TransferAlreadyVoided;
+        }
         // (Mirror check is enforced by the harness at construction time
         // when we generate void transfers; we don't randomize voids here.)
     }
@@ -164,20 +198,26 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
     // Per-(ledger, layer) zero-sum on plaintext values.
     let mut groups: BTreeMap<(u32, u8), (u128, u128)> = BTreeMap::new();
     for e in &t.entries {
-        let g = groups.entry((e.ledger, e.layer.as_index() as u8)).or_insert((0, 0));
+        let g = groups
+            .entry((e.ledger, e.layer.as_index() as u8))
+            .or_insert((0, 0));
         match e.direction {
             Direction::Debit => g.0 = g.0.saturating_add(e.value as u128),
             Direction::Credit => g.1 = g.1.saturating_add(e.value as u128),
         }
     }
     for (d, c) in groups.values() {
-        if d != c { return EventStatus::UnbalancedTransfer; }
+        if d != c {
+            return EventStatus::UnbalancedTransfer;
+        }
     }
 
     // Distinct accounts must exist + share journal + not be closed.
     let mut distinct: Vec<AccountId> = Vec::new();
     for e in &t.entries {
-        if !distinct.contains(&e.account_id) { distinct.push(e.account_id); }
+        if !distinct.contains(&e.account_id) {
+            distinct.push(e.account_id);
+        }
     }
     for id in &distinct {
         let acct = match shadow.accounts.get(&id.0) {
@@ -222,8 +262,13 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
             continue;
         }
         for li in 0..Layer::COUNT {
-            let touched = t.entries.iter().any(|e| e.account_id == *id && e.layer.as_index() == li);
-            if !touched { continue; }
+            let touched = t
+                .entries
+                .iter()
+                .any(|e| e.account_id == *id && e.layer.as_index() == li);
+            if !touched {
+                continue;
+            }
             let (dr, _, cr, _) = &a.balances[li];
             let neg = match a.normal_balance {
                 Direction::Debit => *cr > *dr,
@@ -254,8 +299,12 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
     }
 
     snapshot.transfers.insert(t.id.0);
-    if let Some(eid) = t.external_id { snapshot.external_ids.insert(eid.0); }
-    if let Some(o) = t.void_of { snapshot.voided.insert(o.0); }
+    if let Some(eid) = t.external_id {
+        snapshot.external_ids.insert(eid.0);
+    }
+    if let Some(o) = t.void_of {
+        snapshot.voided.insert(o.0);
+    }
 
     *shadow = snapshot;
     EventStatus::Created
@@ -264,32 +313,56 @@ fn shadow_apply(shadow: &mut Shadow, t: &PlainTransfer) -> EventStatus {
 // ----- helpers -----
 
 fn rand_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
     Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
-fn rand_id_32() -> [u8; 32] { let mut b = [0u8; 32]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
+fn rand_id_32() -> [u8; 32] {
+    let mut b = [0u8; 32];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn keypair() -> (SecretKey, AuthKey) {
     let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
 
-fn make_account(journal: JournalId, normal: Direction, flags: AccountFlags) -> (Account, ShadowAccount) {
+fn make_account(
+    journal: JournalId,
+    normal: Direction,
+    flags: AccountFlags,
+) -> (Account, ShadowAccount) {
     let (sk, pk) = keypair();
     let id = AccountId(rand_id_16());
     let real = Account {
-        id, journal_id: journal, auth_key: pk, ledger: 840, code: 100,
-        flags, normal_balance: normal,
-        balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        id,
+        journal_id: journal,
+        auth_key: pk,
+        ledger: 840,
+        code: 100,
+        flags,
+        normal_balance: normal,
+        balances: [BalancePair::ZERO; Layer::COUNT],
+        timestamp: 0,
         user_data: [0u8; 32],
     };
     let shadow = ShadowAccount {
-        id, journal_id: journal, ledger: 840,
-        spend_sk: sk, auth_key: pk, flags, normal_balance: normal,
+        id,
+        journal_id: journal,
+        ledger: 840,
+        spend_sk: sk,
+        auth_key: pk,
+        flags,
+        normal_balance: normal,
         balances: [
             (0, DalekScalar::ZERO, 0, DalekScalar::ZERO),
             (0, DalekScalar::ZERO, 0, DalekScalar::ZERO),
@@ -333,17 +406,30 @@ fn realize(
     if expected_status == EventStatus::Created {
         let mut distinct: Vec<AccountId> = Vec::new();
         for e in &t.entries {
-            if !distinct.contains(&e.account_id) { distinct.push(e.account_id); }
+            if !distinct.contains(&e.account_id) {
+                distinct.push(e.account_id);
+            }
         }
         for id in &distinct {
-            let real_acct = state.accounts.get(&id.0).expect("account loaded from real state");
+            let real_acct = state
+                .accounts
+                .get(&id.0)
+                .expect("account loaded from real state");
             let shadow_acct = &shadow.accounts[&id.0];
-            if !shadow_acct.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
+            if !shadow_acct
+                .flags
+                .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
+            {
                 continue;
             }
             for li in 0..Layer::COUNT {
-                let touched = t.entries.iter().any(|e| e.account_id == *id && e.layer.as_index() == li);
-                if !touched { continue; }
+                let touched = t
+                    .entries
+                    .iter()
+                    .any(|e| e.account_id == *id && e.layer.as_index() == li);
+                if !touched {
+                    continue;
+                }
                 // Compute the post-update dr/cr value + blinding for this
                 // (account, layer) slot, on the shadow's plaintext side.
                 let mut dr_v = shadow_acct.balances[li].0;
@@ -351,31 +437,54 @@ fn realize(
                 let mut cr_v = shadow_acct.balances[li].2;
                 let mut cr_b = shadow_acct.balances[li].3;
                 for e in &t.entries {
-                    if e.account_id != *id || e.layer.as_index() != li { continue; }
+                    if e.account_id != *id || e.layer.as_index() != li {
+                        continue;
+                    }
                     match e.direction {
-                        Direction::Debit  => { dr_v = dr_v.saturating_add(e.value as u128); dr_b += e.blinding; }
-                        Direction::Credit => { cr_v = cr_v.saturating_add(e.value as u128); cr_b += e.blinding; }
+                        Direction::Debit => {
+                            dr_v = dr_v.saturating_add(e.value as u128);
+                            dr_b += e.blinding;
+                        }
+                        Direction::Credit => {
+                            cr_v = cr_v.saturating_add(e.value as u128);
+                            cr_b += e.blinding;
+                        }
                     }
                 }
                 let (net_v, net_b, net_point) = match shadow_acct.normal_balance {
                     Direction::Debit => {
                         let v = dr_v.checked_sub(cr_v); // valid only when dr >= cr
                         let b = dr_b - cr_b;
-                        let p = compute_balance_point(&real_acct.balances[li].dr, &real_acct.balances[li].cr, &t.entries, *id, li, true);
+                        let p = compute_balance_point(
+                            &real_acct.balances[li].dr,
+                            &real_acct.balances[li].cr,
+                            &t.entries,
+                            *id,
+                            li,
+                            true,
+                        );
                         (v, b, p)
                     }
                     Direction::Credit => {
                         let v = cr_v.checked_sub(dr_v);
                         let b = cr_b - dr_b;
-                        let p = compute_balance_point(&real_acct.balances[li].dr, &real_acct.balances[li].cr, &t.entries, *id, li, false);
+                        let p = compute_balance_point(
+                            &real_acct.balances[li].dr,
+                            &real_acct.balances[li].cr,
+                            &t.entries,
+                            *id,
+                            li,
+                            false,
+                        );
                         (v, b, p)
                     }
                 };
                 if let Some(v) = net_v
-                    && v <= u64::MAX as u128 {
-                        witness.record(&Amount::from_point(&net_point), v as u64, net_b);
-                    }
-                    // else: too big for u64 → kernel will fail range check; no opening recorded.
+                    && v <= u64::MAX as u128
+                {
+                    witness.record(&Amount::from_point(&net_point), v as u64, net_b);
+                }
+                // else: too big for u64 → kernel will fail range check; no opening recorded.
                 // else: net is negative → no opening recorded; kernel will fail.
             }
         }
@@ -388,7 +497,8 @@ fn realize(
         tx_template_id: TxTemplateId(rand_id_16()),
         external_id: t.external_id,
         correlation_id: id_for_msg,
-        void_of: t.void_of, pending_id: None,
+        void_of: t.void_of,
+        pending_id: None,
         flags: t.flags,
         timestamp: 0,
         entries,
@@ -409,7 +519,9 @@ fn realize(
         let sk = &shadow.accounts[&id.0].spend_sk;
         sigs.push(sign(sk, &msg, &mut OsRng));
     }
-    if sigs.is_empty() { sigs.push(Signature::ZERO); }
+    if sigs.is_empty() {
+        sigs.push(Signature::ZERO);
+    }
     transfer.signatures = sigs;
     transfer
 }
@@ -427,7 +539,9 @@ fn compute_balance_point(
     let mut dr = old_dr.to_point().unwrap_or_else(RistrettoPoint::identity);
     let mut cr = old_cr.to_point().unwrap_or_else(RistrettoPoint::identity);
     for e in entries {
-        if e.account_id != account || e.layer.as_index() != layer_idx { continue; }
+        if e.account_id != account || e.layer.as_index() != layer_idx {
+            continue;
+        }
         let p = commit_to(e.value, &e.blinding).to_point().unwrap();
         match e.direction {
             Direction::Debit => dr += p,
@@ -455,11 +569,18 @@ fn proposal_strategy(num_accounts: usize) -> impl Strategy<Value = Proposal> {
         1u64..1_000_000,
         0u8..3,
         any::<bool>(),
-    ).prop_map(|(d, c, a, l, eid)| Proposal {
-        debit_idx: d, credit_idx: c, amount: a,
-        layer: match l { 0 => Layer::Settled, 1 => Layer::Pending, _ => Layer::Encumbrance },
-        use_external_id: eid,
-    })
+    )
+        .prop_map(|(d, c, a, l, eid)| Proposal {
+            debit_idx: d,
+            credit_idx: c,
+            amount: a,
+            layer: match l {
+                0 => Layer::Settled,
+                1 => Layer::Pending,
+                _ => Layer::Encumbrance,
+            },
+            use_external_id: eid,
+        })
 }
 
 fn build_plain(p: &Proposal, accounts: &[ShadowAccount]) -> PlainTransfer {
@@ -468,19 +589,31 @@ fn build_plain(p: &Proposal, accounts: &[ShadowAccount]) -> PlainTransfer {
     let r = rand_scalar();
     let entries = alloc::vec![
         PlainEntry {
-            account_id: dbt.id, direction: Direction::Debit, layer: p.layer,
-            ledger: dbt.ledger, value: p.amount, blinding: r,
+            account_id: dbt.id,
+            direction: Direction::Debit,
+            layer: p.layer,
+            ledger: dbt.ledger,
+            value: p.amount,
+            blinding: r,
         },
         PlainEntry {
-            account_id: cdt.id, direction: Direction::Credit, layer: p.layer,
-            ledger: cdt.ledger, value: p.amount, blinding: r,
+            account_id: cdt.id,
+            direction: Direction::Credit,
+            layer: p.layer,
+            ledger: cdt.ledger,
+            value: p.amount,
+            blinding: r,
         },
     ];
     PlainTransfer {
         id: TransferId(rand_id_16()),
         journal_id: dbt.journal_id,
         flags: TransferFlags::NONE,
-        external_id: if p.use_external_id { Some(ExternalId(rand_id_32())) } else { None },
+        external_id: if p.use_external_id {
+            Some(ExternalId(rand_id_32()))
+        } else {
+            None
+        },
         void_of: None,
         entries,
     }
@@ -558,21 +691,35 @@ fn determinism_same_batch_twice_produces_same_state() {
         // everything from a fixed scalar seed.
         let alice_sk = DalekScalar::from(42u64);
         let bob_sk = DalekScalar::from(43u64);
-        let alice_pk = AuthKey((&alice_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
+        let alice_pk = AuthKey(
+            (&alice_sk * RISTRETTO_BASEPOINT_TABLE)
+                .compress()
+                .to_bytes(),
+        );
         let bob_pk = AuthKey((&bob_sk * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes());
         let journal = JournalId([7u8; 16]);
         let alice = Account {
-            id: AccountId([1u8; 16]), journal_id: journal, auth_key: alice_pk,
-            ledger: 840, code: 100, flags: AccountFlags::NONE,
+            id: AccountId([1u8; 16]),
+            journal_id: journal,
+            auth_key: alice_pk,
+            ledger: 840,
+            code: 100,
+            flags: AccountFlags::NONE,
             normal_balance: Direction::Debit,
-            balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+            balances: [BalancePair::ZERO; Layer::COUNT],
+            timestamp: 0,
             user_data: [0u8; 32],
         };
         let bob = Account {
-            id: AccountId([2u8; 16]), journal_id: journal, auth_key: bob_pk,
-            ledger: 840, code: 100, flags: AccountFlags::NONE,
+            id: AccountId([2u8; 16]),
+            journal_id: journal,
+            auth_key: bob_pk,
+            ledger: 840,
+            code: 100,
+            flags: AccountFlags::NONE,
             normal_balance: Direction::Credit,
-            balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+            balances: [BalancePair::ZERO; Layer::COUNT],
+            timestamp: 0,
             user_data: [0u8; 32],
         };
         let mut state = MemState::default();
@@ -589,25 +736,45 @@ fn determinism_same_batch_twice_produces_same_state() {
         let tid = TransferId([5u8; 16]);
         let entries = alloc::vec![
             Entry {
-                id: EntryId([10u8; 16]), transfer_id: tid, journal_id: journal,
-                account_id: alice.id, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0,
+                id: EntryId([10u8; 16]),
+                transfer_id: tid,
+                journal_id: journal,
+                account_id: alice.id,
+                direction: Direction::Debit,
+                layer: Layer::Settled,
+                amount: c,
+                ledger: 840,
+                code: 100,
+                timestamp: 0,
             },
             Entry {
-                id: EntryId([11u8; 16]), transfer_id: tid, journal_id: journal,
-                account_id: bob.id, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0,
+                id: EntryId([11u8; 16]),
+                transfer_id: tid,
+                journal_id: journal,
+                account_id: bob.id,
+                direction: Direction::Credit,
+                layer: Layer::Settled,
+                amount: c,
+                ledger: 840,
+                code: 100,
+                timestamp: 0,
             },
         ];
         // For deterministic Schnorr we need a deterministic nonce. Our
         // sign uses OsRng, so for this test we'll bypass signing
         // and pre-build a signature against a known nonce.
         let mut t = Transfer {
-            id: tid, journal_id: journal,
+            id: tid,
+            journal_id: journal,
             tx_template_id: TxTemplateId([6u8; 16]),
-            external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-            flags: TransferFlags::NONE, timestamp: 0,
-            entries, signatures: alloc::vec![Signature::ZERO],
+            external_id: None,
+            correlation_id: tid,
+            void_of: None,
+            pending_id: None,
+            flags: TransferFlags::NONE,
+            timestamp: 0,
+            entries,
+            signatures: alloc::vec![Signature::ZERO],
             user_data: [0u8; 32],
         };
         // Build deterministic Schnorr signature for alice over signing msg.
@@ -620,7 +787,10 @@ fn determinism_same_batch_twice_produces_same_state() {
         );
         let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
         let s = k + e * alice_sk;
-        let sig = Signature { r: big_r.to_bytes(), s: s.to_bytes() };
+        let sig = Signature {
+            r: big_r.to_bytes(),
+            s: s.to_bytes(),
+        };
         t.signatures = alloc::vec![sig];
 
         let _ = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);

@@ -12,11 +12,13 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{
+    Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, pedersen_h, sign,
+};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -34,7 +36,9 @@ struct MemState {
 }
 
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -93,12 +97,21 @@ impl Oracle for TestOracle {
             .get(&c.0)
             .copied()
             .expect("oracle asked to open amount with no recorded value");
-        Reveal { value, blinding: Blinding(blinding.to_bytes()) }
+        Reveal {
+            value,
+            blinding: Blinding(blinding.to_bytes()),
+        }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
 // ----- helpers -----
@@ -141,7 +154,13 @@ fn account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFla
     }
 }
 
-fn entry(tid: TransferId, journal: JournalId, account: AccountId, dir: Direction, amount: Amount) -> Entry {
+fn entry(
+    tid: TransferId,
+    journal: JournalId,
+    account: AccountId,
+    dir: Direction,
+    amount: Amount,
+) -> Entry {
     Entry {
         id: EntryId(rand_id_16()),
         transfer_id: tid,
@@ -177,11 +196,17 @@ fn build_signed_transfer(
         entry(tid, journal, credit_acct, Direction::Credit, c_cr),
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t);
@@ -236,11 +261,17 @@ fn unbalanced_transfer_is_rejected() {
         entry(tid, journal, bob.id, Direction::Credit, c_cr),
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t);
@@ -296,11 +327,17 @@ fn lying_witness_opening_is_rejected() {
         entry(tid, journal, bob.id, Direction::Credit, c),
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t);
@@ -323,7 +360,8 @@ fn negative_balance_on_flagged_account_is_rejected() {
     let (alice_sk, alice_pk) = keypair();
     let (_, bob_pk) = keypair();
     let alice = account(
-        journal, alice_pk,
+        journal,
+        alice_pk,
         Direction::Credit,
         AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE,
     );
@@ -356,11 +394,17 @@ fn negative_balance_on_flagged_account_is_rejected() {
         entry(tid, journal, bob.id, Direction::Credit, c_cr),
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags: TransferFlags::NONE, timestamp: 0,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags: TransferFlags::NONE,
+        timestamp: 0,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let msg = signing_message_for(&t);
@@ -370,6 +414,7 @@ fn negative_balance_on_flagged_account_is_rejected() {
     assert_eq!(
         results[0].status,
         EventStatus::BalanceMustNotBeNegative,
-        "got {:?}", results[0].status
+        "got {:?}",
+        results[0].status
     );
 }

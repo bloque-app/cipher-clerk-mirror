@@ -71,20 +71,32 @@ fn main() {
 
     // Alice lives on clerk A; bob lives on clerk B.
     let (alice, alice_kp) = open_account(
-        &mut ledger_a, &mut oracle_a, journal_a, &clerk_a_kp,
-        AccountKind::Liability, usd,
+        &mut ledger_a,
+        &mut oracle_a,
+        journal_a,
+        &clerk_a_kp,
+        AccountKind::Liability,
+        usd,
     );
     let (bob, bob_kp) = open_account(
-        &mut ledger_b, &mut oracle_b, journal_b, &clerk_b_kp,
-        AccountKind::Liability, usd,
+        &mut ledger_b,
+        &mut oracle_b,
+        journal_b,
+        &clerk_b_kp,
+        AccountKind::Liability,
+        usd,
     );
     println!("Opened alice@A and bob@B.");
 
     // Each clerk needs an asset vault to fund accounts; alice gets
     // 1000 USD from clerk A's vault.
     let (vault_a, vault_a_kp) = open_account(
-        &mut ledger_a, &mut oracle_a, journal_a, &clerk_a_kp,
-        AccountKind::Asset, usd,
+        &mut ledger_a,
+        &mut oracle_a,
+        journal_a,
+        &clerk_a_kp,
+        AccountKind::Asset,
+        usd,
     );
     let fund = oracle_a.commit(1000);
     let fund_t = Transfer::builder(journal_a)
@@ -102,8 +114,8 @@ fn main() {
     // Bob derives a `SpendKey` and the corresponding IVK. He shares
     // the IVK's public form with senders so they can seal envelopes
     // to him; the secret stays on his clerk.
-    let bob_spend = SpendKey::from_bytes(bob_kp.secret.to_bytes())
-        .expect("bob_kp's secret is canonical");
+    let bob_spend =
+        SpendKey::from_bytes(bob_kp.secret.to_bytes()).expect("bob_kp's secret is canonical");
     let bob_ivk = bob_spend.incoming_viewing_key();
     let bob_ivk_pk = bob_ivk.public();
 
@@ -119,12 +131,20 @@ fn main() {
     // independently. Bilateral settlement later nets these out
     // against an on-chain settlement claim.
     let (outgoing_to_b, _outgoing_kp) = open_account(
-        &mut ledger_a, &mut oracle_a, journal_a, &clerk_a_kp,
-        AccountKind::Liability, usd,
+        &mut ledger_a,
+        &mut oracle_a,
+        journal_a,
+        &clerk_a_kp,
+        AccountKind::Liability,
+        usd,
     );
     let (incoming_from_a, incoming_kp) = open_account(
-        &mut ledger_b, &mut oracle_b, journal_b, &clerk_b_kp,
-        AccountKind::Asset, usd,
+        &mut ledger_b,
+        &mut oracle_b,
+        journal_b,
+        &clerk_b_kp,
+        AccountKind::Asset,
+        usd,
     );
 
     // ============================================================
@@ -166,8 +186,7 @@ fn main() {
         .expect("opening recorded by oracle.commit");
 
     // Seal the (value, blinding) opening under bob's ivk_pk.
-    let envelope = EncryptedEnvelope::seal(amount, &blinding, &bob_ivk_pk)
-        .expect("seal");
+    let envelope = EncryptedEnvelope::seal(amount, &blinding, &bob_ivk_pk).expect("seal");
 
     // Build the inner integrity-rule proof. In Mode::Signature this
     // is a Schnorr sig over voucher::proof::public_bytes; for an
@@ -185,7 +204,14 @@ fn main() {
     );
 
     // Sign the outer voucher with clerk A's key.
-    let vch = Voucher::sign(amt, envelope, root_before, root_after, inner_proof, &clerk_a_kp.secret);
+    let vch = Voucher::sign(
+        amt,
+        envelope,
+        root_before,
+        root_after,
+        inner_proof,
+        &clerk_a_kp.secret,
+    );
     let wire = vch.to_bytes();
     println!("Clerk A produced voucher: {} bytes.", wire.len());
 

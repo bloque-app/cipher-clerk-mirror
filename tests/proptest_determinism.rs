@@ -14,7 +14,7 @@ use curve25519_dalek::scalar::Scalar as DalekScalar;
 use proptest::prelude::*;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, sign};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
@@ -31,17 +31,39 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> { self.accounts.get(&id.0).cloned() }
-    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
-    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> { self.transfers.get(&id.0).cloned() }
-    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
-    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool { self.external_ids.contains(&eid.0) }
-    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) { self.external_ids.insert(eid.0); }
-    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool { self.voided.contains(&id.0) }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) { self.voided.insert(id.0); }
-    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> { self.journals.get(&id.0).cloned() }
-    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) { self.journals.insert(j.id.0, j); }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
+    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
+        self.accounts.get(&id.0).cloned()
+    }
+    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
+    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> {
+        self.transfers.get(&id.0).cloned()
+    }
+    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
+    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
+        self.external_ids.contains(&eid.0)
+    }
+    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) {
+        self.external_ids.insert(eid.0);
+    }
+    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool {
+        self.voided.contains(&id.0)
+    }
+    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) {
+        self.voided.insert(id.0);
+    }
+    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> {
+        self.journals.get(&id.0).cloned()
+    }
+    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
+        self.journals.insert(j.id.0, j);
+    }
     fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
         self.pending_statuses.get(&id.0).copied()
     }
@@ -51,22 +73,38 @@ impl LedgerState for MemState {
 }
 
 #[derive(Default, Clone)]
-struct TestOracle { openings: BTreeMap<[u8; 32], (u64, Blinding)> }
+struct TestOracle {
+    openings: BTreeMap<[u8; 32], (u64, Blinding)>,
+}
 impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
-        let (value, blinding) = self.openings.get(&c.0).copied()
+        let (value, blinding) = self
+            .openings
+            .get(&c.0)
+            .copied()
             .unwrap_or((u64::MAX, Blinding::ZERO));
         Reveal { value, blinding }
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn rand_dalek() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn keypair() -> (SecretKey, AuthKey) {
@@ -75,10 +113,13 @@ fn keypair() -> (SecretKey, AuthKey) {
 }
 
 #[derive(Clone, Debug)]
-struct Plan { events: Vec<(bool, u64)> } // (linked_to_next, amount)
+struct Plan {
+    events: Vec<(bool, u64)>,
+} // (linked_to_next, amount)
 
 fn plan_strategy() -> impl Strategy<Value = Plan> {
-    prop::collection::vec((any::<bool>(), 1u64..1_000_000), 1..=8).prop_map(|events| Plan { events })
+    prop::collection::vec((any::<bool>(), 1u64..1_000_000), 1..=8)
+        .prop_map(|events| Plan { events })
 }
 
 proptest! {

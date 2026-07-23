@@ -26,6 +26,11 @@ pub struct Journal {
 
 impl Journal {
     pub fn new(id: JournalId, registrar: AuthKey, code: u16) -> Self {
-        Self { id, registrar_auth_key: registrar, code, reserved: [0u8; 32] }
+        Self {
+            id,
+            registrar_auth_key: registrar,
+            code,
+            reserved: [0u8; 32],
+        }
     }
 }

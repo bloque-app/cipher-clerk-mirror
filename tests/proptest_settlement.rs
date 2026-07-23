@@ -2,15 +2,20 @@
 //! cross-clerk vouchers in both directions must always reconcile to
 //! identity at every snapshot.
 
-#![cfg(all(feature = "helpers", feature = "viewing-keys", feature = "voucher", feature = "settlement"))]
+#![cfg(all(
+    feature = "helpers",
+    feature = "viewing-keys",
+    feature = "voucher",
+    feature = "settlement"
+))]
 
 use cipher_clerk::crypto::{Amount, Blinding, Keypair};
 use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
-use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
+use cipher_clerk::proof::Proof;
+use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
 use cipher_clerk::viewing_keys::{EncryptedEnvelope, SpendKey};
 use cipher_clerk::voucher::Voucher;
-use cipher_clerk::proof::Proof;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
@@ -72,14 +77,34 @@ fn bootstrap() -> Clerk {
     let mut oracle = MemOracle::new();
     let registrar = Keypair::generate();
     let journal = ledger.bootstrap_journal(registrar.public, 1);
-    let (user, user_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability);
-    let (vault, vault_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset);
-    let (outgoing, outgoing_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability);
-    let (incoming, incoming_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset);
+    let (user, user_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+    );
+    let (vault, vault_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+    );
+    let (outgoing, outgoing_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+    );
+    let (incoming, incoming_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+    );
 
     // Fund the user generously.
     let fund = oracle.commit(1_000_000);

@@ -17,26 +17,26 @@ pub enum EventStatus {
     Created = 0,
 
     // ----- field validity -----
-    IdMustNotBeZero            = 1,
-    JournalIdMustNotBeZero     = 2,
-    LedgerMustNotBeZero        = 3,
-    EntriesMustNotBeEmpty      = 4,
-    AccountsMustBeDifferent    = 5,
-    DuplicateEntryId           = 6,
-    SignatureCountMismatch     = 7,
+    IdMustNotBeZero = 1,
+    JournalIdMustNotBeZero = 2,
+    LedgerMustNotBeZero = 3,
+    EntriesMustNotBeEmpty = 4,
+    AccountsMustBeDifferent = 5,
+    DuplicateEntryId = 6,
+    SignatureCountMismatch = 7,
 
     // ----- existence -----
-    AccountNotFound            = 20,
-    TransferNotFound           = 21,
-    PendingTransferNotPending  = 22,
-    JournalNotFound            = 23,
-    AccountIdAlreadyExists     = 24,
-    TransferIdAlreadyExists    = 25,
-    TransferAlreadyVoided      = 26,
+    AccountNotFound = 20,
+    TransferNotFound = 21,
+    PendingTransferNotPending = 22,
+    JournalNotFound = 23,
+    AccountIdAlreadyExists = 24,
+    TransferIdAlreadyExists = 25,
+    TransferAlreadyVoided = 26,
     PendingTransferAlreadyPosted = 27,
     PendingTransferAlreadyVoided = 28,
-    PendingIdMustBeSet         = 29,
-    PendingIdMustNotBeSet      = 30,
+    PendingIdMustBeSet = 29,
+    PendingIdMustNotBeSet = 30,
     PendingTransferNotMarkedPending = 31,
     PendingFlagRequiresPendingLayer = 32,
     PendingFinalizationMustHaveNoEntries = 33,
@@ -44,34 +44,34 @@ pub enum EventStatus {
 
     // ----- cross-field consistency -----
     AccountsMustHaveSameJournal = 40,
-    EntryLedgerMismatch         = 41,
-    LayerMismatchWithPending    = 42,
-    VoidEntriesMustMirror       = 43,
+    EntryLedgerMismatch = 41,
+    LayerMismatchWithPending = 42,
+    VoidEntriesMustMirror = 43,
 
     // ----- crypto -----
-    InvalidSignature           = 60,
-    InvalidAmount              = 61,
-    RangeCheckFailed           = 62,
-    BlindingMismatch           = 63,
+    InvalidSignature = 60,
+    InvalidAmount = 61,
+    RangeCheckFailed = 62,
+    BlindingMismatch = 63,
 
     // ----- balance / invariant -----
-    UnbalancedTransfer         = 80,
-    BalanceMustNotBeNegative   = 81,
-    OverflowsBalance           = 82,
+    UnbalancedTransfer = 80,
+    BalanceMustNotBeNegative = 81,
+    OverflowsBalance = 82,
     BalancesMustBeZeroOnCreate = 87,
-    DebitAccountAlreadyClosed  = 83,
+    DebitAccountAlreadyClosed = 83,
     CreditAccountAlreadyClosed = 84,
     // 85, 86 reserved (formerly IssuanceRequires* — issuance is now
     // expressed as an account-flag opt-out from the negativity check,
     // no special transfer path).
 
     // ----- idempotency / chain -----
-    ExternalIdAlreadyUsed      = 100,
-    LinkedEventFailed          = 101,
-    LinkedChainOpen            = 102,
+    ExternalIdAlreadyUsed = 100,
+    LinkedEventFailed = 101,
+    LinkedChainOpen = 102,
 
     // ----- timestamp / imported -----
-    TimestampMustBeZero        = 120,
+    TimestampMustBeZero = 120,
     ImportedTimestampMustPostdateAccount = 121,
     ImportedTimestampMustBeNonzero = 122,
 }

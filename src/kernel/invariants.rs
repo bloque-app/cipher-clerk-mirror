@@ -80,7 +80,10 @@ pub fn net_balance_points(
     touched: &[bool; Layer::COUNT],
 ) -> Result<Vec<(Layer, Amount)>, EventStatus> {
     let mut out = Vec::new();
-    if !account.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
+    if !account
+        .flags
+        .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
+    {
         return Ok(out);
     }
     for (i, hit) in touched.iter().enumerate() {

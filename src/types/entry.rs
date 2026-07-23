@@ -52,8 +52,15 @@ impl Entry {
         code: u16,
     ) -> Self {
         Self {
-            id, transfer_id, journal_id, account_id,
-            direction: Direction::Debit, layer, amount, ledger, code,
+            id,
+            transfer_id,
+            journal_id,
+            account_id,
+            direction: Direction::Debit,
+            layer,
+            amount,
+            ledger,
+            code,
             timestamp: 0,
         }
     }
@@ -71,8 +78,15 @@ impl Entry {
         code: u16,
     ) -> Self {
         Self {
-            id, transfer_id, journal_id, account_id,
-            direction: Direction::Credit, layer, amount, ledger, code,
+            id,
+            transfer_id,
+            journal_id,
+            account_id,
+            direction: Direction::Credit,
+            layer,
+            amount,
+            ledger,
+            code,
             timestamp: 0,
         }
     }

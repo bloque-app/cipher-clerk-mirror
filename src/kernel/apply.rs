@@ -48,14 +48,18 @@ pub fn apply_batch<S: LedgerState, W: Oracle>(
             // Open chain: no terminator. Discard all staged changes,
             // emit LinkedChainOpen for every event in the chain.
             for _ in i..events.len() {
-                out.push(EventResult { timestamp: 0, status: EventStatus::LinkedChainOpen });
+                out.push(EventResult {
+                    timestamp: 0,
+                    status: EventStatus::LinkedChainOpen,
+                });
             }
             break;
         }
 
         // The chain runs i..=j inclusive. j is the terminator.
         let chain_end = j;
-        let chain_results = process_chain(state, events, oracle, batch_seed_timestamp, n, i, chain_end);
+        let chain_results =
+            process_chain(state, events, oracle, batch_seed_timestamp, n, i, chain_end);
         out.extend(chain_results);
         i = chain_end + 1;
     }
@@ -79,7 +83,12 @@ fn process_chain<S: LedgerState, W: Oracle>(
     let mut chain_results: Vec<EventResult> = Vec::with_capacity(end_inclusive - start + 1);
     let mut chain_failed = false;
 
-    for (k, event) in events.iter().enumerate().take(end_inclusive + 1).skip(start) {
+    for (k, event) in events
+        .iter()
+        .enumerate()
+        .take(end_inclusive + 1)
+        .skip(start)
+    {
         // IMPORTED transfers carry their own timestamp; otherwise derive
         // strictly-monotonic per-event timestamps from the batch seed.
         let event_ts = if event.flags.contains(TransferFlags::IMPORTED) {
@@ -91,7 +100,10 @@ fn process_chain<S: LedgerState, W: Oracle>(
         };
 
         let result = if chain_failed {
-            EventResult { timestamp: 0, status: EventStatus::LinkedEventFailed }
+            EventResult {
+                timestamp: 0,
+                status: EventStatus::LinkedEventFailed,
+            }
         } else {
             match apply_one(&mut stage, event, oracle, event_ts) {
                 EventStatus::Created => EventResult {
@@ -100,7 +112,10 @@ fn process_chain<S: LedgerState, W: Oracle>(
                 },
                 status => {
                     chain_failed = true;
-                    EventResult { timestamp: 0, status }
+                    EventResult {
+                        timestamp: 0,
+                        status,
+                    }
                 }
             }
         };
@@ -229,9 +244,10 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // ----- idempotency -----
     if let Some(eid) = &event.external_id
-        && state.external_id_seen(eid, oracle) {
-            return EventStatus::ExternalIdAlreadyUsed;
-        }
+        && state.external_id_seen(eid, oracle)
+    {
+        return EventStatus::ExternalIdAlreadyUsed;
+    }
 
     // ----- per-entry range check via oracle opening -----
     for e in &event.entries {
@@ -315,8 +331,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // Snapshot debited / credited account ids before we lose the &Account
     // borrows by mutating loaded for balance updates.
-    let debited_ids: Vec<crate::ids::AccountId> =
-        debited.iter().map(|a| a.id).collect();
+    let debited_ids: Vec<crate::ids::AccountId> = debited.iter().map(|a| a.id).collect();
     let credited_ids = credited;
 
     // ----- apply rolling balance updates -----
@@ -412,9 +427,10 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         return EventStatus::TransferIdAlreadyExists;
     }
     if let Some(eid) = &event.external_id
-        && state.external_id_seen(eid, oracle) {
-            return EventStatus::ExternalIdAlreadyUsed;
-        }
+        && state.external_id_seen(eid, oracle)
+    {
+        return EventStatus::ExternalIdAlreadyUsed;
+    }
 
     let pending = match state.get_transfer(&pending_id, oracle) {
         Some(t) => t,
@@ -503,7 +519,10 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     }
     let msg = event.signing_payload();
     for (acct_id, sig) in debited.iter().zip(event.signatures.iter()) {
-        let acct = loaded.iter().find(|a| a.id == *acct_id).expect("loaded above");
+        let acct = loaded
+            .iter()
+            .find(|a| a.id == *acct_id)
+            .expect("loaded above");
         if let Err(s) = check_signature(&acct.auth_key, &msg, sig) {
             return s;
         }
@@ -537,7 +556,11 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     }
     state.mark_pending_status(
         &pending_id,
-        if is_post { PendingStatus::Posted } else { PendingStatus::Voided },
+        if is_post {
+            PendingStatus::Posted
+        } else {
+            PendingStatus::Voided
+        },
         oracle,
     );
 
@@ -636,4 +659,3 @@ fn check_void_mirrors(
 pub fn signing_message_for(t: &Transfer) -> alloc::vec::Vec<u8> {
     t.signing_payload()
 }
-

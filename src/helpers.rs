@@ -83,7 +83,9 @@ pub struct MemLedger {
 }
 
 impl MemLedger {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Bootstrap this ledger with a fresh journal. Returns the journal
     /// id for use in subsequent calls. The host is the only party that
@@ -91,7 +93,8 @@ impl MemLedger {
     pub fn bootstrap_journal(&mut self, registrar: AuthKey, code: u16) -> JournalId {
         let id = JournalId::random();
         let journal = Journal::new(id, registrar, code);
-        self.journals_smt.insert(id.0, &journal_leaf_content(&journal));
+        self.journals_smt
+            .insert(id.0, &journal_leaf_content(&journal));
         self.journals.insert(id.0, journal);
         id
     }
@@ -143,7 +146,10 @@ impl MemLedger {
                 Some(a) => a,
                 None => continue,
             };
-            if !account.flags.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE) {
+            if !account
+                .flags
+                .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
+            {
                 continue;
             }
 
@@ -153,10 +159,18 @@ impl MemLedger {
             let mut dr_b: Scalar = Scalar::ZERO;
             let mut cr_b: Scalar = Scalar::ZERO;
             let mut bail = false;
-            for he in self.account_transfers.get(&acct_bytes).into_iter().flatten() {
+            for he in self
+                .account_transfers
+                .get(&acct_bytes)
+                .into_iter()
+                .flatten()
+            {
                 let prior = match self.transfers.get(&he.transfer_id.0) {
                     Some(t) => t,
-                    None => { bail = true; break; }
+                    None => {
+                        bail = true;
+                        break;
+                    }
                 };
                 for e in &prior.entries {
                     if e.account_id.0 != acct_bytes || e.layer.as_index() != layer_idx {
@@ -165,20 +179,33 @@ impl MemLedger {
                     if let Some((v, b)) = oracle.openings.get(&e.amount.0).copied() {
                         let s = match Scalar::from_canonical_bytes(b.0).into_option() {
                             Some(s) => s,
-                            None => { bail = true; break; }
+                            None => {
+                                bail = true;
+                                break;
+                            }
                         };
                         match e.direction {
-                            Direction::Debit  => { dr_v += v as i128; dr_b += s; }
-                            Direction::Credit => { cr_v += v as i128; cr_b += s; }
+                            Direction::Debit => {
+                                dr_v += v as i128;
+                                dr_b += s;
+                            }
+                            Direction::Credit => {
+                                cr_v += v as i128;
+                                cr_b += s;
+                            }
                         }
                     } else {
                         bail = true;
                         break;
                     }
                 }
-                if bail { break; }
+                if bail {
+                    break;
+                }
             }
-            if bail { continue; }
+            if bail {
+                continue;
+            }
 
             // Account for kernel-internal auto-derived effects of any
             // POST_PENDING_TRANSFER / VOID_PENDING_TRANSFER touching
@@ -190,61 +217,104 @@ impl MemLedger {
             for t in self.transfers.values() {
                 let is_post = t.flags.contains(TransferFlags::POST_PENDING_TRANSFER);
                 let is_void = t.flags.contains(TransferFlags::VOID_PENDING_TRANSFER);
-                if !is_post && !is_void { continue; }
-                let pending_id = match t.pending_id { Some(p) => p, None => continue };
-                let pending = match self.transfers.get(&pending_id.0) { Some(p) => p, None => continue };
+                if !is_post && !is_void {
+                    continue;
+                }
+                let pending_id = match t.pending_id {
+                    Some(p) => p,
+                    None => continue,
+                };
+                let pending = match self.transfers.get(&pending_id.0) {
+                    Some(p) => p,
+                    None => continue,
+                };
                 for e in &pending.entries {
-                    if e.account_id.0 != acct_bytes { continue; }
+                    if e.account_id.0 != acct_bytes {
+                        continue;
+                    }
                     let (v, b) = match oracle.openings.get(&e.amount.0).copied() {
                         Some(o) => o,
-                        None => { bail = true; break; }
+                        None => {
+                            bail = true;
+                            break;
+                        }
                     };
                     let s = match Scalar::from_canonical_bytes(b.0).into_option() {
                         Some(s) => s,
-                        None => { bail = true; break; }
+                        None => {
+                            bail = true;
+                            break;
+                        }
                     };
                     // Release from Pending layer (post + void both do this).
                     if layer_idx == pending_idx && e.layer.as_index() == pending_idx {
                         match e.direction {
-                            Direction::Debit  => { dr_v -= v as i128; dr_b -= s; }
-                            Direction::Credit => { cr_v -= v as i128; cr_b -= s; }
+                            Direction::Debit => {
+                                dr_v -= v as i128;
+                                dr_b -= s;
+                            }
+                            Direction::Credit => {
+                                cr_v -= v as i128;
+                                cr_b -= s;
+                            }
                         }
                     }
                     // Add to Settled (post only).
                     if is_post && layer_idx == settled_idx {
                         match e.direction {
-                            Direction::Debit  => { dr_v += v as i128; dr_b += s; }
-                            Direction::Credit => { cr_v += v as i128; cr_b += s; }
+                            Direction::Debit => {
+                                dr_v += v as i128;
+                                dr_b += s;
+                            }
+                            Direction::Credit => {
+                                cr_v += v as i128;
+                                cr_b += s;
+                            }
                         }
                     }
                 }
-                if bail { break; }
+                if bail {
+                    break;
+                }
             }
-            if bail { continue; }
+            if bail {
+                continue;
+            }
 
             // Apply this transfer's contribution.
             for e in &new_entries {
                 if let Some((v, b)) = oracle.openings.get(&e.amount.0).copied() {
                     let s = match Scalar::from_canonical_bytes(b.0).into_option() {
                         Some(s) => s,
-                        None => { bail = true; break; }
+                        None => {
+                            bail = true;
+                            break;
+                        }
                     };
                     match e.direction {
-                        Direction::Debit  => { dr_v += v as i128; dr_b += s; }
-                        Direction::Credit => { cr_v += v as i128; cr_b += s; }
+                        Direction::Debit => {
+                            dr_v += v as i128;
+                            dr_b += s;
+                        }
+                        Direction::Credit => {
+                            cr_v += v as i128;
+                            cr_b += s;
+                        }
                     }
                 } else {
                     bail = true;
                     break;
                 }
             }
-            if bail { continue; }
+            if bail {
+                continue;
+            }
 
             // Compute net (signed; reject if it would go negative —
             // the kernel will catch it anyway via the synthetic
             // mismatch reveal).
             let (net_v_signed, net_b) = match account.normal_balance {
-                Direction::Debit  => (dr_v - cr_v, dr_b - cr_b),
+                Direction::Debit => (dr_v - cr_v, dr_b - cr_b),
                 Direction::Credit => (cr_v - dr_v, cr_b - dr_b),
             };
             if net_v_signed < 0 || net_v_signed > u64::MAX as i128 {
@@ -261,16 +331,21 @@ impl MemLedger {
             for e in &new_entries {
                 let p = match e.amount.to_point() {
                     Some(p) => p,
-                    None => { bail = true; break; }
+                    None => {
+                        bail = true;
+                        break;
+                    }
                 };
                 match e.direction {
-                    Direction::Debit  => post_dr += p,
+                    Direction::Debit => post_dr += p,
                     Direction::Credit => post_cr += p,
                 }
             }
-            if bail { continue; }
+            if bail {
+                continue;
+            }
             let net_point = match account.normal_balance {
-                Direction::Debit  => post_dr - post_cr,
+                Direction::Debit => post_dr - post_cr,
                 Direction::Credit => post_cr - post_dr,
             };
             // Verify our derived (net_v, net_b) actually opens net_point.
@@ -285,7 +360,9 @@ impl MemLedger {
                 continue;
             }
             let net_commit = Amount::from_point(&net_point);
-            oracle.openings.insert(net_commit.0, (net_v, Blinding(net_b.to_bytes())));
+            oracle
+                .openings
+                .insert(net_commit.0, (net_v, Blinding(net_b.to_bytes())));
         }
     }
 
@@ -345,7 +422,10 @@ impl MemLedger {
         limit: usize,
     ) -> TransferPage {
         if limit == 0 {
-            return TransferPage { transfers: Vec::new(), next_cursor: None };
+            return TransferPage {
+                transfers: Vec::new(),
+                next_cursor: None,
+            };
         }
         let history: &[HistoryEntry] = self
             .account_transfers
@@ -363,16 +443,14 @@ impl MemLedger {
             }),
         };
 
-        let entries: Vec<&HistoryEntry> = history[..end_exclusive]
-            .iter()
-            .rev()
-            .take(limit)
-            .collect();
+        let entries: Vec<&HistoryEntry> =
+            history[..end_exclusive].iter().rev().take(limit).collect();
 
         let next_cursor = if end_exclusive > limit {
-            entries
-                .last()
-                .map(|e| HistoryCursor { timestamp: e.timestamp, transfer_id: e.transfer_id })
+            entries.last().map(|e| HistoryCursor {
+                timestamp: e.timestamp,
+                transfer_id: e.transfer_id,
+            })
         } else {
             None
         };
@@ -382,7 +460,10 @@ impl MemLedger {
             .filter_map(|e| self.transfers.get(&e.transfer_id.0).cloned())
             .collect();
 
-        TransferPage { transfers, next_cursor }
+        TransferPage {
+            transfers,
+            next_cursor,
+        }
     }
 }
 
@@ -402,7 +483,7 @@ impl LedgerState for MemLedger {
     /// small, and MemLedger is the std-side reference, not the hot
     /// path).
     fn root(&self) -> [u8; 32] {
-        use crate::merkle::{build_empty_chain, smt_leaf_hash, SMT_DEPTH};
+        use crate::merkle::{SMT_DEPTH, build_empty_chain, smt_leaf_hash};
         use crate::state_root::{
             composite_root_from_subroots, external_id_key, external_id_leaf_content,
             pending_leaf_content, sparse_root_sorted, voided_leaf_content,
@@ -455,10 +536,14 @@ impl LedgerState for MemLedger {
                 self.account_transfers
                     .entry(entry.account_id.0)
                     .or_default()
-                    .push(HistoryEntry { timestamp: t.timestamp, transfer_id: t.id });
+                    .push(HistoryEntry {
+                        timestamp: t.timestamp,
+                        transfer_id: t.id,
+                    });
             }
         }
-        self.transfers_smt.insert(t.id.0, &transfer_leaf_content(&t));
+        self.transfers_smt
+            .insert(t.id.0, &transfer_leaf_content(&t));
         self.transfers.insert(t.id.0, t);
     }
     fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
@@ -507,7 +592,9 @@ pub struct MemOracle {
 }
 
 impl MemOracle {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Build an `Amount` committing to `value` with a fresh blinding
     /// (drawn from `OsRng`) and record the opening so the kernel can
@@ -565,7 +652,10 @@ impl Oracle for MemOracle {
         // flow — when a flagged account would go negative, no valid u64
         // opening exists for the net commitment, and the kernel maps
         // the reveal failure to `EventStatus::BalanceMustNotBeNegative`.
-        Reveal { value: 0, blinding: Blinding::ZERO }
+        Reveal {
+            value: 0,
+            blinding: Blinding::ZERO,
+        }
     }
     // merkle_path: uses the `Oracle` default (no kernel path needs Merkle
     // paths; for real proofs use `crate::merkle::SparseMerkleTree`).

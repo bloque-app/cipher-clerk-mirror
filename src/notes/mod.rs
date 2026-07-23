@@ -56,14 +56,13 @@ use alloc::vec::Vec;
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar;
 
-use crate::crypto::{blake2b_256, blake2b_512, pedersen_h, Amount, AuthKey, Blinding};
+use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512, pedersen_h};
 use crate::viewing_keys::SpendKey;
 
 pub mod proof;
 
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
 const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v1";
-
 
 /// An unspent note — the equivalent of a coin/bill in this model.
 ///
@@ -112,9 +111,13 @@ impl Note {
             // dalek validation chain (Blinding's contract is canonical).
             // Final result stays in compressed bytes (no into_dalek
             // round-trip).
-            use zkpvm_precompiles::{Scalar as ZScalar, RistrettoPoint as ZRP, RISTRETTO_BASEPOINT_TABLE as G};
+            use zkpvm_precompiles::{
+                RISTRETTO_BASEPOINT_TABLE as G, RistrettoPoint as ZRP, Scalar as ZScalar,
+            };
             // Validate blinding's bit-7 is 0 (cheap canonicality guard).
-            if self.blinding.0[31] & 0x80 != 0 { return None; }
+            if self.blinding.0[31] & 0x80 != 0 {
+                return None;
+            }
             let v: ZScalar = ZScalar::from_bytes_mod_order_wide(&wide);
             let b: ZScalar = ZScalar::from_canonical_bytes_unchecked(self.blinding.0);
             let h = ZRP::from_bytes(super::crypto::commit::PEDERSEN_H_COMPRESSED.to_bytes());
@@ -134,10 +137,7 @@ impl Note {
     /// from the spend key and `rho`. Publishing this consumes the
     /// note.
     pub fn nullifier(&self, spend_key: &SpendKey) -> Nullifier {
-        let bytes = blake2b_256(
-            NULLIFIER_DOMAIN,
-            &[&spend_key_bytes(spend_key), &self.rho],
-        );
+        let bytes = blake2b_256(NULLIFIER_DOMAIN, &[&spend_key_bytes(spend_key), &self.rho]);
         Nullifier(bytes)
     }
 }
@@ -373,8 +373,7 @@ pub fn seal_many(
         return Err(NotePoolError::UnbalancedShieldedTransfer);
     }
 
-    let mut commitments: alloc::vec::Vec<Amount> =
-        alloc::vec::Vec::with_capacity(notes.len());
+    let mut commitments: alloc::vec::Vec<Amount> = alloc::vec::Vec::with_capacity(notes.len());
     let mut total_value: u64 = 0;
     for n in &notes {
         commitments.push(n.commitment().ok_or(NotePoolError::InvalidProof)?);

@@ -28,12 +28,16 @@ pub struct TransferBatch {
 }
 
 impl TransferBatch {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Reserve space for `cap` transfers up-front. Useful when the
     /// batch size is known.
     pub fn with_capacity(cap: usize) -> Self {
-        Self { transfers: Vec::with_capacity(cap) }
+        Self {
+            transfers: Vec::with_capacity(cap),
+        }
     }
 
     pub fn push(mut self, t: Transfer) -> Self {
@@ -46,9 +50,15 @@ impl TransferBatch {
         self
     }
 
-    pub fn len(&self) -> usize { self.transfers.len() }
-    pub fn is_empty(&self) -> bool { self.transfers.is_empty() }
-    pub fn transfers(&self) -> &[Transfer] { &self.transfers }
+    pub fn len(&self) -> usize {
+        self.transfers.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.transfers.is_empty()
+    }
+    pub fn transfers(&self) -> &[Transfer] {
+        &self.transfers
+    }
 
     /// Apply the batch through the kernel. `timestamp` is the
     /// host-stamped batch seed; per-event timestamps are derived from

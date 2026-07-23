@@ -18,7 +18,9 @@ pub struct Amount(pub [u8; 32]);
 impl Amount {
     pub const ZERO: Self = Self([0u8; 32]);
 
-    pub fn is_zero(&self) -> bool { self.0 == [0u8; 32] }
+    pub fn is_zero(&self) -> bool {
+        self.0 == [0u8; 32]
+    }
 
     /// Build an amount from an integer value and a blinding factor.
     /// Two amounts with the same value but different blindings are
@@ -35,12 +37,15 @@ impl Amount {
     pub fn commit(value: u64, blinding: &crate::crypto::Blinding) -> Self {
         #[cfg(feature = "pvm-precompile")]
         {
-            use zkpvm_precompiles::{Scalar, RistrettoPoint, RISTRETTO_BASEPOINT_TABLE};
+            use zkpvm_precompiles::{RISTRETTO_BASEPOINT_TABLE, RistrettoPoint, Scalar};
             let v: Scalar = value.into();
-            let b: Scalar = blinding.to_dalek().expect(
-                "Blinding must be canonical — construct via Blinding::from_bytes \
+            let b: Scalar = blinding
+                .to_dalek()
+                .expect(
+                    "Blinding must be canonical — construct via Blinding::from_bytes \
                  or Blinding::random, or use a Scalar::to_bytes() output",
-            ).into();
+                )
+                .into();
             // Take H directly from the precomputed compressed bytes —
             // skips the decompress + recompress round-trip that
             // `RistrettoPoint::from_dalek(pedersen_h())` would
@@ -91,7 +96,8 @@ impl Amount {
 pub fn pedersen_h() -> RistrettoPoint {
     #[cfg(feature = "pvm-precompile")]
     {
-        return PEDERSEN_H_COMPRESSED.decompress()
+        return PEDERSEN_H_COMPRESSED
+            .decompress()
             .expect("PEDERSEN_H_COMPRESSED is a valid Ristretto encoding");
     }
     #[cfg(not(feature = "pvm-precompile"))]
@@ -106,10 +112,9 @@ pub fn pedersen_h() -> RistrettoPoint {
 #[cfg(feature = "pvm-precompile")]
 pub(crate) const PEDERSEN_H_COMPRESSED: curve25519_dalek::ristretto::CompressedRistretto =
     curve25519_dalek::ristretto::CompressedRistretto([
-        0x84, 0xe7, 0x47, 0x63, 0x2a, 0x70, 0xd5, 0xdb,
-        0x5e, 0x32, 0x9e, 0x02, 0xee, 0xe7, 0xf5, 0x6a,
-        0x87, 0x41, 0x70, 0xb1, 0xbe, 0xc3, 0x83, 0x86,
-        0x24, 0xbb, 0x55, 0xb0, 0xbe, 0x81, 0x15, 0x75,
+        0x84, 0xe7, 0x47, 0x63, 0x2a, 0x70, 0xd5, 0xdb, 0x5e, 0x32, 0x9e, 0x02, 0xee, 0xe7, 0xf5,
+        0x6a, 0x87, 0x41, 0x70, 0xb1, 0xbe, 0xc3, 0x83, 0x86, 0x24, 0xbb, 0x55, 0xb0, 0xbe, 0x81,
+        0x15, 0x75,
     ]);
 
 #[cfg(all(test, feature = "pvm-precompile"))]
@@ -120,7 +125,10 @@ mod pedersen_h_const_pin {
         let wide = crate::crypto::hash::blake2b_512(b"cipher-clerk/pedersen/H/v1", &[]);
         let dynamic = RistrettoPoint::from_uniform_bytes(&wide);
         let dynamic_bytes = dynamic.compress().to_bytes();
-        assert_eq!(dynamic_bytes, PEDERSEN_H_COMPRESSED.to_bytes(),
-            "PEDERSEN_H_COMPRESSED const drifted from dynamic derivation");
+        assert_eq!(
+            dynamic_bytes,
+            PEDERSEN_H_COMPRESSED.to_bytes(),
+            "PEDERSEN_H_COMPRESSED const drifted from dynamic derivation"
+        );
     }
 }

@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, sign};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
@@ -30,17 +30,39 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> { self.accounts.get(&id.0).cloned() }
-    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
-    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> { self.transfers.get(&id.0).cloned() }
-    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
-    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool { self.external_ids.contains(&eid.0) }
-    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) { self.external_ids.insert(eid.0); }
-    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool { self.voided.contains(&id.0) }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) { self.voided.insert(id.0); }
-    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> { self.journals.get(&id.0).cloned() }
-    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) { self.journals.insert(j.id.0, j); }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
+    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
+        self.accounts.get(&id.0).cloned()
+    }
+    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
+    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> {
+        self.transfers.get(&id.0).cloned()
+    }
+    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
+    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
+        self.external_ids.contains(&eid.0)
+    }
+    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) {
+        self.external_ids.insert(eid.0);
+    }
+    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool {
+        self.voided.contains(&id.0)
+    }
+    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) {
+        self.voided.insert(id.0);
+    }
+    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> {
+        self.journals.get(&id.0).cloned()
+    }
+    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
+        self.journals.insert(j.id.0, j);
+    }
     fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
         self.pending_statuses.get(&id.0).copied()
     }
@@ -50,21 +72,34 @@ impl LedgerState for MemState {
 }
 
 #[derive(Default)]
-struct TestOracle { openings: BTreeMap<[u8; 32], (u64, Blinding)> }
+struct TestOracle {
+    openings: BTreeMap<[u8; 32], (u64, Blinding)>,
+}
 impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, blinding) = self.openings.get(&c.0).copied().expect("missing opening");
         Reveal { value, blinding }
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn rand_dalek_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn random_blinding() -> (DalekScalar, Blinding) {
@@ -77,7 +112,12 @@ fn keypair() -> (SecretKey, AuthKey) {
 }
 
 /// Add an account to state and return (account, secret-key).
-fn fresh_acct(state: &mut MemState, journal: JournalId, ledger: u32, normal: Direction) -> (Account, SecretKey) {
+fn fresh_acct(
+    state: &mut MemState,
+    journal: JournalId,
+    ledger: u32,
+    normal: Direction,
+) -> (Account, SecretKey) {
     let (sk, auth) = keypair();
     let a = Account::new(AccountId(rand_id_16()), journal, auth, ledger, 100, normal);
     let mut o = TestOracle::default();
@@ -138,16 +178,73 @@ fn three_debits_three_credits_same_layer() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, d1.id, Layer::Settled, a_d1, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, d2.id, Layer::Settled, a_d2, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, d3.id, Layer::Settled, a_d3, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, c1.id, Layer::Settled, a_c1, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, c2.id, Layer::Settled, a_c2, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, c3.id, Layer::Settled, a_c3, 840, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            d1.id,
+            Layer::Settled,
+            a_d1,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            d2.id,
+            Layer::Settled,
+            a_d2,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            d3.id,
+            Layer::Settled,
+            a_d3,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            c1.id,
+            Layer::Settled,
+            a_c1,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            c2.id,
+            Layer::Settled,
+            a_c2,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            c3.id,
+            Layer::Settled,
+            a_c3,
+            840,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()), entries,
-        vec![Signature::ZERO; 3],  // three debited accounts
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 3], // three debited accounts
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![
@@ -161,8 +258,14 @@ fn three_debits_three_credits_same_layer() {
 
     // Sanity: each debit account's settled.dr now holds the right
     // commitment.
-    assert_eq!(state.accounts[&d1.id.0].balances[Layer::Settled as usize].dr, a_d1);
-    assert_eq!(state.accounts[&d2.id.0].balances[Layer::Settled as usize].dr, a_d2);
+    assert_eq!(
+        state.accounts[&d1.id.0].balances[Layer::Settled as usize].dr,
+        a_d1
+    );
+    assert_eq!(
+        state.accounts[&d2.id.0].balances[Layer::Settled as usize].dr,
+        a_d2
+    );
 }
 
 #[test]
@@ -191,14 +294,53 @@ fn multi_currency_in_one_transfer() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice_usd.id, Layer::Settled, a_usd, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob_usd.id, Layer::Settled, a_usd, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice_eur.id, Layer::Settled, a_eur, 978, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob_eur.id, Layer::Settled, a_eur, 978, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice_usd.id,
+            Layer::Settled,
+            a_usd,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob_usd.id,
+            Layer::Settled,
+            a_usd,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice_eur.id,
+            Layer::Settled,
+            a_eur,
+            978,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob_eur.id,
+            Layer::Settled,
+            a_eur,
+            978,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO; 2],
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 2],
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![
@@ -210,8 +352,14 @@ fn multi_currency_in_one_transfer() {
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
 
     // Each currency lands on its own pair.
-    assert_eq!(state.accounts[&alice_usd.id.0].balances[Layer::Settled as usize].dr, a_usd);
-    assert_eq!(state.accounts[&alice_eur.id.0].balances[Layer::Settled as usize].dr, a_eur);
+    assert_eq!(
+        state.accounts[&alice_usd.id.0].balances[Layer::Settled as usize].dr,
+        a_usd
+    );
+    assert_eq!(
+        state.accounts[&alice_eur.id.0].balances[Layer::Settled as usize].dr,
+        a_eur
+    );
 }
 
 #[test]
@@ -237,14 +385,53 @@ fn multi_layer_in_one_transfer() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, a_settled, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob.id, Layer::Settled, a_settled, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Pending, a_pending, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob.id, Layer::Pending, a_pending, 840, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Settled,
+            a_settled,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob.id,
+            Layer::Settled,
+            a_settled,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Pending,
+            a_pending,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob.id,
+            Layer::Pending,
+            a_pending,
+            840,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO; 1],
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 1],
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];
@@ -286,14 +473,53 @@ fn unbalanced_when_one_currency_off() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, a_usd, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob.id, Layer::Settled, a_usd, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice_eur.id, Layer::Settled, a_eur_dr, 978, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob_eur.id, Layer::Settled, a_eur_cr, 978, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Settled,
+            a_usd,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob.id,
+            Layer::Settled,
+            a_usd,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice_eur.id,
+            Layer::Settled,
+            a_eur_dr,
+            978,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob_eur.id,
+            Layer::Settled,
+            a_eur_cr,
+            978,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO; 2],
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 2],
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![
@@ -305,8 +531,10 @@ fn unbalanced_when_one_currency_off() {
     assert_eq!(r[0].status, EventStatus::UnbalancedTransfer);
 
     // No balance updates anywhere.
-    assert_eq!(state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr,
-               cipher_clerk::crypto::Amount::ZERO);
+    assert_eq!(
+        state.accounts[&alice.id.0].balances[Layer::Settled as usize].dr,
+        cipher_clerk::crypto::Amount::ZERO
+    );
 }
 
 #[test]
@@ -327,12 +555,33 @@ fn self_transfer_nets_to_zero() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, a, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, a, 840, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Settled,
+            a,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Settled,
+            a,
+            840,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO; 1],
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 1],
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![sign(&sk_alice, &msg, &mut OsRng)];

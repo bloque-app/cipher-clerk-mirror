@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::crypto::{verify_signature, Signature};
+use crate::crypto::{Signature, verify_signature};
 use crate::error::{EventResult, EventStatus};
 use crate::state::{LedgerState, Oracle};
 use crate::types::{Account, BalancePair, Layer};
@@ -66,7 +66,11 @@ pub fn apply_account_creations<S: LedgerState, O: Oracle>(
             .saturating_add(i as u64 + 1);
         let status = apply_one(state, ev, oracle, event_ts);
         out.push(EventResult {
-            timestamp: if status == EventStatus::Created { event_ts } else { 0 },
+            timestamp: if status == EventStatus::Created {
+                event_ts
+            } else {
+                0
+            },
             status,
         });
     }

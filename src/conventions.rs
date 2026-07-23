@@ -66,7 +66,9 @@ impl AccountKind {
     pub fn normal_balance(self) -> Direction {
         match self {
             AccountKind::Asset | AccountKind::Expense => Direction::Debit,
-            AccountKind::Liability | AccountKind::Equity | AccountKind::Revenue => Direction::Credit,
+            AccountKind::Liability | AccountKind::Equity | AccountKind::Revenue => {
+                Direction::Credit
+            }
         }
     }
 }
@@ -82,7 +84,9 @@ pub trait Currency: Copy {
 }
 
 impl Currency for u32 {
-    fn as_ledger_id(self) -> u32 { self }
+    fn as_ledger_id(self) -> u32 {
+        self
+    }
 }
 
 /// Built-in fiat currency conventions following ISO 4217 (codes < 1000).
@@ -134,7 +138,9 @@ pub trait AccountCode: Copy {
 }
 
 impl AccountCode for u16 {
-    fn as_code(self) -> u16 { self }
+    fn as_code(self) -> u16 {
+        self
+    }
 }
 
 /// Common bank-style account codes; provided as a starting point.
@@ -145,16 +151,18 @@ impl AccountCode for u16 {
 #[non_exhaustive]
 #[repr(u16)]
 pub enum BankCode {
-    Vault              = 1,
-    Equity             = 50,
-    Checking           = 100,
-    Savings            = 101,
-    AccountsPayable    = 200,
+    Vault = 1,
+    Equity = 50,
+    Checking = 100,
+    Savings = 101,
+    AccountsPayable = 200,
     AccountsReceivable = 201,
-    Revenue            = 300,
-    Expense            = 400,
+    Revenue = 300,
+    Expense = 400,
 }
 
 impl AccountCode for BankCode {
-    fn as_code(self) -> u16 { self as u16 }
+    fn as_code(self) -> u16 {
+        self as u16
+    }
 }

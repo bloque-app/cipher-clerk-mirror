@@ -3,13 +3,12 @@
 //! and emits an `EventResult` per transfer.
 
 use alloc::vec::Vec;
-use rkyv::{rancor, Archive, Deserialize, Serialize};
+use rkyv::{Archive, Deserialize, Serialize, rancor};
 
 use crate::crypto::Signature;
 use crate::ids::{ExternalId, JournalId, TransferId, TxTemplateId};
 use crate::types::entry::Entry;
 use crate::types::flags::TransferFlags;
-
 
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
@@ -263,29 +262,72 @@ impl TransferBuilder {
         }
     }
 
-    pub fn id(mut self, id: TransferId) -> Self { self.id = id; self }
-    pub fn tx_template_id(mut self, id: TxTemplateId) -> Self { self.tx_template_id = id; self }
-    pub fn external_id(mut self, eid: ExternalId) -> Self { self.external_id = Some(eid); self }
-    pub fn voiding(mut self, original: TransferId) -> Self { self.void_of = Some(original); self }
-    pub fn finalizing(mut self, pending: TransferId) -> Self { self.pending_id = Some(pending); self }
-    pub fn flags(mut self, f: TransferFlags) -> Self { self.flags = f; self }
-    pub fn user_data(mut self, ud: [u8; 32]) -> Self { self.user_data = ud; self }
+    pub fn id(mut self, id: TransferId) -> Self {
+        self.id = id;
+        self
+    }
+    pub fn tx_template_id(mut self, id: TxTemplateId) -> Self {
+        self.tx_template_id = id;
+        self
+    }
+    pub fn external_id(mut self, eid: ExternalId) -> Self {
+        self.external_id = Some(eid);
+        self
+    }
+    pub fn voiding(mut self, original: TransferId) -> Self {
+        self.void_of = Some(original);
+        self
+    }
+    pub fn finalizing(mut self, pending: TransferId) -> Self {
+        self.pending_id = Some(pending);
+        self
+    }
+    pub fn flags(mut self, f: TransferFlags) -> Self {
+        self.flags = f;
+        self
+    }
+    pub fn user_data(mut self, ud: [u8; 32]) -> Self {
+        self.user_data = ud;
+        self
+    }
 
     /// Append a debit entry on `account` for `amount` in the given
     /// `layer`. Inherits `account.ledger` and `account.code`.
-    pub fn debit(mut self, account: &crate::types::Account, layer: crate::types::Layer, amount: crate::crypto::Amount) -> Self {
+    pub fn debit(
+        mut self,
+        account: &crate::types::Account,
+        layer: crate::types::Layer,
+        amount: crate::crypto::Amount,
+    ) -> Self {
         self.entries.push(Entry::debit(
-            crate::ids::EntryId::random(), self.id, self.journal_id,
-            account.id, layer, amount, account.ledger, account.code,
+            crate::ids::EntryId::random(),
+            self.id,
+            self.journal_id,
+            account.id,
+            layer,
+            amount,
+            account.ledger,
+            account.code,
         ));
         self
     }
 
     /// Append a credit entry. Symmetric to `debit`.
-    pub fn credit(mut self, account: &crate::types::Account, layer: crate::types::Layer, amount: crate::crypto::Amount) -> Self {
+    pub fn credit(
+        mut self,
+        account: &crate::types::Account,
+        layer: crate::types::Layer,
+        amount: crate::crypto::Amount,
+    ) -> Self {
         self.entries.push(Entry::credit(
-            crate::ids::EntryId::random(), self.id, self.journal_id,
-            account.id, layer, amount, account.ledger, account.code,
+            crate::ids::EntryId::random(),
+            self.id,
+            self.journal_id,
+            account.id,
+            layer,
+            amount,
+            account.ledger,
+            account.code,
         ));
         self
     }
@@ -333,7 +375,10 @@ impl TransferBuilder {
     /// `(account, secret)` pair in `signers`. For untrusted /
     /// fallible signing flows, prefer [`Self::try_signed_with`] which
     /// returns a `Result`.
-    pub fn signed_with(self, signers: &[(&crate::types::Account, &crate::crypto::SecretKey)]) -> Transfer {
+    pub fn signed_with(
+        self,
+        signers: &[(&crate::types::Account, &crate::crypto::SecretKey)],
+    ) -> Transfer {
         self.try_signed_with(signers)
             .expect("no SecretKey provided for a debited account")
     }
@@ -353,7 +398,8 @@ impl TransferBuilder {
         let mut debited_ids: alloc::vec::Vec<crate::ids::AccountId> = alloc::vec::Vec::new();
         for e in &t.entries {
             if matches!(e.direction, crate::types::Direction::Debit)
-                && !debited_ids.contains(&e.account_id) {
+                && !debited_ids.contains(&e.account_id)
+            {
                 debited_ids.push(e.account_id);
             }
         }

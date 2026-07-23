@@ -36,14 +36,38 @@ fn exchange_balances_per_currency_independently() {
     let usd = Iso4217::USD.as_ledger_id();
     let eur = Iso4217::EUR.as_ledger_id();
 
-    let (alice_usd, alice_usd_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, usd);
-    let (alice_eur, _) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Liability, eur);
-    let (vault_usd, _) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, usd);
-    let (vault_eur, vault_eur_kp) =
-        open_account(&mut ledger, &mut oracle, journal, &registrar, AccountKind::Asset, eur);
+    let (alice_usd, alice_usd_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+        usd,
+    );
+    let (alice_eur, _) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+        eur,
+    );
+    let (vault_usd, _) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+        usd,
+    );
+    let (vault_eur, vault_eur_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+        eur,
+    );
 
     // Same-currency check first: a one-way transfer alice_usd → alice_eur is
     // unbalanced per-currency and rejected.
@@ -90,11 +114,7 @@ fn exchange_balances_per_currency_independently() {
     };
 
     // Quick balance-via-history sanity (uses oracle openings).
-    fn settled_value(
-        ledger: &MemLedger,
-        oracle: &MemOracle,
-        account: &Account,
-    ) -> i64 {
+    fn settled_value(ledger: &MemLedger, oracle: &MemOracle, account: &Account) -> i64 {
         let mut dr = 0u64;
         let mut cr = 0u64;
         for transfer in ledger.transfers.values() {

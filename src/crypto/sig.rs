@@ -23,7 +23,10 @@ pub struct Signature {
 }
 
 impl Signature {
-    pub const ZERO: Self = Self { r: [0u8; 32], s: [0u8; 32] };
+    pub const ZERO: Self = Self {
+        r: [0u8; 32],
+        s: [0u8; 32],
+    };
 }
 
 pub const SCHNORR_DOMAIN: &[u8] = b"cipher-clerk/schnorr/v1";
@@ -31,11 +34,17 @@ pub const SCHNORR_DOMAIN: &[u8] = b"cipher-clerk/schnorr/v1";
 /// Verify a signature against an auth key and message. Returns `true`
 /// iff the signature is valid.
 pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool {
-    let p = match CompressedRistretto::from_slice(&auth_key.0).ok().and_then(|c| c.decompress()) {
+    let p = match CompressedRistretto::from_slice(&auth_key.0)
+        .ok()
+        .and_then(|c| c.decompress())
+    {
         Some(p) => p,
         None => return false,
     };
-    let big_r = match CompressedRistretto::from_slice(&sig.r).ok().and_then(|c| c.decompress()) {
+    let big_r = match CompressedRistretto::from_slice(&sig.r)
+        .ok()
+        .and_then(|c| c.decompress())
+    {
         Some(p) => p,
         None => return false,
     };
@@ -46,14 +55,17 @@ pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[&sig.r, &auth_key.0, msg]);
     #[cfg(feature = "pvm-precompile")]
     let e = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
-        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide)
-    ).0;
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide),
+    )
+    .0;
     #[cfg(not(feature = "pvm-precompile"))]
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
 
     #[cfg(feature = "pvm-precompile")]
     let (lhs, rhs) = {
-        use zkpvm_precompiles::{Scalar as ZScalar, RistrettoPoint as ZRP, RISTRETTO_BASEPOINT_TABLE as G};
+        use zkpvm_precompiles::{
+            RISTRETTO_BASEPOINT_TABLE as G, RistrettoPoint as ZRP, Scalar as ZScalar,
+        };
         let sz: ZScalar = s.into();
         let ez: ZScalar = e.into();
         let pz = ZRP::from_dalek(p);
@@ -84,13 +96,14 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     rng.fill_bytes(&mut nonce_bytes);
     #[cfg(feature = "pvm-precompile")]
     let k = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
-        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&nonce_bytes)
-    ).0;
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&nonce_bytes),
+    )
+    .0;
     #[cfg(not(feature = "pvm-precompile"))]
     let k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
     #[cfg(feature = "pvm-precompile")]
     let (big_r, pk) = {
-        use zkpvm_precompiles::{Scalar as ZScalar, RISTRETTO_BASEPOINT_TABLE as G};
+        use zkpvm_precompiles::{RISTRETTO_BASEPOINT_TABLE as G, Scalar as ZScalar};
         let kz: ZScalar = k.into();
         let skz: ZScalar = (*sk).into();
         ((&kz * &G).compress(), (&skz * &G).compress())
@@ -103,8 +116,9 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     let e_wide = blake2b_512(SCHNORR_DOMAIN, &[big_r.as_bytes(), pk.as_bytes(), msg]);
     #[cfg(feature = "pvm-precompile")]
     let e = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
-        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide)
-    ).0;
+        zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&e_wide),
+    )
+    .0;
     #[cfg(not(feature = "pvm-precompile"))]
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
     // Step 18: Schnorr's `s = k + e * sk` routes through the shim's
@@ -118,7 +132,10 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     };
     #[cfg(not(feature = "pvm-precompile"))]
     let s = k + e * sk;
-    Signature { r: big_r.to_bytes(), s: s.to_bytes() }
+    Signature {
+        r: big_r.to_bytes(),
+        s: s.to_bytes(),
+    }
 }
 
 /// A secret signing key. Constructable in `signing` mode via
@@ -160,9 +177,12 @@ impl SecretKey {
         let mut buf = [0u8; 64];
         rng.fill_bytes(&mut buf);
         #[cfg(feature = "pvm-precompile")]
-        return Self(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
-            zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&buf)
-        ).0);
+        return Self(
+            zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+                zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&buf),
+            )
+            .0,
+        );
         #[cfg(not(feature = "pvm-precompile"))]
         Self(DalekScalar::from_bytes_mod_order_wide(&buf))
     }
@@ -184,7 +204,7 @@ impl SecretKey {
     pub fn public_key(&self) -> AuthKey {
         #[cfg(feature = "pvm-precompile")]
         let p = {
-            use zkpvm_precompiles::{Scalar as ZScalar, RISTRETTO_BASEPOINT_TABLE as G};
+            use zkpvm_precompiles::{RISTRETTO_BASEPOINT_TABLE as G, Scalar as ZScalar};
             let sz: ZScalar = self.0.into();
             (&sz * &G).compress()
         };
@@ -197,7 +217,10 @@ impl SecretKey {
     /// secret: self, public: self.public_key() }`.
     pub fn into_keypair(self) -> Keypair {
         let public = self.public_key();
-        Keypair { secret: self, public }
+        Keypair {
+            secret: self,
+            public,
+        }
     }
 
     /// Sign `msg` with a fresh nonce drawn from `rng`.

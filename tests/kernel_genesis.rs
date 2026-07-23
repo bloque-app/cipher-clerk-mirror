@@ -12,11 +12,11 @@ use alloc::collections::BTreeMap;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{sign, AuthKey, Keypair, SecretKey};
+use cipher_clerk::crypto::{AuthKey, Keypair, SecretKey, sign};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
-use cipher_clerk::kernel::create_account::signing_message_for;
 use cipher_clerk::kernel::CreateAccount;
+use cipher_clerk::kernel::create_account::signing_message_for;
 use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Journal, Layer, Transfer,
@@ -32,15 +32,21 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
+    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
     fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
+    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
     fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
@@ -74,7 +80,11 @@ impl Oracle for NoopOracle {
         unreachable!("create_account does not call reveal_amount")
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
     fn next_blinding(&mut self) -> cipher_clerk::crypto::Blinding {
         cipher_clerk::crypto::Blinding::ZERO
@@ -82,10 +92,15 @@ impl Oracle for NoopOracle {
 }
 
 fn rand_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn keypair() -> (SecretKey, AuthKey) {
     let kp = Keypair::generate();
     (kp.secret, kp.public)
@@ -110,7 +125,10 @@ fn fresh_account(journal: JournalId, normal: Direction) -> Account {
 fn signed_creation(account: Account, registrar_sk: &SecretKey) -> CreateAccount {
     let msg = signing_message_for(&account);
     let sig = sign(registrar_sk, &msg, &mut OsRng);
-    CreateAccount { account, signature: sig }
+    CreateAccount {
+        account,
+        signature: sig,
+    }
 }
 
 #[test]

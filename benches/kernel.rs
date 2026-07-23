@@ -12,9 +12,9 @@
 //! All amounts are committed up front so commit-cost isn't double-
 //! counted into the apply_batch numbers.
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
-use cipher_clerk::crypto::{verify_signature, Amount, Blinding, Keypair};
+use cipher_clerk::crypto::{Amount, Blinding, Keypair, verify_signature};
 use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
 
@@ -61,7 +61,15 @@ fn bench_amount_commit(c: &mut Criterion) {
 
 /// Returns ledger / oracle / journal / (alice, alice_kp) / (bob, bob_kp)
 /// fully bootstrapped: journal exists, both accounts exist on it.
-fn bootstrapped() -> (MemLedger, MemOracle, JournalId, Account, Keypair, Account, Keypair) {
+fn bootstrapped() -> (
+    MemLedger,
+    MemOracle,
+    JournalId,
+    Account,
+    Keypair,
+    Account,
+    Keypair,
+) {
     let mut ledger = MemLedger::new();
     let mut oracle = MemOracle::new();
     let registrar = Keypair::generate();
@@ -89,8 +97,7 @@ fn bench_apply_one_transfer(c: &mut Criterion) {
                 // Setup is per-iteration: the kernel persists state, so
                 // we need a fresh ledger or unique TransferIds each
                 // round. Going with fresh ledger for clarity.
-                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) =
-                    bootstrapped();
+                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) = bootstrapped();
                 let amount = oracle.commit(100);
                 let transfer = Transfer::builder(journal)
                     .debit(&alice, Layer::Settled, amount)
@@ -148,8 +155,7 @@ fn bench_apply_two_phase(c: &mut Criterion) {
     c.bench_function("transfer/apply_batch/pending_then_post", |b| {
         b.iter_batched(
             || {
-                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) =
-                    bootstrapped();
+                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) = bootstrapped();
                 let amount = oracle.commit(100);
                 let pending_id = TransferId::random();
                 let pending = Transfer::builder(journal)

@@ -148,14 +148,8 @@ pub fn composite_root_from_subroots(
     pending_root: &[u8; 32],
 ) -> [u8; 32] {
     smt_node_hash(
-        &smt_node_hash(
-            &smt_node_hash(accounts_root, transfers_root),
-            journals_root,
-        ),
-        &smt_node_hash(
-            &smt_node_hash(external_ids_root, voided_root),
-            pending_root,
-        ),
+        &smt_node_hash(&smt_node_hash(accounts_root, transfers_root), journals_root),
+        &smt_node_hash(&smt_node_hash(external_ids_root, voided_root), pending_root),
     )
 }
 
@@ -357,7 +351,10 @@ mod tests {
         assert_ne!(with_void, with_pending, "sets are domain-separated");
         // Pending status code is committed, not just presence.
         let posted = composite_state_root(&[], &[], None, &[], &[], &[([0xF0; 16], 1)]);
-        assert_ne!(with_pending, posted, "the lifecycle code must move the root");
+        assert_ne!(
+            with_pending, posted,
+            "the lifecycle code must move the root"
+        );
     }
 
     #[test]

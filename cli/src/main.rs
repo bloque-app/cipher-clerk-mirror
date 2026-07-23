@@ -18,7 +18,7 @@ mod state;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use cipher_clerk::prelude::*;
@@ -134,8 +134,14 @@ mod parse_currency_tests {
 
     #[test]
     fn case_insensitive() {
-        assert_eq!(parse_currency("usdc").unwrap(), parse_currency("USDC").unwrap());
-        assert_eq!(parse_currency("Btc").unwrap(), parse_currency("BTC").unwrap());
+        assert_eq!(
+            parse_currency("usdc").unwrap(),
+            parse_currency("USDC").unwrap()
+        );
+        assert_eq!(
+            parse_currency("Btc").unwrap(),
+            parse_currency("BTC").unwrap()
+        );
     }
 
     #[test]
@@ -170,11 +176,11 @@ enum CliKind {
 impl From<CliKind> for AccountKind {
     fn from(c: CliKind) -> Self {
         match c {
-            CliKind::Asset     => AccountKind::Asset,
+            CliKind::Asset => AccountKind::Asset,
             CliKind::Liability => AccountKind::Liability,
-            CliKind::Equity    => AccountKind::Equity,
-            CliKind::Revenue   => AccountKind::Revenue,
-            CliKind::Expense   => AccountKind::Expense,
+            CliKind::Equity => AccountKind::Equity,
+            CliKind::Revenue => AccountKind::Revenue,
+            CliKind::Expense => AccountKind::Expense,
         }
     }
 }
@@ -456,10 +462,7 @@ enum ShieldedCmd {
     /// Move value from the local note pool back to a transparent
     /// account. Resolves the note by commitment-prefix; uses
     /// `dest`'s account secret as the spend key.
-    Open {
-        commit_prefix: String,
-        dest: String,
-    },
+    Open { commit_prefix: String, dest: String },
     /// List unspent and spent notes in the local pool.
     List,
 }
@@ -610,7 +613,13 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         }
         Cmd::ClerkPubkey => clerk_pubkey(state)?,
 
-        Cmd::Account(AccountCmd::Create { name, kind, code, currency, allow_negative }) => {
+        Cmd::Account(AccountCmd::Create {
+            name,
+            kind,
+            code,
+            currency,
+            allow_negative,
+        }) => {
             account_create(state, &name, kind, code, currency, allow_negative)?;
             save(state)?;
         }
@@ -636,47 +645,98 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             post_or_void(state, &pending_id_prefix, false)?;
             save(state)?;
         }
-        Cmd::Close { account, to, amount } => {
+        Cmd::Close {
+            account,
+            to,
+            amount,
+        } => {
             close_account(state, &account, &to, amount)?;
             save(state)?;
         }
-        Cmd::Exchange { from, to, from_amount, to_amount, fee } => {
+        Cmd::Exchange {
+            from,
+            to,
+            from_amount,
+            to_amount,
+            fee,
+        } => {
             exchange(state, &from, &to, from_amount, to_amount, fee)?;
             save(state)?;
         }
         Cmd::Balance { name } => show_balance(state, &name)?,
         Cmd::History { name, limit } => show_history(state, &name, limit)?,
 
-        Cmd::Prove(ProveCmd::BalanceAtLeast { name, threshold, out }) => {
+        Cmd::Prove(ProveCmd::BalanceAtLeast {
+            name,
+            threshold,
+            out,
+        }) => {
             prove_balance_at_least(state, &name, threshold, &out)?;
         }
         Cmd::Prove(ProveCmd::TransferExisted { id_prefix, out }) => {
             prove_transfer_existed_cli(state, &id_prefix, &out)?;
         }
-        Cmd::Prove(ProveCmd::TransferAmountEquals { id_prefix, value, out }) => {
+        Cmd::Prove(ProveCmd::TransferAmountEquals {
+            id_prefix,
+            value,
+            out,
+        }) => {
             prove_transfer_amount_equals_cli(state, &id_prefix, value, &out)?;
         }
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
 
         // ----- grouped advanced -----
-        Cmd::Cross(CrossCmd::Send { from, amount, to_clerk, to_ivk_pk, out }) => {
+        Cmd::Cross(CrossCmd::Send {
+            from,
+            amount,
+            to_clerk,
+            to_ivk_pk,
+            out,
+        }) => {
             cross_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
             save(state)?;
         }
-        Cmd::Cross(CrossCmd::Receive { to, voucher, from_clerk, expected_root_before }) => {
-            cross_receive(state, &to, &voucher, &from_clerk, expected_root_before.as_deref())?;
-            save(state)?;
-        }
-
-        Cmd::Shielded(ShieldedCmd::Send { from, amount, to_clerk, to_ivk_pk, to_address, fmd_precision, out }) => {
-            shielded_send(
-                state, &from, amount, &to_clerk,
-                to_ivk_pk.as_deref(), to_address.as_deref(),
-                fmd_precision, &out,
+        Cmd::Cross(CrossCmd::Receive {
+            to,
+            voucher,
+            from_clerk,
+            expected_root_before,
+        }) => {
+            cross_receive(
+                state,
+                &to,
+                &voucher,
+                &from_clerk,
+                expected_root_before.as_deref(),
             )?;
             save(state)?;
         }
-        Cmd::Shielded(ShieldedCmd::Receive { voucher, from_clerk }) => {
+
+        Cmd::Shielded(ShieldedCmd::Send {
+            from,
+            amount,
+            to_clerk,
+            to_ivk_pk,
+            to_address,
+            fmd_precision,
+            out,
+        }) => {
+            shielded_send(
+                state,
+                &from,
+                amount,
+                &to_clerk,
+                to_ivk_pk.as_deref(),
+                to_address.as_deref(),
+                fmd_precision,
+                &out,
+            )?;
+            save(state)?;
+        }
+        Cmd::Shielded(ShieldedCmd::Receive {
+            voucher,
+            from_clerk,
+        }) => {
             shielded_receive(state, &voucher, &from_clerk)?;
             save(state)?;
         }
@@ -684,13 +744,22 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             seal_note(state, &from, &to, amount)?;
             save(state)?;
         }
-        Cmd::Shielded(ShieldedCmd::Open { commit_prefix, dest }) => {
+        Cmd::Shielded(ShieldedCmd::Open {
+            commit_prefix,
+            dest,
+        }) => {
             open_note(state, &commit_prefix, &dest)?;
             save(state)?;
         }
         Cmd::Shielded(ShieldedCmd::List) => notes_list(state)?,
 
-        Cmd::Settle(SettleCmd::File { peer, currency, window_start, window_end, out }) => {
+        Cmd::Settle(SettleCmd::File {
+            peer,
+            currency,
+            window_start,
+            window_end,
+            out,
+        }) => {
             settle(state, &peer, currency, window_start, window_end, &out)?;
         }
         Cmd::Settle(SettleCmd::Verify { path }) => settle_verify(&path)?,
@@ -700,15 +769,22 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::Audit(AuditCmd::Scan { fvk, issuer, files }) => audit_scan(&fvk, &issuer, &files)?,
 
         Cmd::Fmd(FmdCmd::ClueKey { name, out }) => account_fmd_clue_key(state, &name, &out)?,
-        Cmd::Fmd(FmdCmd::DetectionKey { name, precision, address, out }) => {
-            account_fmd_detection_key(state, &name, precision, address.as_deref(), &out)?
-        }
-        Cmd::Fmd(FmdCmd::Flag { voucher, clue_key, precision, out }) => {
-            fmd_flag(&voucher, &clue_key, precision, &out)?
-        }
-        Cmd::Fmd(FmdCmd::Prefilter { detection_key, files }) => {
-            fmd_prefilter(&detection_key, &files)?
-        }
+        Cmd::Fmd(FmdCmd::DetectionKey {
+            name,
+            precision,
+            address,
+            out,
+        }) => account_fmd_detection_key(state, &name, precision, address.as_deref(), &out)?,
+        Cmd::Fmd(FmdCmd::Flag {
+            voucher,
+            clue_key,
+            precision,
+            out,
+        }) => fmd_flag(&voucher, &clue_key, precision, &out)?,
+        Cmd::Fmd(FmdCmd::Prefilter {
+            detection_key,
+            files,
+        }) => fmd_prefilter(&detection_key, &files)?,
 
         Cmd::Stealth(StealthCmd::Address { name, index }) => {
             account_stealth_address(state, &name, index)?
@@ -876,7 +952,11 @@ fn init(state: &mut State, code: u16) -> Result<()> {
     let journal = state.ledger.bootstrap_journal(registrar.public, code);
     state.journal_id = Some(journal);
     state.registrar_secret = Some(registrar.secret);
-    println!("initialized journal {} (code {})", hex::encode(journal.0), code);
+    println!(
+        "initialized journal {} (code {})",
+        hex::encode(journal.0),
+        code
+    );
 
     // Bootstrap a USD vault as the default standing account; further
     // currencies get vaults auto-created on first `deposit`/`exchange`.
@@ -908,8 +988,13 @@ fn ensure_vault(state: &mut State, currency: u32) -> Result<Account> {
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let kp = Keypair::generate();
-    let vault =
-        Account::open(AccountKind::Asset, journal, kp.public, currency, BankCode::Vault);
+    let vault = Account::open(
+        AccountKind::Asset,
+        journal,
+        kp.public,
+        currency,
+        BankCode::Vault,
+    );
     let create = CreateAccount::signed(vault.clone(), registrar);
     let results = cipher_clerk::apply_account_creations(
         &mut state.ledger,
@@ -918,11 +1003,17 @@ fn ensure_vault(state: &mut State, currency: u32) -> Result<Account> {
         timestamp_seed(),
     );
     if results[0].status != EventStatus::Created {
-        bail!("kernel rejected vault creation for `{name}`: {:?}", results[0].status);
+        bail!(
+            "kernel rejected vault creation for `{name}`: {:?}",
+            results[0].status
+        );
     }
     state.names.insert(name.clone(), vault.id);
     state.secrets.insert(vault.id.0, kp.secret);
-    println!("created standing vault account `{name}` ({})", hex::encode(vault.id.0));
+    println!(
+        "created standing vault account `{name}` ({})",
+        hex::encode(vault.id.0)
+    );
     Ok(vault)
 }
 
@@ -993,8 +1084,9 @@ fn close_account(state: &mut State, account: &str, to: &str, amount: u64) -> Res
         .signed_with(&[(&from_acc, &from_secret)]);
     let transfer_id = t.id;
 
-    let results =
-        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected close: {:?}", r.status);
@@ -1026,11 +1118,9 @@ fn transfer(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> 
         .signed_with(&[(&from_acc, &from_secret)]);
     let transfer_id = t.id;
 
-    let results = state.ledger.apply_batch_with_openings(
-        &[t],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected transfer: {:?}", r.status);
@@ -1065,11 +1155,9 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
         .signed_with(&[(&vault, &vault_secret)]);
     let transfer_id = t.id;
 
-    let results = state.ledger.apply_batch_with_openings(
-        &[t],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected deposit: {:?}", r.status);
@@ -1135,11 +1223,17 @@ fn ensure_peer_account(
         timestamp_seed(),
     );
     if results[0].status != EventStatus::Created {
-        bail!("kernel rejected peer-account creation `{name}`: {:?}", results[0].status);
+        bail!(
+            "kernel rejected peer-account creation `{name}`: {:?}",
+            results[0].status
+        );
     }
     state.names.insert(name.clone(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
-    println!("created peer-bound account `{name}` ({})", hex::encode(account.id.0));
+    println!(
+        "created peer-bound account `{name}` ({})",
+        hex::encode(account.id.0)
+    );
     Ok(account)
 }
 
@@ -1192,8 +1286,7 @@ fn account_fmd_clue_key(state: &State, name: &str, out: &std::path::Path) -> Res
     let spend = SpendKey::from_bytes(secret.to_bytes())
         .ok_or_else(|| anyhow!("non-canonical secret for `{name}`"))?;
     let ck = spend.fmd_root_key().clue_key();
-    std::fs::write(out, ck.to_bytes())
-        .context(format!("write {}", out.display()))?;
+    std::fs::write(out, ck.to_bytes()).context(format!("write {}", out.display()))?;
     println!(
         "FMD clue key for `{name}` → {}\n  (EXPERIMENTAL — scheme unaudited)",
         out.display()
@@ -1225,8 +1318,7 @@ fn account_fmd_detection_key(
         // Per-address (compact) detection key. The address scopes
         // detection to one stealth identity — the scanner cannot
         // prefilter for any other address held by this account.
-        let addr = Address::from_bech32(s)
-            .ok_or_else(|| anyhow!("malformed stealth address"))?;
+        let addr = Address::from_bech32(s).ok_or_else(|| anyhow!("malformed stealth address"))?;
         let ivk = spend.incoming_viewing_key();
         let dtk = ivk.compact_fmd_secret(&addr.d);
         // Sanity: address's bundled ck_d must match this account's
@@ -1245,8 +1337,7 @@ fn account_fmd_detection_key(
         (dk.to_bytes(), "wallet-level".to_string())
     };
 
-    std::fs::write(out, &bytes)
-        .context(format!("write {}", out.display()))?;
+    std::fs::write(out, &bytes).context(format!("write {}", out.display()))?;
     println!(
         "FMD detection key for `{name}` ({scope}, γ={precision}, FP rate ≈ 1/{}) → {}\n  (EXPERIMENTAL)",
         1u32 << precision,
@@ -1282,17 +1373,17 @@ fn fmd_flag(
     out: &std::path::Path,
 ) -> Result<()> {
     use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
-    use cipher_clerk::fmd::{ClueKey, Precision, CLUE_KEY_BYTES};
+    use cipher_clerk::fmd::{CLUE_KEY_BYTES, ClueKey, Precision};
     use cipher_clerk::voucher::ShieldedVoucher;
 
     let prec = Precision::new(precision)
         .ok_or_else(|| anyhow!("precision must be 1..=24, got {precision}"))?;
-    let voucher_bytes = std::fs::read(voucher_path)
-        .context(format!("read {}", voucher_path.display()))?;
+    let voucher_bytes =
+        std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
     let voucher = ShieldedVoucher::from_bytes(&voucher_bytes)
         .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
-    let ck_bytes_v = std::fs::read(clue_key_path)
-        .context(format!("read {}", clue_key_path.display()))?;
+    let ck_bytes_v =
+        std::fs::read(clue_key_path).context(format!("read {}", clue_key_path.display()))?;
     if ck_bytes_v.len() != CLUE_KEY_BYTES {
         bail!(
             "clue key file: expected {CLUE_KEY_BYTES} bytes, got {}",
@@ -1301,12 +1392,10 @@ fn fmd_flag(
     }
     let mut ck_buf = [0u8; CLUE_KEY_BYTES];
     ck_buf.copy_from_slice(&ck_bytes_v);
-    let ck = ClueKey::from_bytes(&ck_buf)
-        .ok_or_else(|| anyhow!("malformed clue key"))?;
+    let ck = ClueKey::from_bytes(&ck_buf).ok_or_else(|| anyhow!("malformed clue key"))?;
 
     let flagged = FlaggedShieldedVoucher::new(voucher, &ck, prec, &mut rand_core::OsRng);
-    std::fs::write(out, flagged.to_bytes())
-        .context(format!("write {}", out.display()))?;
+    std::fs::write(out, flagged.to_bytes()).context(format!("write {}", out.display()))?;
     println!(
         "FMD-flagged voucher → {} (γ={precision})\n  scanners can prefilter; full scan still requires the recipient's IVK",
         out.display()
@@ -1314,10 +1403,7 @@ fn fmd_flag(
     Ok(())
 }
 
-fn fmd_prefilter(
-    detection_key_path: &std::path::Path,
-    files: &[PathBuf],
-) -> Result<()> {
+fn fmd_prefilter(detection_key_path: &std::path::Path, files: &[PathBuf]) -> Result<()> {
     use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
     use cipher_clerk::fmd::{CompactDetectionKey, DetectionKey};
 
@@ -1352,8 +1438,7 @@ fn fmd_prefilter(
     let mut misses = 0usize;
     let mut malformed = 0usize;
     for path in files {
-        let bytes =
-            std::fs::read(path).context(format!("read {}", path.display()))?;
+        let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
         match FlaggedShieldedVoucher::from_bytes(&bytes) {
             Some(flagged) => {
                 let matched = match &dk {
@@ -1395,8 +1480,8 @@ fn audit_scan(fvk_hex: &str, issuer_hex: &str, files: &[PathBuf]) -> Result<()> 
     }
     let mut fvk_bytes = [0u8; 64];
     fvk_bytes.copy_from_slice(&fvk_bytes_v);
-    let fvk = FullViewingKey::from_bytes(&fvk_bytes)
-        .ok_or_else(|| anyhow!("non-canonical fvk bytes"))?;
+    let fvk =
+        FullViewingKey::from_bytes(&fvk_bytes).ok_or_else(|| anyhow!("non-canonical fvk bytes"))?;
     let issuer = parse_pubkey("issuer", issuer_hex)?;
 
     if files.is_empty() {
@@ -1405,8 +1490,7 @@ fn audit_scan(fvk_hex: &str, issuer_hex: &str, files: &[PathBuf]) -> Result<()> 
     let mut hits = 0usize;
     let mut misses = 0usize;
     for path in files {
-        let bytes =
-            std::fs::read(path).context(format!("read {}", path.display()))?;
+        let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
         let voucher = match ShieldedVoucher::from_bytes(&bytes) {
             Some(v) => v,
             None => {
@@ -1493,8 +1577,9 @@ fn cross_send(
         .signed_with(&[(&from_acc, &from_secret)]);
     let local_id = t.id;
 
-    let results =
-        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     if results[0].status != EventStatus::Created {
         bail!("kernel rejected local debit: {:?}", results[0].status);
     }
@@ -1541,7 +1626,8 @@ fn cross_send(
         issuer_secret,
     );
 
-    std::fs::write(out_path, voucher.to_bytes()).context(format!("write {}", out_path.display()))?;
+    std::fs::write(out_path, voucher.to_bytes())
+        .context(format!("write {}", out_path.display()))?;
     println!(
         "cross send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
         currency_display(from_acc.ledger),
@@ -1558,21 +1644,22 @@ fn cross_receive(
     from_clerk_hex: &str,
     expected_root_before_hex: Option<&str>,
 ) -> Result<()> {
-    use cipher_clerk::voucher::Voucher;
     use cipher_clerk::viewing_keys::SpendKey;
+    use cipher_clerk::voucher::Voucher;
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
-    let bytes = std::fs::read(voucher_path)
-        .context(format!("read {}", voucher_path.display()))?;
-    let voucher = Voucher::from_bytes(&bytes)
-        .ok_or_else(|| anyhow!("malformed voucher file"))?;
+    let bytes = std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
+    let voucher = Voucher::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed voucher file"))?;
     let expected_root_before = match expected_root_before_hex {
         Some(s) => {
             let bytes = hex::decode(s.trim()).context("hex decode expected-root-before")?;
             if bytes.len() != 32 {
-                bail!("expected-root-before must be 32 bytes hex, got {} bytes", bytes.len());
+                bail!(
+                    "expected-root-before must be 32 bytes hex, got {} bytes",
+                    bytes.len()
+                );
             }
             let mut buf = [0u8; 32];
             buf.copy_from_slice(&bytes);
@@ -1597,12 +1684,8 @@ fn cross_receive(
         let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
         match voucher.proof.mode {
             cipher_clerk::proof::Mode::Signature => {
-                cipher_clerk::proof::signature::verify(
-                    &pub_bytes,
-                    &from_clerk,
-                    &voucher.proof,
-                )
-                .map_err(|e| anyhow!("voucher inner-proof verification failed: {e:?}"))?;
+                cipher_clerk::proof::signature::verify(&pub_bytes, &from_clerk, &voucher.proof)
+                    .map_err(|e| anyhow!("voucher inner-proof verification failed: {e:?}"))?;
             }
             cipher_clerk::proof::Mode::External => {
                 bail!(
@@ -1658,8 +1741,9 @@ fn cross_receive(
         .credit(&to_acc, Layer::Settled, voucher.amount_commit)
         .signed_with(&[(&incoming, &incoming_secret)]);
     let local_id = t.id;
-    let results =
-        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     if results[0].status != EventStatus::Created {
         bail!("kernel rejected local credit: {:?}", results[0].status);
     }
@@ -1699,8 +1783,14 @@ fn settle(
         .get(&outgoing_name)
         .and_then(|id| state.ledger.accounts.get(&id.0))
         .map(|a| {
-            let cr = a.balances[Layer::Settled.as_index()].cr.to_point().unwrap_or_else(RistrettoPoint::identity);
-            let dr = a.balances[Layer::Settled.as_index()].dr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            let cr = a.balances[Layer::Settled.as_index()]
+                .cr
+                .to_point()
+                .unwrap_or_else(RistrettoPoint::identity);
+            let dr = a.balances[Layer::Settled.as_index()]
+                .dr
+                .to_point()
+                .unwrap_or_else(RistrettoPoint::identity);
             cr - dr
         })
         .unwrap_or_else(RistrettoPoint::identity);
@@ -1709,8 +1799,14 @@ fn settle(
         .get(&incoming_name)
         .and_then(|id| state.ledger.accounts.get(&id.0))
         .map(|a| {
-            let dr = a.balances[Layer::Settled.as_index()].dr.to_point().unwrap_or_else(RistrettoPoint::identity);
-            let cr = a.balances[Layer::Settled.as_index()].cr.to_point().unwrap_or_else(RistrettoPoint::identity);
+            let dr = a.balances[Layer::Settled.as_index()]
+                .dr
+                .to_point()
+                .unwrap_or_else(RistrettoPoint::identity);
+            let cr = a.balances[Layer::Settled.as_index()]
+                .cr
+                .to_point()
+                .unwrap_or_else(RistrettoPoint::identity);
             dr - cr
         })
         .unwrap_or_else(RistrettoPoint::identity);
@@ -1726,8 +1822,7 @@ fn settle(
         net_flow,
         claimant_secret,
     );
-    std::fs::write(out_path, claim.to_bytes())
-        .context(format!("write {}", out_path.display()))?;
+    std::fs::write(out_path, claim.to_bytes()).context(format!("write {}", out_path.display()))?;
     let cur_label = currency_display(currency);
     println!(
         "settlement claim → {}\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{window_start}, {window_end}]",
@@ -1741,8 +1836,8 @@ fn settle(
 fn settle_verify(path: &std::path::Path) -> Result<()> {
     use cipher_clerk::settlement::SettlementClaim;
     let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-    let claim = SettlementClaim::from_bytes(&bytes)
-        .ok_or_else(|| anyhow!("malformed settlement claim"))?;
+    let claim =
+        SettlementClaim::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed settlement claim"))?;
     claim
         .verify_signature()
         .map_err(|e| anyhow!("settlement signature failed: {e:?}"))?;
@@ -1758,7 +1853,7 @@ fn settle_verify(path: &std::path::Path) -> Result<()> {
 }
 
 fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Result<()> {
-    use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
+    use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
     let a_bytes = std::fs::read(a_path).context(format!("read {}", a_path.display()))?;
     let b_bytes = std::fs::read(b_path).context(format!("read {}", b_path.display()))?;
     let a = SettlementClaim::from_bytes(&a_bytes).ok_or_else(|| anyhow!("malformed claim A"))?;
@@ -1802,8 +1897,13 @@ fn ensure_pool(state: &mut State, currency: u32) -> Result<Account> {
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let kp = Keypair::generate();
-    let account =
-        Account::open(AccountKind::Asset, journal, kp.public, currency, BankCode::Vault);
+    let account = Account::open(
+        AccountKind::Asset,
+        journal,
+        kp.public,
+        currency,
+        BankCode::Vault,
+    );
     let create = CreateAccount::signed(account.clone(), registrar);
     let results = cipher_clerk::apply_account_creations(
         &mut state.ledger,
@@ -1812,20 +1912,21 @@ fn ensure_pool(state: &mut State, currency: u32) -> Result<Account> {
         timestamp_seed(),
     );
     if results[0].status != EventStatus::Created {
-        bail!("kernel rejected pool-account creation `{name}`: {:?}", results[0].status);
+        bail!(
+            "kernel rejected pool-account creation `{name}`: {:?}",
+            results[0].status
+        );
     }
     state.names.insert(name.clone(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
-    println!("created shielded-pool account `{name}` ({})", hex::encode(account.id.0));
+    println!(
+        "created shielded-pool account `{name}` ({})",
+        hex::encode(account.id.0)
+    );
     Ok(account)
 }
 
-fn seal_note(
-    state: &mut State,
-    from: &str,
-    to: &str,
-    amount: u64,
-) -> Result<()> {
+fn seal_note(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
     use rand_core::RngCore;
     let journal = state
         .journal_id
@@ -1905,7 +2006,10 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
         bail!("no note matches commit prefix `{commit_prefix}`");
     }
     if hits.len() > 1 {
-        bail!("ambiguous prefix `{commit_prefix}`: matches {} notes", hits.len());
+        bail!(
+            "ambiguous prefix `{commit_prefix}`: matches {} notes",
+            hits.len()
+        );
     }
     let commit_bytes = *hits.remove(0);
     let note = state.notes.get(&commit_bytes).cloned().unwrap();
@@ -1924,10 +2028,11 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
     let mut owner_secret_opt: Option<SecretKey> = None;
     for secret in state.secrets.values() {
         if let Some(spend_candidate) = SpendKey::from_bytes(secret.to_bytes())
-            && spend_candidate.incoming_viewing_key().public().0 == note.owner.0 {
-                owner_secret_opt = Some(secret.clone());
-                break;
-            }
+            && spend_candidate.incoming_viewing_key().public().0 == note.owner.0
+        {
+            owner_secret_opt = Some(secret.clone());
+            break;
+        }
     }
     let owner_secret = owner_secret_opt
         .ok_or_else(|| anyhow!("no local account's IVK pubkey matches the note's owner"))?;
@@ -1973,7 +2078,10 @@ fn notes_list(state: &State) -> Result<()> {
         return Ok(());
     }
     if !state.notes.is_empty() {
-        println!("{:<14} {:>10} {:<10} {:<14}", "COMMIT", "VALUE", "CURRENCY", "OWNER");
+        println!(
+            "{:<14} {:>10} {:<10} {:<14}",
+            "COMMIT", "VALUE", "CURRENCY", "OWNER"
+        );
         for (commit, note) in &state.notes {
             let owner_name = state
                 .ledger
@@ -2012,8 +2120,8 @@ fn shielded_send(
     fmd_precision: Option<u8>,
     out_path: &std::path::Path,
 ) -> Result<()> {
-    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
     use cipher_clerk::fmd::Precision;
+    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
     use cipher_clerk::notes::Note;
     use cipher_clerk::stealth::Address;
     use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
@@ -2024,7 +2132,9 @@ fn shielded_send(
         bail!("--fmd-precision requires --to-address (the bundled ck_d is the FMD clue key)");
     }
 
-    let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
 
     // Resolve recipient: either a Bech32m stealth address (preferred
@@ -2061,13 +2171,18 @@ fn shielded_send(
     // amount_commit on their side).
     let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
     let amt = cipher_clerk::crypto::Amount::commit(amount, &transfer_blinding);
-    state.oracle.openings.insert(amt.0, (amount, transfer_blinding));
+    state
+        .oracle
+        .openings
+        .insert(amt.0, (amount, transfer_blinding));
     let t = Transfer::builder(journal)
         .debit(&from_acc, Layer::Settled, amt)
         .credit(&outgoing, Layer::Settled, amt)
         .signed_with(&[(&from_acc, &from_secret)]);
     let local_id = t.id;
-    let results = state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     if results[0].status != EventStatus::Created {
         bail!("kernel rejected local debit: {:?}", results[0].status);
     }
@@ -2166,13 +2281,15 @@ fn shielded_send(
                 &mut rand_core::OsRng,
             )
             .ok_or_else(|| anyhow!("address ck_d does not decompress"))?;
-            (flagged.to_bytes(), Some(format!("flagged at γ={gamma} (FP rate 2^-{gamma})")))
+            (
+                flagged.to_bytes(),
+                Some(format!("flagged at γ={gamma} (FP rate 2^-{gamma})")),
+            )
         }
         _ => (voucher.to_bytes(), None),
     };
 
-    std::fs::write(out_path, &bytes)
-        .context(format!("write {}", out_path.display()))?;
+    std::fs::write(out_path, &bytes).context(format!("write {}", out_path.display()))?;
     let cur_label = currency_display(from_acc.ledger);
     println!(
         "shielded send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
@@ -2191,16 +2308,15 @@ fn shielded_receive(
     voucher_path: &std::path::Path,
     from_clerk_hex: &str,
 ) -> Result<()> {
-    use cipher_clerk::fmd::voucher::{
-        FlaggedShieldedVoucher, FLAGGED_SHIELDED_VOUCHER_DOMAIN,
-    };
+    use cipher_clerk::fmd::voucher::{FLAGGED_SHIELDED_VOUCHER_DOMAIN, FlaggedShieldedVoucher};
     use cipher_clerk::viewing_keys::{IncomingViewingKey, SpendKey};
     use cipher_clerk::voucher::ShieldedVoucher;
 
-    let journal = state.journal_id.ok_or_else(|| anyhow!("ledger not initialized"))?;
+    let journal = state
+        .journal_id
+        .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
-    let bytes = std::fs::read(voucher_path)
-        .context(format!("read {}", voucher_path.display()))?;
+    let bytes = std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
 
     // Auto-detect the wire form: FlaggedShieldedVoucher prefixes with
     // its own domain tag. We don't act on the flag here (the wallet
@@ -2255,14 +2371,10 @@ fn shielded_receive(
         let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
         match voucher.proof.mode {
             cipher_clerk::proof::Mode::Signature => {
-                cipher_clerk::proof::signature::verify(
-                    &pub_bytes,
-                    &from_clerk,
-                    &voucher.proof,
-                )
-                .map_err(|e| {
-                    anyhow!("shielded-voucher inner-proof verification failed: {e:?}")
-                })?;
+                cipher_clerk::proof::signature::verify(&pub_bytes, &from_clerk, &voucher.proof)
+                    .map_err(|e| {
+                        anyhow!("shielded-voucher inner-proof verification failed: {e:?}")
+                    })?;
             }
             cipher_clerk::proof::Mode::External => {
                 bail!(
@@ -2305,7 +2417,9 @@ fn shielded_receive(
         .credit(&pool, Layer::Settled, voucher.amount_commit)
         .signed_with(&[(&incoming, &incoming_secret)]);
     let local_id = t.id;
-    let results = state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     if results[0].status != EventStatus::Created {
         bail!("kernel rejected local credit: {:?}", results[0].status);
     }
@@ -2331,18 +2445,39 @@ fn shielded_receive(
 fn voucher_inspect(path: &std::path::Path) -> Result<()> {
     use cipher_clerk::voucher::Voucher;
     let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-    let voucher = Voucher::from_bytes(&bytes)
-        .ok_or_else(|| anyhow!("malformed voucher file"))?;
+    let voucher = Voucher::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed voucher file"))?;
     println!("voucher inspection:");
     println!("  file size:           {} bytes", bytes.len());
-    println!("  amount commit:       {}", hex::encode(voucher.amount_commit.0));
-    println!("  ephemeral pubkey:    {}", hex::encode(voucher.envelope.ephemeral_pub.0));
-    println!("  envelope ciphertext: {} bytes ({})", voucher.envelope.ciphertext.len(), hex::encode(&voucher.envelope.ciphertext));
-    println!("  state_root_before:   {}", hex::encode(voucher.state_root_before));
-    println!("  state_root_after:    {}", hex::encode(voucher.state_root_after));
+    println!(
+        "  amount commit:       {}",
+        hex::encode(voucher.amount_commit.0)
+    );
+    println!(
+        "  ephemeral pubkey:    {}",
+        hex::encode(voucher.envelope.ephemeral_pub.0)
+    );
+    println!(
+        "  envelope ciphertext: {} bytes ({})",
+        voucher.envelope.ciphertext.len(),
+        hex::encode(&voucher.envelope.ciphertext)
+    );
+    println!(
+        "  state_root_before:   {}",
+        hex::encode(voucher.state_root_before)
+    );
+    println!(
+        "  state_root_after:    {}",
+        hex::encode(voucher.state_root_after)
+    );
     println!("  proof bytes:         {} bytes", voucher.proof.bytes.len());
-    println!("  signature.r:         {}", hex::encode(voucher.signature.r));
-    println!("  signature.s:         {}", hex::encode(voucher.signature.s));
+    println!(
+        "  signature.r:         {}",
+        hex::encode(voucher.signature.r)
+    );
+    println!(
+        "  signature.s:         {}",
+        hex::encode(voucher.signature.s)
+    );
     println!("\n  (run `cross receive` to verify signature + decrypt envelope + post locally)");
     Ok(())
 }
@@ -2372,8 +2507,7 @@ fn prove_balance_at_least(
         state_root,
         secret,
     );
-    std::fs::write(out_path, &proof.bytes)
-        .context(format!("write {}", out_path.display()))?;
+    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
     println!(
         "disclosure proof → {}\n  claim: balance(`{name}` @ Settled) ≥ {threshold}\n  state_root: {}\n  clerk:      {}",
         out_path.display(),
@@ -2394,13 +2528,8 @@ fn prove_transfer_existed_cli(
         .as_ref()
         .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let state_root = state.ledger.root();
-    let proof = cipher_clerk::disclosure::prove_transfer_existed(
-        transfer.id,
-        state_root,
-        secret,
-    );
-    std::fs::write(out_path, &proof.bytes)
-        .context(format!("write {}", out_path.display()))?;
+    let proof = cipher_clerk::disclosure::prove_transfer_existed(transfer.id, state_root, secret);
+    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
     println!(
         "disclosure proof → {}\n  claim: transfer {} exists\n  state_root: {}\n  clerk:      {}",
         out_path.display(),
@@ -2451,8 +2580,7 @@ fn prove_transfer_amount_equals_cli(
         state_root,
         secret,
     );
-    std::fs::write(out_path, &proof.bytes)
-        .context(format!("write {}", out_path.display()))?;
+    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
     println!(
         "disclosure proof → {}\n  claim: transfer {} amount = {value}\n  state_root: {}\n  clerk:      {}",
         out_path.display(),
@@ -2483,7 +2611,7 @@ fn prove_transfer_amount_equals_cli(
 fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()> {
     use cipher_clerk::disclosure::proof as dp;
     use cipher_clerk::disclosure::{DisclosureKind, DisclosureProof};
-    use cipher_clerk::proof::{signature, Mode, Proof};
+    use cipher_clerk::proof::{Mode, Proof, signature};
 
     let bytes = std::fs::read(proof_path).context(format!("read {}", proof_path.display()))?;
     let proof_record = DisclosureProof { bytes };
@@ -2617,11 +2745,17 @@ fn ensure_fx_revenue(state: &mut State, currency: u32) -> Result<Account> {
         timestamp_seed(),
     );
     if results[0].status != EventStatus::Created {
-        bail!("kernel rejected fx-revenue creation `{name}`: {:?}", results[0].status);
+        bail!(
+            "kernel rejected fx-revenue creation `{name}`: {:?}",
+            results[0].status
+        );
     }
     state.names.insert(name.clone(), acct.id);
     state.secrets.insert(acct.id.0, kp.secret);
-    println!("created standing FX-revenue account `{name}` ({})", hex::encode(acct.id.0));
+    println!(
+        "created standing FX-revenue account `{name}` ({})",
+        hex::encode(acct.id.0)
+    );
     Ok(acct)
 }
 
@@ -2653,7 +2787,12 @@ fn exchange(
     let to_vault_secret = state
         .secrets
         .get(&to_vault.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for vault `{}`", vault_name(to_acc.ledger)))?
+        .ok_or_else(|| {
+            anyhow!(
+                "no secret on file for vault `{}`",
+                vault_name(to_acc.ledger)
+            )
+        })?
         .clone();
 
     if fee == 0 {
@@ -2668,7 +2807,9 @@ fn exchange(
             .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
         let transfer_id = t.id;
         let results =
-            state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+            state
+                .ledger
+                .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
         let r = &results[0];
         if r.status != EventStatus::Created {
             bail!("kernel rejected exchange: {:?}", r.status);
@@ -2690,17 +2831,27 @@ fn exchange(
     // For blindings we need b1 = b2 + b3, so we compose b1 explicitly
     // from two fresh draws.
     let fx_revenue = ensure_fx_revenue(state, from_acc.ledger)?;
-    let total_from = from_amount.checked_add(fee).ok_or_else(|| anyhow!("from + fee overflow"))?;
+    let total_from = from_amount
+        .checked_add(fee)
+        .ok_or_else(|| anyhow!("from + fee overflow"))?;
     let payout_blinding = Blinding::random(&mut rand_core::OsRng);
     let fee_blinding = Blinding::random(&mut rand_core::OsRng);
     let total_blinding = {
         use curve25519_dalek::scalar::Scalar;
-        let p = Scalar::from_canonical_bytes(payout_blinding.0).into_option().unwrap();
-        let f = Scalar::from_canonical_bytes(fee_blinding.0).into_option().unwrap();
+        let p = Scalar::from_canonical_bytes(payout_blinding.0)
+            .into_option()
+            .unwrap();
+        let f = Scalar::from_canonical_bytes(fee_blinding.0)
+            .into_option()
+            .unwrap();
         Blinding((p + f).to_bytes())
     };
-    let from_total_amt = state.oracle.commit_with_blinding(total_from, total_blinding);
-    let from_payout_amt = state.oracle.commit_with_blinding(from_amount, payout_blinding);
+    let from_total_amt = state
+        .oracle
+        .commit_with_blinding(total_from, total_blinding);
+    let from_payout_amt = state
+        .oracle
+        .commit_with_blinding(from_amount, payout_blinding);
     let fee_amt = state.oracle.commit_with_blinding(fee, fee_blinding);
     let to_amt = state.oracle.commit(to_amount);
 
@@ -2712,8 +2863,9 @@ fn exchange(
         .credit(&to_acc, Layer::Settled, to_amt)
         .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
     let transfer_id = t.id;
-    let results =
-        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected exchange: {:?}", r.status);
@@ -2748,8 +2900,9 @@ fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
         .signed_with(&[(&from_acc, &from_secret)]);
     let pending_id = t.id;
 
-    let results =
-        state.ledger.apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
+    let results = state
+        .ledger
+        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!("kernel rejected pending: {:?}", r.status);
@@ -2805,11 +2958,10 @@ fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Re
     use rand_core::OsRng;
     t.signatures = secrets.iter().map(|sk| sk.sign(&msg, &mut OsRng)).collect();
 
-    let results = state.ledger.apply_batch_with_openings(
-        &[t.clone()],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
+    let results =
+        state
+            .ledger
+            .apply_batch_with_openings(&[t.clone()], &mut state.oracle, timestamp_seed());
     let r = &results[0];
     if r.status != EventStatus::Created {
         bail!(
@@ -2842,7 +2994,10 @@ fn find_transfer_by_prefix(
         bail!("no transfer found matching `{prefix}`");
     }
     if hits.len() > 1 {
-        bail!("ambiguous prefix `{prefix}`: matches {} transfers", hits.len());
+        bail!(
+            "ambiguous prefix `{prefix}`: matches {} transfers",
+            hits.len()
+        );
     }
     Ok(hits.remove(0).clone())
 }
@@ -2865,13 +3020,19 @@ fn show_history(state: &State, name: &str, limit: usize) -> Result<()> {
         println!("{name}: no transfers yet");
         return Ok(());
     }
-    println!("{:<12} {:<14} {:<10} {:<10} {:>10}", "TRANSFER", "TIMESTAMP", "FROM", "TO", "VALUE");
+    println!(
+        "{:<12} {:<14} {:<10} {:<10} {:>10}",
+        "TRANSFER", "TIMESTAMP", "FROM", "TO", "VALUE"
+    );
     for transfer in &page.transfers {
         let mut from = "?".to_string();
         let mut to = "?".to_string();
         let mut value: u64 = 0;
         for entry in &transfer.entries {
-            let n = state.name_by_id(&entry.account_id).unwrap_or("?").to_string();
+            let n = state
+                .name_by_id(&entry.account_id)
+                .unwrap_or("?")
+                .to_string();
             match entry.direction {
                 Direction::Debit => from = n,
                 Direction::Credit => to = n,
@@ -2881,7 +3042,10 @@ fn show_history(state: &State, name: &str, limit: usize) -> Result<()> {
             }
         }
         let id_short = &hex::encode(transfer.id.0)[..12];
-        println!("{:<12} {:<14} {:<10} {:<10} {:>10}", id_short, transfer.timestamp, from, to, value);
+        println!(
+            "{:<12} {:<14} {:<10} {:<10} {:>10}",
+            id_short, transfer.timestamp, from, to, value
+        );
     }
     if page.next_cursor.is_some() {
         println!("\n... more results — increase --limit to see them");
@@ -2894,9 +3058,16 @@ fn list_accounts(state: &State) -> Result<()> {
         println!("no accounts");
         return Ok(());
     }
-    println!("{:<16} {:<14} {:<10} {:<10} {:>10}", "NAME", "ID", "KIND", "CURRENCY", "BALANCE");
+    println!(
+        "{:<16} {:<14} {:<10} {:<10} {:>10}",
+        "NAME", "ID", "KIND", "CURRENCY", "BALANCE"
+    );
     for (name, id) in &state.names {
-        let account = state.ledger.accounts.get(&id.0).expect("name index → ledger");
+        let account = state
+            .ledger
+            .accounts
+            .get(&id.0)
+            .expect("name index → ledger");
         let value = state.balance_value(account).unwrap_or(0);
         let kind = match account.normal_balance {
             Direction::Debit => "asset",

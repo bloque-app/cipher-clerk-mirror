@@ -11,11 +11,13 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{pedersen_h, sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{
+    Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, pedersen_h, sign,
+};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{Reveal, LedgerState, MerklePath, Oracle, PendingStatus};
+use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -30,15 +32,21 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
-    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
+    fn put_account(&mut self, a: Account, _w: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
     fn get_transfer(&self, id: &TransferId, _w: &mut dyn Oracle) -> Option<Transfer> {
         self.transfers.get(&id.0).cloned()
     }
-    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
+    fn put_transfer(&mut self, t: Transfer, _w: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
     fn external_id_seen(&self, eid: &ExternalId, _w: &mut dyn Oracle) -> bool {
         self.external_ids.contains(&eid.0)
     }
@@ -66,7 +74,9 @@ impl LedgerState for MemState {
 }
 
 #[derive(Default)]
-struct TestOracle { openings: BTreeMap<[u8; 32], (u64, DalekScalar)> }
+struct TestOracle {
+    openings: BTreeMap<[u8; 32], (u64, DalekScalar)>,
+}
 impl TestOracle {
     fn record(&mut self, c: &Amount, value: u64, blinding: DalekScalar) {
         self.openings.insert(c.0, (value, blinding));
@@ -75,38 +85,68 @@ impl TestOracle {
 impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, b) = self.openings.get(&c.0).copied().expect("missing opening");
-        Reveal { value, blinding: Blinding(b.to_bytes()) }
+        Reveal {
+            value,
+            blinding: Blinding(b.to_bytes()),
+        }
     }
     fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
 fn rand_scalar() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn commit_to(value: u64, blinding: &DalekScalar) -> Amount {
     let v = DalekScalar::from(value);
     Amount::from_point(&(&v * RISTRETTO_BASEPOINT_TABLE + blinding * pedersen_h()))
 }
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn keypair() -> (SecretKey, AuthKey) {
     let kp = Keypair::generate();
     (kp.secret, kp.public)
 }
-fn make_account(journal: JournalId, pk: AuthKey, normal: Direction, flags: AccountFlags) -> Account {
+fn make_account(
+    journal: JournalId,
+    pk: AuthKey,
+    normal: Direction,
+    flags: AccountFlags,
+) -> Account {
     Account {
-        id: AccountId(rand_id_16()), journal_id: journal, auth_key: pk,
-        ledger: 840, code: 100, flags, normal_balance: normal,
-        balances: [BalancePair::ZERO; Layer::COUNT], timestamp: 0,
+        id: AccountId(rand_id_16()),
+        journal_id: journal,
+        auth_key: pk,
+        ledger: 840,
+        code: 100,
+        flags,
+        normal_balance: normal,
+        balances: [BalancePair::ZERO; Layer::COUNT],
+        timestamp: 0,
         user_data: [0u8; 32],
     }
 }
 fn build_transfer(
-    journal: JournalId, debit_acct: AccountId, credit_acct: AccountId,
-    amount: u64, debit_sk: &SecretKey, flags: TransferFlags, ts: u64,
+    journal: JournalId,
+    debit_acct: AccountId,
+    credit_acct: AccountId,
+    amount: u64,
+    debit_sk: &SecretKey,
+    flags: TransferFlags,
+    ts: u64,
     witness: &mut TestOracle,
 ) -> Transfer {
     let r = rand_scalar();
@@ -114,19 +154,43 @@ fn build_transfer(
     witness.record(&c, amount, r);
     let tid = TransferId(rand_id_16());
     let entries = alloc::vec![
-        Entry { id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
-                account_id: debit_acct, direction: Direction::Debit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
-        Entry { id: EntryId(rand_id_16()), transfer_id: tid, journal_id: journal,
-                account_id: credit_acct, direction: Direction::Credit, layer: Layer::Settled,
-                amount: c, ledger: 840, code: 100, timestamp: 0 },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: tid,
+            journal_id: journal,
+            account_id: debit_acct,
+            direction: Direction::Debit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
+        Entry {
+            id: EntryId(rand_id_16()),
+            transfer_id: tid,
+            journal_id: journal,
+            account_id: credit_acct,
+            direction: Direction::Credit,
+            layer: Layer::Settled,
+            amount: c,
+            ledger: 840,
+            code: 100,
+            timestamp: 0
+        },
     ];
     let mut t = Transfer {
-        id: tid, journal_id: journal,
+        id: tid,
+        journal_id: journal,
         tx_template_id: TxTemplateId(rand_id_16()),
-        external_id: None, correlation_id: tid, void_of: None, pending_id: None,
-        flags, timestamp: ts,
-        entries, signatures: alloc::vec![Signature::ZERO],
+        external_id: None,
+        correlation_id: tid,
+        void_of: None,
+        pending_id: None,
+        flags,
+        timestamp: ts,
+        entries,
+        signatures: alloc::vec![Signature::ZERO],
         user_data: [0u8; 32],
     };
     let m = signing_message_for(&t);
@@ -147,13 +211,27 @@ fn closing_debit_marks_account_closed_after_transfer() {
 
     let mut w = TestOracle::default();
     let t = build_transfer(
-        journal, alice.id, bob.id, 100, &alice_sk,
-        TransferFlags::CLOSING_DEBIT, 0, &mut w,
+        journal,
+        alice.id,
+        bob.id,
+        100,
+        &alice_sk,
+        TransferFlags::CLOSING_DEBIT,
+        0,
+        &mut w,
     );
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
-    assert!(state.accounts[&alice.id.0].flags.contains(AccountFlags::CLOSED));
-    assert!(!state.accounts[&bob.id.0].flags.contains(AccountFlags::CLOSED));
+    assert!(
+        state.accounts[&alice.id.0]
+            .flags
+            .contains(AccountFlags::CLOSED)
+    );
+    assert!(
+        !state.accounts[&bob.id.0]
+            .flags
+            .contains(AccountFlags::CLOSED)
+    );
 }
 
 #[test]
@@ -169,8 +247,14 @@ fn transfer_on_closed_account_is_rejected() {
 
     let mut w = TestOracle::default();
     let t = build_transfer(
-        journal, alice.id, bob.id, 100, &alice_sk,
-        TransferFlags::NONE, 0, &mut w,
+        journal,
+        alice.id,
+        bob.id,
+        100,
+        &alice_sk,
+        TransferFlags::NONE,
+        0,
+        &mut w,
     );
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     assert_eq!(r[0].status, EventStatus::DebitAccountAlreadyClosed);
@@ -192,17 +276,32 @@ fn imported_uses_caller_timestamp_and_must_postdate_account() {
 
     // Backdated below alice's timestamp -> reject.
     let t_bad = build_transfer(
-        journal, alice.id, bob.id, 10, &alice_sk,
-        TransferFlags::IMPORTED, 4_000, &mut w,
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::IMPORTED,
+        4_000,
+        &mut w,
     );
     let r = cipher_clerk::apply_batch(&mut state, &[t_bad], &mut w, 9_999_999);
-    assert_eq!(r[0].status, EventStatus::ImportedTimestampMustPostdateAccount);
+    assert_eq!(
+        r[0].status,
+        EventStatus::ImportedTimestampMustPostdateAccount
+    );
 
     // Postdates alice -> succeeds, kernel uses caller's 7_000 instead of
     // deriving from the batch seed.
     let t_ok = build_transfer(
-        journal, alice.id, bob.id, 10, &alice_sk,
-        TransferFlags::IMPORTED, 7_000, &mut w,
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::IMPORTED,
+        7_000,
+        &mut w,
     );
     let r2 = cipher_clerk::apply_batch(&mut state, &[t_ok], &mut w, 9_999_999);
     assert_eq!(r2[0].status, EventStatus::Created);
@@ -222,8 +321,14 @@ fn imported_with_zero_timestamp_is_rejected() {
 
     let mut w = TestOracle::default();
     let t = build_transfer(
-        journal, alice.id, bob.id, 10, &alice_sk,
-        TransferFlags::IMPORTED, 0, &mut w,
+        journal,
+        alice.id,
+        bob.id,
+        10,
+        &alice_sk,
+        TransferFlags::IMPORTED,
+        0,
+        &mut w,
     );
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut w, 1_000_000);
     // Audit fix #5: error reflects the actual condition (IMPORTED

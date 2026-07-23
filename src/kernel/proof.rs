@@ -230,12 +230,8 @@ mod tests {
         // Compute what root_after will be by replaying.
         let mut probe = ledger.clone();
         let mut probe_oracle = oracle.clone();
-        let results = crate::apply_batch(
-            &mut probe,
-            &events,
-            &mut probe_oracle,
-            batch_seed_timestamp,
-        );
+        let results =
+            crate::apply_batch(&mut probe, &events, &mut probe_oracle, batch_seed_timestamp);
         let root_after = probe.root();
         let event_results_digest = digest_event_results(&results);
         let events_digest = digest_events(&events);

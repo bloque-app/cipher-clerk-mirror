@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
+use crate::crypto::{Amount, AuthKey, Signature, verify_signature};
 use crate::ids::{AccountId, JournalId, TransferId};
 use crate::types::{Direction, Layer};
 
@@ -60,7 +60,10 @@ pub fn prove_balance_at_least(
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
     let header = proof::balance_at_least::public_bytes(&proof::balance_at_least::Public {
-        account, layer, threshold, state_root,
+        account,
+        layer,
+        threshold,
+        state_root,
     });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
@@ -80,11 +83,13 @@ pub fn verify_balance_at_least(
     clerk_key: &AuthKey,
 ) -> bool {
     let header = proof::balance_at_least::public_bytes(&proof::balance_at_least::Public {
-        account, layer, threshold, state_root,
+        account,
+        layer,
+        threshold,
+        state_root,
     });
-    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
-        verify_signature(clerk_key, &header, &sig)
-    })
+    parse_signature(&proof.bytes, &header)
+        .is_some_and(|sig| verify_signature(clerk_key, &header, &sig))
 }
 
 /// Helper: split the wire bytes into the (matched) header and the
@@ -110,7 +115,8 @@ pub fn prove_transfer_existed(
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
     let header = proof::transfer_existed::public_bytes(&proof::transfer_existed::Public {
-        transfer_id, state_root,
+        transfer_id,
+        state_root,
     });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
@@ -127,11 +133,11 @@ pub fn verify_transfer_existed(
     clerk_key: &AuthKey,
 ) -> bool {
     let header = proof::transfer_existed::public_bytes(&proof::transfer_existed::Public {
-        transfer_id, state_root,
+        transfer_id,
+        state_root,
     });
-    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
-        verify_signature(clerk_key, &header, &sig)
-    })
+    parse_signature(&proof.bytes, &header)
+        .is_some_and(|sig| verify_signature(clerk_key, &header, &sig))
 }
 
 /// Prove that a specific transfer's underlying value equals a public
@@ -149,9 +155,13 @@ pub fn prove_transfer_amount_equals(
     state_root: [u8; 32],
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
-    let header = proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
-        transfer_id, value, amount_commit, state_root,
-    });
+    let header =
+        proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
+            transfer_id,
+            value,
+            amount_commit,
+            state_root,
+        });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
     bytes.extend_from_slice(&sig.r);
@@ -168,12 +178,15 @@ pub fn verify_transfer_amount_equals(
     state_root: [u8; 32],
     clerk_key: &AuthKey,
 ) -> bool {
-    let header = proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
-        transfer_id, value, amount_commit, state_root,
-    });
-    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
-        verify_signature(clerk_key, &header, &sig)
-    })
+    let header =
+        proof::transfer_amount_equals::public_bytes(&proof::transfer_amount_equals::Public {
+            transfer_id,
+            value,
+            amount_commit,
+            state_root,
+        });
+    parse_signature(&proof.bytes, &header)
+        .is_some_and(|sig| verify_signature(clerk_key, &header, &sig))
 }
 
 /// Prove an aggregate claim over transfers in a time window.
@@ -187,7 +200,11 @@ pub fn prove_aggregate_in_window(
     clerk_secret: &crate::crypto::SecretKey,
 ) -> DisclosureProof {
     let header = proof::aggregate_in_window::public_bytes(&proof::aggregate_in_window::Public {
-        filter, t_lo, t_hi, claim, state_root,
+        filter,
+        t_lo,
+        t_hi,
+        claim,
+        state_root,
     });
     let sig = clerk_secret.sign(&header, &mut rand_core::OsRng);
     let mut bytes = header;
@@ -207,11 +224,14 @@ pub fn verify_aggregate_in_window(
     clerk_key: &AuthKey,
 ) -> bool {
     let header = proof::aggregate_in_window::public_bytes(&proof::aggregate_in_window::Public {
-        filter, t_lo, t_hi, claim, state_root,
+        filter,
+        t_lo,
+        t_hi,
+        claim,
+        state_root,
     });
-    parse_signature(&proof.bytes, &header).is_some_and(|sig| {
-        verify_signature(clerk_key, &header, &sig)
-    })
+    parse_signature(&proof.bytes, &header)
+        .is_some_and(|sig| verify_signature(clerk_key, &header, &sig))
 }
 
 /// Self-describing parse helpers — extract a proof's public inputs
@@ -241,9 +261,7 @@ impl DisclosureProof {
 
     /// Extract the public inputs of a transfer-amount-equals proof
     /// (v2: returns `(transfer_id, value, amount_commit, state_root)`).
-    pub fn parse_transfer_amount_equals(
-        &self,
-    ) -> Option<(TransferId, u64, Amount, [u8; 32])> {
+    pub fn parse_transfer_amount_equals(&self) -> Option<(TransferId, u64, Amount, [u8; 32])> {
         let header_len = DOMAIN_TX_AMT.len() + 16 + 8 + 32 + 32;
         if self.bytes.len() != header_len + 64 {
             return None;
@@ -347,15 +365,21 @@ pub enum AggregateClaim {
 
 pub(crate) fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
     match &f.journal {
-        Some(j) => { out.push(1); out.extend_from_slice(&j.0); }
+        Some(j) => {
+            out.push(1);
+            out.extend_from_slice(&j.0);
+        }
         None => out.push(0),
     }
     match &f.account {
-        Some(a) => { out.push(1); out.extend_from_slice(&a.0); }
+        Some(a) => {
+            out.push(1);
+            out.extend_from_slice(&a.0);
+        }
         None => out.push(0),
     }
     match &f.direction {
-        Some(Direction::Debit)  => out.push(1),
+        Some(Direction::Debit) => out.push(1),
         Some(Direction::Credit) => out.push(2),
         None => out.push(0),
     }
@@ -363,9 +387,18 @@ pub(crate) fn serialize_filter(out: &mut Vec<u8>, f: &AggregateFilter) {
 
 pub(crate) fn serialize_claim(out: &mut Vec<u8>, c: &AggregateClaim) {
     match c {
-        AggregateClaim::AtLeast(a) => { out.push(1); out.extend_from_slice(&a.0); }
-        AggregateClaim::AtMost(a)  => { out.push(2); out.extend_from_slice(&a.0); }
-        AggregateClaim::Equals(a)  => { out.push(3); out.extend_from_slice(&a.0); }
+        AggregateClaim::AtLeast(a) => {
+            out.push(1);
+            out.extend_from_slice(&a.0);
+        }
+        AggregateClaim::AtMost(a) => {
+            out.push(2);
+            out.extend_from_slice(&a.0);
+        }
+        AggregateClaim::Equals(a) => {
+            out.push(3);
+            out.extend_from_slice(&a.0);
+        }
     }
 }
 
@@ -384,7 +417,9 @@ mod tests {
         let tags: &[&[u8]] = &[DOMAIN_BAL, DOMAIN_TX, DOMAIN_AGG, DOMAIN_TX_AMT];
         for (i, &a) in tags.iter().enumerate() {
             for (j, &b) in tags.iter().enumerate() {
-                if i == j { continue; }
+                if i == j {
+                    continue;
+                }
                 assert!(
                     !b.starts_with(a) || a.len() == b.len(),
                     "domain tag {a:?} is a strict prefix of {b:?} — \
@@ -400,7 +435,12 @@ mod tests {
         let acct = AccountId::random();
         let proof = prove_balance_at_least(acct, Layer::Settled, 100, [42u8; 32], &clerk.secret);
         assert!(verify_balance_at_least(
-            &proof, acct, Layer::Settled, 100, [42u8; 32], &clerk.public,
+            &proof,
+            acct,
+            Layer::Settled,
+            100,
+            [42u8; 32],
+            &clerk.public,
         ));
     }
 
@@ -411,17 +451,32 @@ mod tests {
         let proof = prove_balance_at_least(acct, Layer::Settled, 100, [42u8; 32], &clerk.secret);
         // Different threshold rejects.
         assert!(!verify_balance_at_least(
-            &proof, acct, Layer::Settled, 200, [42u8; 32], &clerk.public,
+            &proof,
+            acct,
+            Layer::Settled,
+            200,
+            [42u8; 32],
+            &clerk.public,
         ));
         // Different account rejects.
         let other = AccountId::random();
         assert!(!verify_balance_at_least(
-            &proof, other, Layer::Settled, 100, [42u8; 32], &clerk.public,
+            &proof,
+            other,
+            Layer::Settled,
+            100,
+            [42u8; 32],
+            &clerk.public,
         ));
         // Wrong clerk pubkey rejects.
         let imposter = Keypair::generate();
         assert!(!verify_balance_at_least(
-            &proof, acct, Layer::Settled, 100, [42u8; 32], &imposter.public,
+            &proof,
+            acct,
+            Layer::Settled,
+            100,
+            [42u8; 32],
+            &imposter.public,
         ));
     }
 
@@ -430,9 +485,19 @@ mod tests {
         let clerk = Keypair::generate();
         let tid = TransferId::random();
         let proof = prove_transfer_existed(tid, [9u8; 32], &clerk.secret);
-        assert!(verify_transfer_existed(&proof, tid, [9u8; 32], &clerk.public));
+        assert!(verify_transfer_existed(
+            &proof,
+            tid,
+            [9u8; 32],
+            &clerk.public
+        ));
         // Wrong root rejects.
-        assert!(!verify_transfer_existed(&proof, tid, [10u8; 32], &clerk.public));
+        assert!(!verify_transfer_existed(
+            &proof,
+            tid,
+            [10u8; 32],
+            &clerk.public
+        ));
     }
 
     #[test]
@@ -441,15 +506,44 @@ mod tests {
         let tid = TransferId::random();
         let blinding = crate::crypto::Blinding::random(&mut rand_core::OsRng);
         let amt = Amount::commit(250, &blinding);
-        let other_amt = Amount::commit(250, &crate::crypto::Blinding::random(&mut rand_core::OsRng));
+        let other_amt =
+            Amount::commit(250, &crate::crypto::Blinding::random(&mut rand_core::OsRng));
         let proof = prove_transfer_amount_equals(tid, 250, amt, [11u8; 32], &clerk.secret);
-        assert!(verify_transfer_amount_equals(&proof, tid, 250, amt, [11u8; 32], &clerk.public));
+        assert!(verify_transfer_amount_equals(
+            &proof,
+            tid,
+            250,
+            amt,
+            [11u8; 32],
+            &clerk.public
+        ));
         // Different value rejects.
-        assert!(!verify_transfer_amount_equals(&proof, tid, 251, amt, [11u8; 32], &clerk.public));
+        assert!(!verify_transfer_amount_equals(
+            &proof,
+            tid,
+            251,
+            amt,
+            [11u8; 32],
+            &clerk.public
+        ));
         // Different amount_commit rejects (different blinding).
-        assert!(!verify_transfer_amount_equals(&proof, tid, 250, other_amt, [11u8; 32], &clerk.public));
+        assert!(!verify_transfer_amount_equals(
+            &proof,
+            tid,
+            250,
+            other_amt,
+            [11u8; 32],
+            &clerk.public
+        ));
         // Different transfer rejects.
-        assert!(!verify_transfer_amount_equals(&proof, TransferId::random(), 250, amt, [11u8; 32], &clerk.public));
+        assert!(!verify_transfer_amount_equals(
+            &proof,
+            TransferId::random(),
+            250,
+            amt,
+            [11u8; 32],
+            &clerk.public
+        ));
         // kind() identifies it.
         assert_eq!(proof.kind(), Some(DisclosureKind::TransferAmountEquals));
         let (parsed_tid, parsed_v, parsed_amt, parsed_root) =
@@ -471,14 +565,31 @@ mod tests {
         };
         let claim = AggregateClaim::AtMost(amt);
         let proof = prove_aggregate_in_window(
-            filter.clone(), 1000, 2000, claim.clone(), [3u8; 32], &clerk.secret,
+            filter.clone(),
+            1000,
+            2000,
+            claim.clone(),
+            [3u8; 32],
+            &clerk.secret,
         );
         assert!(verify_aggregate_in_window(
-            &proof, filter.clone(), 1000, 2000, claim.clone(), [3u8; 32], &clerk.public,
+            &proof,
+            filter.clone(),
+            1000,
+            2000,
+            claim.clone(),
+            [3u8; 32],
+            &clerk.public,
         ));
         // Different time window rejects.
         assert!(!verify_aggregate_in_window(
-            &proof, filter, 1000, 3000, claim, [3u8; 32], &clerk.public,
+            &proof,
+            filter,
+            1000,
+            3000,
+            claim,
+            [3u8; 32],
+            &clerk.public,
         ));
     }
 }

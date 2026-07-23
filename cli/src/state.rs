@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use cipher_clerk::crypto::Blinding;
@@ -195,7 +195,10 @@ impl State {
             let blinding_bytes = decode_bytes_32(&row.blinding_hex, "blinding")?;
             let blinding = Blinding::from_bytes(blinding_bytes)
                 .ok_or_else(|| anyhow!("non-canonical blinding"))?;
-            state.oracle.openings.insert(commit_bytes, (row.value, blinding));
+            state
+                .oracle
+                .openings
+                .insert(commit_bytes, (row.value, blinding));
         }
 
         // --- pending statuses ---
@@ -236,7 +239,9 @@ impl State {
             };
             // Re-insert the commitment into the pool (in original
             // order; round-trip approximation).
-            state.note_pool.insert_commitment(cipher_clerk::crypto::Amount(commit_bytes));
+            state
+                .note_pool
+                .insert_commitment(cipher_clerk::crypto::Amount(commit_bytes));
             state.notes.insert(commit_bytes, note);
         }
 
@@ -292,8 +297,8 @@ impl State {
                 .get(id_bytes)
                 .map(|s| hex::encode(s.to_bytes()))
                 .unwrap_or_default();
-            let archive = rkyv::to_bytes::<rkyv::rancor::Error>(account)
-                .context("rkyv-serialize account")?;
+            let archive =
+                rkyv::to_bytes::<rkyv::rancor::Error>(account).context("rkyv-serialize account")?;
             account_rows.push(AccountRow {
                 name,
                 id_hex: hex::encode(id_bytes),
@@ -365,7 +370,9 @@ impl State {
             .ledger
             .voided
             .iter()
-            .map(|id| VoidedRow { transfer_id_hex: hex::encode(id) })
+            .map(|id| VoidedRow {
+                transfer_id_hex: hex::encode(id),
+            })
             .collect();
         write_all(&path.join("voided.csv"), &voided_rows)?;
 
@@ -389,7 +396,9 @@ impl State {
             .note_pool
             .nullifiers
             .iter()
-            .map(|nf| NullifierRow { nullifier_hex: hex::encode(nf) })
+            .map(|nf| NullifierRow {
+                nullifier_hex: hex::encode(nf),
+            })
             .collect();
         write_all(&path.join("nullifiers.csv"), &nf_rows)?;
 
@@ -428,9 +437,16 @@ impl State {
                 if entry.account_id != id || entry.layer != Layer::Settled {
                     continue;
                 }
-                let (value, _) =
-                    self.oracle.openings.get(&entry.amount.0).copied().ok_or_else(|| {
-                        anyhow!("opening missing for entry on transfer {}", hex::encode(transfer.id.0))
+                let (value, _) = self
+                    .oracle
+                    .openings
+                    .get(&entry.amount.0)
+                    .copied()
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "opening missing for entry on transfer {}",
+                            hex::encode(transfer.id.0)
+                        )
                     })?;
                 match entry.direction {
                     Direction::Debit => settled_dr = settled_dr.saturating_add(value),
@@ -442,7 +458,10 @@ impl State {
         // Second pass: posts of a prior pending also add to Settled
         // (kernel's auto-derived delta).
         for transfer in self.ledger.transfers.values() {
-            if !transfer.flags.contains(TransferFlags::POST_PENDING_TRANSFER) {
+            if !transfer
+                .flags
+                .contains(TransferFlags::POST_PENDING_TRANSFER)
+            {
                 continue;
             }
             let pending_id = match transfer.pending_id {
@@ -457,9 +476,16 @@ impl State {
                 if entry.account_id != id {
                     continue;
                 }
-                let (value, _) =
-                    self.oracle.openings.get(&entry.amount.0).copied().ok_or_else(|| {
-                        anyhow!("opening missing for pending entry on transfer {}", hex::encode(pending.id.0))
+                let (value, _) = self
+                    .oracle
+                    .openings
+                    .get(&entry.amount.0)
+                    .copied()
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "opening missing for pending entry on transfer {}",
+                            hex::encode(pending.id.0)
+                        )
                     })?;
                 match entry.direction {
                     Direction::Debit => settled_dr = settled_dr.saturating_add(value),

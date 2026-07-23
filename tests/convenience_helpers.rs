@@ -34,7 +34,14 @@ fn setup() -> (MemLedger, MemOracle, JournalId, Account, Account, SecretKey) {
     (ledger, oracle, journal, alice, bob, alice_kp.secret)
 }
 
-fn make_transfer(journal: JournalId, alice: &Account, bob: &Account, oracle: &mut MemOracle, alice_secret: &SecretKey, value: u64) -> Transfer {
+fn make_transfer(
+    journal: JournalId,
+    alice: &Account,
+    bob: &Account,
+    oracle: &mut MemOracle,
+    alice_secret: &SecretKey,
+    value: u64,
+) -> Transfer {
     let amt = oracle.commit(value);
     Transfer::builder(journal)
         .debit(alice, Layer::Settled, amt)
@@ -72,7 +79,13 @@ fn account_history_pages_newest_first_with_cursor() {
         batch = batch.push(t);
     }
     let results = batch.apply(&mut ledger, &mut oracle, 1_000_000);
-    assert_eq!(results.iter().filter(|r| r.status == EventStatus::Created).count(), 7);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| r.status == EventStatus::Created)
+            .count(),
+        7
+    );
 
     // Page size 3: expect 3 pages of (3, 3, 1).
     let p1 = ledger.account_history(&alice.id, None, 3);
@@ -102,9 +115,19 @@ fn account_history_pages_newest_first_with_cursor() {
 fn account_history_returns_empty_for_unknown_account_or_zero_limit() {
     let (mut ledger, mut oracle, journal, alice, bob, alice_secret) = setup();
     let _ = make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, 5);
-    cipher_clerk::apply_batch(&mut ledger, &[
-        make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, 5)
-    ], &mut oracle, 1_000_000);
+    cipher_clerk::apply_batch(
+        &mut ledger,
+        &[make_transfer(
+            journal,
+            &alice,
+            &bob,
+            &mut oracle,
+            &alice_secret,
+            5,
+        )],
+        &mut oracle,
+        1_000_000,
+    );
 
     // Unknown account
     let unknown = AccountId::random();
@@ -124,13 +147,23 @@ fn account_history_cursor_skips_after_seen_transfer() {
 
     let mut batch = TransferBatch::new();
     for v in 1u64..=4 {
-        batch = batch.push(make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, v));
+        batch = batch.push(make_transfer(
+            journal,
+            &alice,
+            &bob,
+            &mut oracle,
+            &alice_secret,
+            v,
+        ));
     }
     batch.apply(&mut ledger, &mut oracle, 1_000_000);
 
     // Build a cursor pointing past the newest transfer
     let newest = ledger.account_history(&alice.id, None, 1).transfers[0].clone();
-    let cursor = HistoryCursor { timestamp: newest.timestamp, transfer_id: newest.id };
+    let cursor = HistoryCursor {
+        timestamp: newest.timestamp,
+        transfer_id: newest.id,
+    };
 
     // The next page should not include `newest`.
     let after = ledger.account_history(&alice.id, Some(cursor), 10);

@@ -69,7 +69,7 @@ use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::RngCore;
 
-use crate::crypto::{blake2b_256, blake2b_512, AuthKey};
+use crate::crypto::{AuthKey, blake2b_256, blake2b_512};
 use crate::fmd::CompactClueKey;
 use crate::viewing_keys::{IncomingViewingKey, SecretMaterial};
 
@@ -137,7 +137,7 @@ impl DiversifierKey {
 
     /// 32-byte canonical encoding.
     pub fn to_bytes(&self) -> [u8; 32] {
-        self.0 .0
+        self.0.0
     }
 
     /// Derive from an [`crate::viewing_keys::IncomingViewingKey`].
@@ -158,7 +158,7 @@ impl DiversifierKey {
     /// the same purpose; we use blake2b-truncated to keep the crypto
     /// stack simpler. Same security claim (PRF on (dk, index)).
     pub fn diversify(&self, index: u32) -> Diversifier {
-        let h = blake2b_256(DIVERSIFY_DOMAIN, &[&self.0 .0, &index.to_le_bytes()]);
+        let h = blake2b_256(DIVERSIFY_DOMAIN, &[&self.0.0, &index.to_le_bytes()]);
         let mut d = [0u8; 16];
         d.copy_from_slice(&h[..16]);
         Diversifier(d)
@@ -246,8 +246,7 @@ impl Address {
     pub fn to_bech32(&self) -> alloc::string::String {
         use bech32::{Bech32m, Hrp};
         let hrp = Hrp::parse(ADDRESS_HRP).expect("static HRP is valid");
-        bech32::encode::<Bech32m>(hrp, &self.to_bytes())
-            .expect("80-byte payload always encodes")
+        bech32::encode::<Bech32m>(hrp, &self.to_bytes()).expect("80-byte payload always encodes")
     }
 
     /// Decode a Bech32m-encoded address string. Returns `None` on

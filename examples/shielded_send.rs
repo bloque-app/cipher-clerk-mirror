@@ -20,7 +20,7 @@
 //!   cargo run --features helpers,viewing-keys,notes --example shielded_send
 
 use cipher_clerk::helpers::{MemLedger, MemOracle};
-use cipher_clerk::notes::{open, seal, Note, NotePool};
+use cipher_clerk::notes::{Note, NotePool, open, seal};
 use cipher_clerk::prelude::*;
 use cipher_clerk::viewing_keys::SpendKey;
 use rand_core::RngCore;
@@ -69,20 +69,36 @@ fn main() {
     let usd = Iso4217::USD.as_ledger_id();
 
     let (alice, alice_kp) = open_account(
-        &mut ledger, &mut oracle, journal, &registrar,
-        AccountKind::Liability, usd,
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+        usd,
     );
     let (bob, bob_kp) = open_account(
-        &mut ledger, &mut oracle, journal, &registrar,
-        AccountKind::Liability, usd,
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+        usd,
     );
     let (vault, vault_kp) = open_account(
-        &mut ledger, &mut oracle, journal, &registrar,
-        AccountKind::Asset, usd,
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+        usd,
     );
     let (shielded_pool, pool_kp) = open_account(
-        &mut ledger, &mut oracle, journal, &registrar,
-        AccountKind::Asset, usd,
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+        usd,
     );
     println!("Opened: alice, bob, vault, shielded_pool (USD).");
 

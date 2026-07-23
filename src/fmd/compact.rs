@@ -76,9 +76,7 @@ use subtle::{Choice, ConstantTimeEq};
 
 use crate::crypto::{blake2b_256, blake2b_512};
 
-use super::{
-    Flag, Precision, CIPHERTEXT_BYTES, FLAG_BYTES, MAX_PRECISION,
-};
+use super::{CIPHERTEXT_BYTES, FLAG_BYTES, Flag, MAX_PRECISION, Precision};
 
 /// Domain tag for the public/private hierarchical-key-derivation hash.
 /// Inputs: `(ck_compressed[32], index_le[1])`. Output: scalar via wide
@@ -667,8 +665,7 @@ mod tests {
     fn detection_key_from_bytes_rejects_wrong_domain() {
         // Bytes shaped like a STANDARD detection key (different domain)
         // must not parse as a compact detection key.
-        let standard = super::super::RootKey::from_seed(&[0x80u8; 32])
-            .detection_key(p(8));
+        let standard = super::super::RootKey::from_seed(&[0x80u8; 32]).detection_key(p(8));
         let bad = standard.to_bytes();
         assert!(CompactDetectionKey::from_bytes(&bad).is_none());
     }

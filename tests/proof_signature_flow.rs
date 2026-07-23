@@ -27,7 +27,7 @@
 
 use cipher_clerk::crypto::{Amount, Blinding, Keypair};
 use cipher_clerk::ids::{AccountId, TransferId};
-use cipher_clerk::proof::{signature, Mode, Proof, ProofError};
+use cipher_clerk::proof::{Mode, Proof, ProofError, signature};
 use cipher_clerk::types::Layer;
 
 #[test]
@@ -87,8 +87,7 @@ fn settlement_proof_signature_round_trip() {
     let value: u64 = 500;
     let blinding = Blinding::random(&mut rand_core::OsRng);
     let pos = Amount::commit(value, &blinding);
-    let net_flow_commit =
-        Amount::from_point(&(-pos.to_point().unwrap())); // peer owes claimant
+    let net_flow_commit = Amount::from_point(&(-pos.to_point().unwrap())); // peer owes claimant
 
     let public = sp::Public {
         claimant: claimant.public,

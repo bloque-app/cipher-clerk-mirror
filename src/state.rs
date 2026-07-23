@@ -17,9 +17,7 @@ use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::types::{Account, Journal, Transfer};
 
 /// Status of a `PENDING` transfer's two-phase lifecycle.
-#[derive(
-    rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq,
-)]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingStatus {
     /// Reservation is live; can be posted or voided.
     Pending,
@@ -160,12 +158,7 @@ pub trait LedgerState {
     fn pending_status(&self, id: &TransferId, o: &mut dyn Oracle) -> Option<PendingStatus>;
 
     /// Record the lifecycle state of a PENDING transfer.
-    fn mark_pending_status(
-        &mut self,
-        id: &TransferId,
-        status: PendingStatus,
-        o: &mut dyn Oracle,
-    );
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, o: &mut dyn Oracle);
 }
 
 /// Read-only adapter over any `LedgerState`. Wraps a borrowed
@@ -288,10 +281,6 @@ mod snapshot_tests {
         let inner = MemLedger::new();
         let mut snap = SnapshotLedger::new(&inner);
         let mut oracle = MemOracle::new();
-        snap.mark_pending_status(
-            &TransferId::ZERO,
-            PendingStatus::Pending,
-            &mut oracle,
-        );
+        snap.mark_pending_status(&TransferId::ZERO, PendingStatus::Pending, &mut oracle);
     }
 }

@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
-use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
+use crate::crypto::{Amount, AuthKey, Signature, verify_signature};
 
 pub mod proof;
 
@@ -201,10 +201,7 @@ pub enum SettlementError {
 /// `net_flow` correctly aggregates the underlying outgoing/incoming
 /// pseudo-account state at `state_root`; until then, this check
 /// ensures the two clerks are at least mutually consistent.
-pub fn reconcile(
-    a: &SettlementClaim,
-    b: &SettlementClaim,
-) -> Result<(), SettlementError> {
+pub fn reconcile(a: &SettlementClaim, b: &SettlementClaim) -> Result<(), SettlementError> {
     a.verify_signature()?;
     b.verify_signature()?;
     if a.claimant_clerk != b.peer_clerk || a.peer_clerk != b.claimant_clerk {
@@ -391,10 +388,22 @@ mod tests {
     ) -> (SettlementClaim, SettlementClaim) {
         let peer_net = Amount::from_point(&-my_net.to_point().unwrap());
         let mine = SettlementClaim::sign(
-            me.public, peer.public, currency, window.0, window.1, my_net, &me.secret,
+            me.public,
+            peer.public,
+            currency,
+            window.0,
+            window.1,
+            my_net,
+            &me.secret,
         );
         let theirs = SettlementClaim::sign(
-            peer.public, me.public, currency, window.0, window.1, peer_net, &peer.secret,
+            peer.public,
+            me.public,
+            currency,
+            window.0,
+            window.1,
+            peer_net,
+            &peer.secret,
         );
         (mine, theirs)
     }
@@ -413,11 +422,8 @@ mod tests {
         let (m2, t2) = signed_pair(&me, &p2, 840, (1, 2), n2);
         let (m3, t3) = signed_pair(&me, &p3, 840, (1, 2), n3);
 
-        let agg = reconcile_multi_peer(
-            &me.public,
-            [(&m1, &t1), (&m2, &t2), (&m3, &t3)],
-        )
-        .expect("all three pairs reconcile");
+        let agg = reconcile_multi_peer(&me.public, [(&m1, &t1), (&m2, &t2), (&m3, &t3)])
+            .expect("all three pairs reconcile");
 
         assert_eq!(agg.len(), 1, "single currency in this batch");
         let total = agg.get(&840).expect("USD entry");
@@ -436,11 +442,8 @@ mod tests {
         let (m_usd, t_usd) = signed_pair(&me, &p1, 840, (1, 2), usd_amt);
         let (m_eur, t_eur) = signed_pair(&me, &p2, 978, (1, 2), eur_amt);
 
-        let agg = reconcile_multi_peer(
-            &me.public,
-            [(&m_usd, &t_usd), (&m_eur, &t_eur)],
-        )
-        .expect("multi-currency reconciles");
+        let agg = reconcile_multi_peer(&me.public, [(&m_usd, &t_usd), (&m_eur, &t_eur)])
+            .expect("multi-currency reconciles");
 
         assert_eq!(agg.len(), 2);
         assert_eq!(*agg.get(&840).unwrap(), usd_amt);
@@ -505,15 +508,8 @@ mod tests {
         let clerk2 = Keypair::generate();
         let imposter = Keypair::generate();
         let net = Amount::commit(50, &Blinding::random(&mut rand_core::OsRng));
-        let c1 = SettlementClaim::sign(
-            clerk1.public,
-            clerk2.public,
-            840,
-            1,
-            2,
-            net,
-            &clerk1.secret,
-        );
+        let c1 =
+            SettlementClaim::sign(clerk1.public, clerk2.public, 840, 1, 2, net, &clerk1.secret);
         let c2 = SettlementClaim::sign(
             imposter.public,
             clerk1.public,

@@ -127,7 +127,10 @@ struct RefineStaging<'s, S: LedgerState + ?Sized> {
 
 impl<'s, S: LedgerState + ?Sized> RefineStaging<'s, S> {
     fn new(snapshot: &'s S) -> Self {
-        Self { snapshot, delta: StateDelta::new() }
+        Self {
+            snapshot,
+            delta: StateDelta::new(),
+        }
     }
 
     fn into_delta(self) -> StateDelta {
@@ -189,12 +192,7 @@ impl<S: LedgerState + ?Sized> LedgerState for RefineStaging<'_, S> {
         }
         self.snapshot.pending_status(id, o)
     }
-    fn mark_pending_status(
-        &mut self,
-        id: &TransferId,
-        status: PendingStatus,
-        _o: &mut dyn Oracle,
-    ) {
+    fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus, _o: &mut dyn Oracle) {
         self.delta.pending_statuses.insert(id.0, status);
     }
 }
@@ -326,12 +324,7 @@ mod tests {
         // Refine + replay: the refine helper produces a delta the
         // parent re-applies. Final state should match direct apply.
         let mut refine_oracle = direct_oracle.clone();
-        let refined = apply_batch_refine(
-            &direct_ledger,
-            &[t.clone()],
-            &mut refine_oracle,
-            600_000,
-        );
+        let refined = apply_batch_refine(&direct_ledger, &[t.clone()], &mut refine_oracle, 600_000);
         assert_eq!(refined.results[0].status, EventStatus::Created);
         assert!(!refined.delta.is_empty());
         assert!(
@@ -341,7 +334,9 @@ mod tests {
 
         let mut accumulated = direct_ledger.clone();
         let mut accumulate_oracle = direct_oracle.clone();
-        refined.delta.apply(&mut accumulated, &mut accumulate_oracle);
+        refined
+            .delta
+            .apply(&mut accumulated, &mut accumulate_oracle);
         // The Merkle root after accumulate must match direct apply.
         // (Note: direct_oracle and accumulate_oracle have the same
         // pre-state; the entry-amount opening was recorded in both.)
@@ -367,8 +362,10 @@ mod tests {
         let root_before = snapshot.root();
         let _refined = apply_batch_refine(&snapshot, &[], &mut oracle, 700_000);
         let root_after_snapshot = snapshot.root();
-        assert_eq!(root_before, root_after_snapshot,
-            "snapshot must not be mutated by refine");
+        assert_eq!(
+            root_before, root_after_snapshot,
+            "snapshot must not be mutated by refine"
+        );
     }
 
     #[test]

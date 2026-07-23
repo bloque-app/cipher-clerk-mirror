@@ -18,4 +18,4 @@ pub(crate) mod staged;
 pub mod verify;
 
 pub use apply::apply_batch;
-pub use create_account::{apply_account_creations, CreateAccount};
+pub use create_account::{CreateAccount, apply_account_creations};

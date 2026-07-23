@@ -11,10 +11,10 @@ pub mod hash;
 pub mod scalar;
 pub mod sig;
 
-pub use commit::{pedersen_h, Amount};
+pub use commit::{Amount, pedersen_h};
 pub use hash::{blake2b_256, blake2b_512};
 pub use scalar::Blinding;
-pub use sig::{verify_signature, AuthKey, Signature, SCHNORR_DOMAIN};
+pub use sig::{AuthKey, SCHNORR_DOMAIN, Signature, verify_signature};
 
 #[cfg(feature = "signing")]
-pub use sig::{sign, Keypair, SecretKey};
+pub use sig::{Keypair, SecretKey, sign};

@@ -15,7 +15,7 @@ use alloc::collections::BTreeMap;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use rand_core::{OsRng, RngCore};
 
-use cipher_clerk::crypto::{sign, Amount, AuthKey, Blinding, Keypair, SecretKey, Signature};
+use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair, SecretKey, Signature, sign};
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
@@ -32,17 +32,39 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] { [0u8; 32] }
-    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> { self.accounts.get(&id.0).cloned() }
-    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) { self.accounts.insert(a.id.0, a); }
-    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> { self.transfers.get(&id.0).cloned() }
-    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) { self.transfers.insert(t.id.0, t); }
-    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool { self.external_ids.contains(&eid.0) }
-    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) { self.external_ids.insert(eid.0); }
-    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool { self.voided.contains(&id.0) }
-    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) { self.voided.insert(id.0); }
-    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> { self.journals.get(&id.0).cloned() }
-    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) { self.journals.insert(j.id.0, j); }
+    fn root(&self) -> [u8; 32] {
+        [0u8; 32]
+    }
+    fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
+        self.accounts.get(&id.0).cloned()
+    }
+    fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
+        self.accounts.insert(a.id.0, a);
+    }
+    fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> {
+        self.transfers.get(&id.0).cloned()
+    }
+    fn put_transfer(&mut self, t: Transfer, _: &mut dyn Oracle) {
+        self.transfers.insert(t.id.0, t);
+    }
+    fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
+        self.external_ids.contains(&eid.0)
+    }
+    fn mark_external_id(&mut self, eid: &ExternalId, _: &mut dyn Oracle) {
+        self.external_ids.insert(eid.0);
+    }
+    fn transfer_voided(&self, id: &TransferId, _: &mut dyn Oracle) -> bool {
+        self.voided.contains(&id.0)
+    }
+    fn mark_transfer_voided(&mut self, id: &TransferId, _: &mut dyn Oracle) {
+        self.voided.insert(id.0);
+    }
+    fn get_journal(&self, id: &JournalId, _: &mut dyn Oracle) -> Option<Journal> {
+        self.journals.get(&id.0).cloned()
+    }
+    fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
+        self.journals.insert(j.id.0, j);
+    }
     fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
         self.pending_statuses.get(&id.0).copied()
     }
@@ -52,21 +74,34 @@ impl LedgerState for MemState {
 }
 
 #[derive(Default)]
-struct TestOracle { openings: BTreeMap<[u8; 32], (u64, Blinding)> }
+struct TestOracle {
+    openings: BTreeMap<[u8; 32], (u64, Blinding)>,
+}
 impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, blinding) = self.openings.get(&c.0).copied().expect("missing opening");
         Reveal { value, blinding }
     }
     fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath { leaf: [0u8; 32], siblings: alloc::vec![], directions: alloc::vec![] }
+        MerklePath {
+            leaf: [0u8; 32],
+            siblings: alloc::vec![],
+            directions: alloc::vec![],
+        }
     }
-    fn next_blinding(&mut self) -> Blinding { Blinding::ZERO }
+    fn next_blinding(&mut self) -> Blinding {
+        Blinding::ZERO
+    }
 }
 
-fn rand_id_16() -> [u8; 16] { let mut b = [0u8; 16]; OsRng.fill_bytes(&mut b); b }
+fn rand_id_16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    b
+}
 fn rand_dalek() -> DalekScalar {
-    let mut buf = [0u8; 64]; OsRng.fill_bytes(&mut buf);
+    let mut buf = [0u8; 64];
+    OsRng.fill_bytes(&mut buf);
     DalekScalar::from_bytes_mod_order_wide(&buf)
 }
 fn keypair() -> (SecretKey, AuthKey) {
@@ -86,13 +121,35 @@ fn signing_message_is_byte_deterministic() {
     let amount = Amount([4u8; 32]);
     let tid = TransferId([5u8; 16]);
     let entries = vec![
-        Entry::debit(EntryId([6u8; 16]), tid, journal, alice, Layer::Settled, amount, 840, 100),
-        Entry::credit(EntryId([7u8; 16]), tid, journal, bob, Layer::Settled, amount, 840, 100),
+        Entry::debit(
+            EntryId([6u8; 16]),
+            tid,
+            journal,
+            alice,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId([7u8; 16]),
+            tid,
+            journal,
+            bob,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
     ];
     let t = Transfer::new(
-        tid, journal, TxTemplateId([8u8; 16]),
-        entries, vec![Signature::ZERO],
-    ).with_external_id(ExternalId([9u8; 32]));
+        tid,
+        journal,
+        TxTemplateId([8u8; 16]),
+        entries,
+        vec![Signature::ZERO],
+    )
+    .with_external_id(ExternalId([9u8; 32]));
 
     let m1 = signing_message_for(&t);
     let m2 = signing_message_for(&t);
@@ -113,8 +170,22 @@ fn zero_amount_entries_are_accepted() {
 
     let (alice_sk, alice_auth) = keypair();
     let (_, bob_auth) = keypair();
-    let alice = Account::new(AccountId(rand_id_16()), journal, alice_auth, 840, 100, Direction::Debit);
-    let bob = Account::new(AccountId(rand_id_16()), journal, bob_auth, 840, 200, Direction::Credit);
+    let alice = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        alice_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let bob = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        bob_auth,
+        840,
+        200,
+        Direction::Credit,
+    );
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
@@ -123,19 +194,43 @@ fn zero_amount_entries_are_accepted() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice.id, Layer::Settled, Amount::ZERO, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, bob.id, Layer::Settled, Amount::ZERO, 840, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice.id,
+            Layer::Settled,
+            Amount::ZERO,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            bob.id,
+            Layer::Settled,
+            Amount::ZERO,
+            840,
+            100,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO],
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO],
     );
     let msg = signing_message_for(&t);
     t.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
-    assert_eq!(r[0].status, EventStatus::Created,
-               "zero-amount transfer should be accepted (no money moved)");
+    assert_eq!(
+        r[0].status,
+        EventStatus::Created,
+        "zero-amount transfer should be accepted (no money moved)"
+    );
 }
 
 #[test]
@@ -151,34 +246,92 @@ fn void_of_void_re_applies_original_deltas() {
 
     let (alice_sk, alice_auth) = keypair();
     let (bob_sk, bob_auth) = keypair();
-    let alice = Account::new(AccountId(rand_id_16()), journal, alice_auth, 840, 100, Direction::Debit);
-    let bob = Account::new(AccountId(rand_id_16()), journal, bob_auth, 840, 200, Direction::Credit);
+    let alice = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        alice_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let bob = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        bob_auth,
+        840,
+        200,
+        Direction::Credit,
+    );
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
     // Helper: build a balanced transfer with given direction-for-alice.
     fn build(
-        journal: JournalId, alice_id: AccountId, bob_id: AccountId,
+        journal: JournalId,
+        alice_id: AccountId,
+        bob_id: AccountId,
         signer_sk: &SecretKey,
-        amount: Amount, alice_dir: Direction,
+        amount: Amount,
+        alice_dir: Direction,
         void_of: Option<TransferId>,
     ) -> Transfer {
         let tid = TransferId(rand_id_16());
         let entries = match alice_dir {
             Direction::Debit => vec![
-                Entry::debit(EntryId(rand_id_16()), tid, journal, alice_id, Layer::Settled, amount, 840, 100),
-                Entry::credit(EntryId(rand_id_16()), tid, journal, bob_id, Layer::Settled, amount, 840, 100),
+                Entry::debit(
+                    EntryId(rand_id_16()),
+                    tid,
+                    journal,
+                    alice_id,
+                    Layer::Settled,
+                    amount,
+                    840,
+                    100,
+                ),
+                Entry::credit(
+                    EntryId(rand_id_16()),
+                    tid,
+                    journal,
+                    bob_id,
+                    Layer::Settled,
+                    amount,
+                    840,
+                    100,
+                ),
             ],
             Direction::Credit => vec![
-                Entry::credit(EntryId(rand_id_16()), tid, journal, alice_id, Layer::Settled, amount, 840, 100),
-                Entry::debit(EntryId(rand_id_16()), tid, journal, bob_id, Layer::Settled, amount, 840, 100),
+                Entry::credit(
+                    EntryId(rand_id_16()),
+                    tid,
+                    journal,
+                    alice_id,
+                    Layer::Settled,
+                    amount,
+                    840,
+                    100,
+                ),
+                Entry::debit(
+                    EntryId(rand_id_16()),
+                    tid,
+                    journal,
+                    bob_id,
+                    Layer::Settled,
+                    amount,
+                    840,
+                    100,
+                ),
             ],
         };
         let mut t = Transfer::new(
-            tid, journal, TxTemplateId(rand_id_16()),
-            entries, vec![Signature::ZERO],
+            tid,
+            journal,
+            TxTemplateId(rand_id_16()),
+            entries,
+            vec![Signature::ZERO],
         );
-        if let Some(o) = void_of { t = t.voiding(o); }
+        if let Some(o) = void_of {
+            t = t.voiding(o);
+        }
         let msg = signing_message_for(&t);
         t.signatures = vec![sign(signer_sk, &msg, &mut OsRng)];
         t
@@ -191,13 +344,29 @@ fn void_of_void_re_applies_original_deltas() {
     oracle.openings.insert(amount.0, (v, b));
 
     // Original: alice debits 100, bob credits 100.
-    let original = build(journal, alice.id, bob.id, &alice_sk, amount, Direction::Debit, None);
+    let original = build(
+        journal,
+        alice.id,
+        bob.id,
+        &alice_sk,
+        amount,
+        Direction::Debit,
+        None,
+    );
     let original_id = original.id;
     let r = cipher_clerk::apply_batch(&mut state, &[original], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Void: bob debits 100, alice credits 100. Bob (now debited) signs.
-    let v1 = build(journal, alice.id, bob.id, &bob_sk, amount, Direction::Credit, Some(original_id));
+    let v1 = build(
+        journal,
+        alice.id,
+        bob.id,
+        &bob_sk,
+        amount,
+        Direction::Credit,
+        Some(original_id),
+    );
     let v1_id = v1.id;
     let r = cipher_clerk::apply_batch(&mut state, &[v1], &mut oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
@@ -205,10 +374,21 @@ fn void_of_void_re_applies_original_deltas() {
 
     // Void of void: mirrors the void → matches the original. Alice
     // debits, bob credits. Alice signs.
-    let v2 = build(journal, alice.id, bob.id, &alice_sk, amount, Direction::Debit, Some(v1_id));
+    let v2 = build(
+        journal,
+        alice.id,
+        bob.id,
+        &alice_sk,
+        amount,
+        Direction::Debit,
+        Some(v1_id),
+    );
     let r = cipher_clerk::apply_batch(&mut state, &[v2], &mut oracle, 3_000_000);
-    assert_eq!(r[0].status, EventStatus::Created,
-               "void of void should be accepted: mirrors v1's mirror = original entry shape");
+    assert_eq!(
+        r[0].status,
+        EventStatus::Created,
+        "void of void should be accepted: mirrors v1's mirror = original entry shape"
+    );
     assert!(state.voided.contains(&v1_id.0));
 
     // Net balance state: original applied once, then voided (cancels),
@@ -229,9 +409,30 @@ fn closing_debit_closes_all_debited_accounts() {
     let (a1_sk, a1_auth) = keypair();
     let (a2_sk, a2_auth) = keypair();
     let (_, c_auth) = keypair();
-    let alice1 = Account::new(AccountId(rand_id_16()), journal, a1_auth, 840, 100, Direction::Debit);
-    let alice2 = Account::new(AccountId(rand_id_16()), journal, a2_auth, 840, 100, Direction::Debit);
-    let carol = Account::new(AccountId(rand_id_16()), journal, c_auth, 840, 200, Direction::Credit);
+    let alice1 = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        a1_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let alice2 = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        a2_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let carol = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        c_auth,
+        840,
+        200,
+        Direction::Credit,
+    );
     state.accounts.insert(alice1.id.0, alice1.clone());
     state.accounts.insert(alice2.id.0, alice2.clone());
     state.accounts.insert(carol.id.0, carol.clone());
@@ -252,14 +453,45 @@ fn closing_debit_closes_all_debited_accounts() {
 
     let tid = TransferId(rand_id_16());
     let entries = vec![
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice1.id, Layer::Settled, c1, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), tid, journal, alice2.id, Layer::Settled, c2, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), tid, journal, carol.id, Layer::Settled, c3, 840, 200),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice1.id,
+            Layer::Settled,
+            c1,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            alice2.id,
+            Layer::Settled,
+            c2,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            tid,
+            journal,
+            carol.id,
+            Layer::Settled,
+            c3,
+            840,
+            200,
+        ),
     ];
     let mut t = Transfer::new(
-        tid, journal, TxTemplateId(rand_id_16()),
-        entries, vec![Signature::ZERO; 2],
-    ).with_flags(TransferFlags::CLOSING_DEBIT);
+        tid,
+        journal,
+        TxTemplateId(rand_id_16()),
+        entries,
+        vec![Signature::ZERO; 2],
+    )
+    .with_flags(TransferFlags::CLOSING_DEBIT);
     let msg = signing_message_for(&t);
     t.signatures = vec![
         sign(&a1_sk, &msg, &mut OsRng),
@@ -268,12 +500,24 @@ fn closing_debit_closes_all_debited_accounts() {
 
     let r = cipher_clerk::apply_batch(&mut state, &[t], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::Created);
-    assert!(state.accounts[&alice1.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
-            "alice1 must be closed");
-    assert!(state.accounts[&alice2.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
-            "alice2 must be closed (CLOSING_DEBIT applies to ALL debited accounts)");
-    assert!(!state.accounts[&carol.id.0].flags.contains(cipher_clerk::types::AccountFlags::CLOSED),
-            "carol must stay open (only credited)");
+    assert!(
+        state.accounts[&alice1.id.0]
+            .flags
+            .contains(cipher_clerk::types::AccountFlags::CLOSED),
+        "alice1 must be closed"
+    );
+    assert!(
+        state.accounts[&alice2.id.0]
+            .flags
+            .contains(cipher_clerk::types::AccountFlags::CLOSED),
+        "alice2 must be closed (CLOSING_DEBIT applies to ALL debited accounts)"
+    );
+    assert!(
+        !state.accounts[&carol.id.0]
+            .flags
+            .contains(cipher_clerk::types::AccountFlags::CLOSED),
+        "carol must stay open (only credited)"
+    );
 }
 
 #[test]
@@ -289,16 +533,33 @@ fn chain_rollback_preserves_account_state_bytewise() {
     let (alice_sk, alice_auth) = keypair();
     let (_, bob_auth) = keypair();
     let (attacker_sk, _) = keypair();
-    let alice = Account::new(AccountId(rand_id_16()), journal, alice_auth, 840, 100, Direction::Debit);
-    let bob = Account::new(AccountId(rand_id_16()), journal, bob_auth, 840, 200, Direction::Credit);
+    let alice = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        alice_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let bob = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        bob_auth,
+        840,
+        200,
+        Direction::Credit,
+    );
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
     let alice_before = state.accounts[&alice.id.0].clone();
     let bob_before = state.accounts[&bob.id.0].clone();
 
     fn build(
-        journal: JournalId, alice: AccountId, bob: AccountId,
-        signer_sk: &SecretKey, oracle: &mut TestOracle,
+        journal: JournalId,
+        alice: AccountId,
+        bob: AccountId,
+        signer_sk: &SecretKey,
+        oracle: &mut TestOracle,
         flags: TransferFlags,
     ) -> Transfer {
         let v = 100u64;
@@ -308,32 +569,79 @@ fn chain_rollback_preserves_account_state_bytewise() {
         oracle.openings.insert(amount.0, (v, b));
         let tid = TransferId(rand_id_16());
         let entries = vec![
-            Entry::debit(EntryId(rand_id_16()), tid, journal, alice, Layer::Settled, amount, 840, 100),
-            Entry::credit(EntryId(rand_id_16()), tid, journal, bob, Layer::Settled, amount, 840, 100),
+            Entry::debit(
+                EntryId(rand_id_16()),
+                tid,
+                journal,
+                alice,
+                Layer::Settled,
+                amount,
+                840,
+                100,
+            ),
+            Entry::credit(
+                EntryId(rand_id_16()),
+                tid,
+                journal,
+                bob,
+                Layer::Settled,
+                amount,
+                840,
+                100,
+            ),
         ];
         let mut t = Transfer::new(
-            tid, journal, TxTemplateId(rand_id_16()),
-            entries, vec![Signature::ZERO],
-        ).with_flags(flags);
+            tid,
+            journal,
+            TxTemplateId(rand_id_16()),
+            entries,
+            vec![Signature::ZERO],
+        )
+        .with_flags(flags);
         let msg = signing_message_for(&t);
         t.signatures = vec![sign(signer_sk, &msg, &mut OsRng)];
         t
     }
 
     // Chain of 3 events: first two valid + LINKED, third fails.
-    let t1 = build(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::LINKED);
-    let t2 = build(journal, alice.id, bob.id, &alice_sk, &mut oracle, TransferFlags::LINKED);
-    let t3 = build(journal, alice.id, bob.id, &attacker_sk, &mut oracle, TransferFlags::NONE);
+    let t1 = build(
+        journal,
+        alice.id,
+        bob.id,
+        &alice_sk,
+        &mut oracle,
+        TransferFlags::LINKED,
+    );
+    let t2 = build(
+        journal,
+        alice.id,
+        bob.id,
+        &alice_sk,
+        &mut oracle,
+        TransferFlags::LINKED,
+    );
+    let t3 = build(
+        journal,
+        alice.id,
+        bob.id,
+        &attacker_sk,
+        &mut oracle,
+        TransferFlags::NONE,
+    );
 
     let r = cipher_clerk::apply_batch(&mut state, &[t1, t2, t3], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::LinkedEventFailed);
     assert_eq!(r[1].status, EventStatus::LinkedEventFailed);
     assert_eq!(r[2].status, EventStatus::InvalidSignature);
 
-    assert_eq!(state.accounts[&alice.id.0], alice_before,
-               "alice must be byte-for-byte identical after chain rollback");
-    assert_eq!(state.accounts[&bob.id.0], bob_before,
-               "bob must be byte-for-byte identical after chain rollback");
+    assert_eq!(
+        state.accounts[&alice.id.0], alice_before,
+        "alice must be byte-for-byte identical after chain rollback"
+    );
+    assert_eq!(
+        state.accounts[&bob.id.0], bob_before,
+        "bob must be byte-for-byte identical after chain rollback"
+    );
 }
 
 #[test]
@@ -346,8 +654,22 @@ fn imported_void_uses_caller_timestamp() {
 
     let (alice_sk, alice_auth) = keypair();
     let (bob_sk, bob_auth) = keypair();
-    let alice = Account::new(AccountId(rand_id_16()), journal, alice_auth, 840, 100, Direction::Debit);
-    let bob = Account::new(AccountId(rand_id_16()), journal, bob_auth, 840, 200, Direction::Credit);
+    let alice = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        alice_auth,
+        840,
+        100,
+        Direction::Debit,
+    );
+    let bob = Account::new(
+        AccountId(rand_id_16()),
+        journal,
+        bob_auth,
+        840,
+        200,
+        Direction::Credit,
+    );
     state.accounts.insert(alice.id.0, alice.clone());
     state.accounts.insert(bob.id.0, bob.clone());
 
@@ -359,12 +681,33 @@ fn imported_void_uses_caller_timestamp() {
 
     let orig_id = TransferId(rand_id_16());
     let orig_entries = vec![
-        Entry::debit(EntryId(rand_id_16()), orig_id, journal, alice.id, Layer::Settled, amount, 840, 100),
-        Entry::credit(EntryId(rand_id_16()), orig_id, journal, bob.id, Layer::Settled, amount, 840, 100),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            orig_id,
+            journal,
+            alice.id,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            orig_id,
+            journal,
+            bob.id,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
     ];
     let mut original = Transfer::new(
-        orig_id, journal, TxTemplateId(rand_id_16()),
-        orig_entries, vec![Signature::ZERO],
+        orig_id,
+        journal,
+        TxTemplateId(rand_id_16()),
+        orig_entries,
+        vec![Signature::ZERO],
     );
     let msg = signing_message_for(&original);
     original.signatures = vec![sign(&alice_sk, &msg, &mut OsRng)];
@@ -374,18 +717,44 @@ fn imported_void_uses_caller_timestamp() {
     // Imported void: caller-supplied timestamp 5_000_000.
     let void_id = TransferId(rand_id_16());
     let void_entries = vec![
-        Entry::credit(EntryId(rand_id_16()), void_id, journal, alice.id, Layer::Settled, amount, 840, 100),
-        Entry::debit(EntryId(rand_id_16()), void_id, journal, bob.id, Layer::Settled, amount, 840, 100),
+        Entry::credit(
+            EntryId(rand_id_16()),
+            void_id,
+            journal,
+            alice.id,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
+        Entry::debit(
+            EntryId(rand_id_16()),
+            void_id,
+            journal,
+            bob.id,
+            Layer::Settled,
+            amount,
+            840,
+            100,
+        ),
     ];
     let mut void = Transfer::new(
-        void_id, journal, TxTemplateId(rand_id_16()),
-        void_entries, vec![Signature::ZERO],
-    ).voiding(orig_id).with_flags(TransferFlags::IMPORTED);
+        void_id,
+        journal,
+        TxTemplateId(rand_id_16()),
+        void_entries,
+        vec![Signature::ZERO],
+    )
+    .voiding(orig_id)
+    .with_flags(TransferFlags::IMPORTED);
     void.timestamp = 5_000_000;
     let msg = signing_message_for(&void);
     void.signatures = vec![sign(&bob_sk, &msg, &mut OsRng)];
 
     let r = cipher_clerk::apply_batch(&mut state, &[void], &mut oracle, 9_999_999);
     assert_eq!(r[0].status, EventStatus::Created, "{:?}", r);
-    assert_eq!(r[0].timestamp, 5_000_000, "imported void should use caller's timestamp");
+    assert_eq!(
+        r[0].timestamp, 5_000_000,
+        "imported void should use caller's timestamp"
+    );
 }

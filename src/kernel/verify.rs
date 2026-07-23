@@ -7,7 +7,7 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 
 use crate::crypto::commit::pedersen_h;
-use crate::crypto::{verify_signature, Amount, AuthKey, Signature};
+use crate::crypto::{Amount, AuthKey, Signature, verify_signature};
 use crate::error::EventStatus;
 use crate::state::{Oracle, Reveal};
 

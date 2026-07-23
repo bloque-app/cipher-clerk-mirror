@@ -25,7 +25,9 @@ pub enum Layer {
 impl Layer {
     pub const COUNT: usize = 3;
 
-    pub fn as_index(self) -> usize { self as usize }
+    pub fn as_index(self) -> usize {
+        self as usize
+    }
 
     /// Lossless u8 form for wire-byte encoding (e.g. inside disclosure
     /// proof public inputs). Distinct from `as_index() as u8` because
@@ -64,8 +66,8 @@ pub struct AccountFlags(pub u16);
 impl AccountFlags {
     pub const NONE: Self = Self(0);
     pub const BALANCE_MUST_NOT_BE_NEGATIVE: Self = Self(1 << 0);
-    pub const ISSUER:                       Self = Self(1 << 1);
-    pub const CLOSED:                       Self = Self(1 << 2);
+    pub const ISSUER: Self = Self(1 << 1);
+    pub const CLOSED: Self = Self(1 << 2);
     // bits 3..16 reserved.
 
     pub const fn contains(self, other: Self) -> bool {
@@ -83,7 +85,9 @@ impl AccountFlags {
 
 impl core::ops::BitOr for AccountFlags {
     type Output = Self;
-    fn bitor(self, rhs: Self) -> Self { self.union(rhs) }
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
 }
 
 /// Bit-field of per-transfer flags controlling kernel behavior.
@@ -98,11 +102,11 @@ impl core::ops::BitOr for AccountFlags {
 pub struct TransferFlags(pub u16);
 
 impl TransferFlags {
-    pub const NONE:           Self = Self(0);
+    pub const NONE: Self = Self(0);
     /// Transfer is part of an atomic chain; if any sibling fails the whole chain rolls back.
-    pub const LINKED:         Self = Self(1 << 0);
+    pub const LINKED: Self = Self(1 << 0);
     /// Caller-supplied timestamp (host-attested); kernel trusts it instead of deriving.
-    pub const IMPORTED:       Self = Self(1 << 1);
+    pub const IMPORTED: Self = Self(1 << 1);
     // Bit 2 reserved (was ISSUANCE before we decided issuance is just an
     // account-flag opt-out from the negativity check, no transfer-flag needed).
     /// Atomically sets `CLOSED` on every debited account at the end of
@@ -112,7 +116,7 @@ impl TransferFlags {
     /// Note: in a multi-debit transfer this closes ALL debited
     /// accounts. To close only one, structure the transfer with a
     /// single debit account.
-    pub const CLOSING_DEBIT:  Self = Self(1 << 3);
+    pub const CLOSING_DEBIT: Self = Self(1 << 3);
     /// Mirror: atomically sets `CLOSED` on every credited account.
     pub const CLOSING_CREDIT: Self = Self(1 << 4);
     /// Two-phase: this transfer's entries are reservations on
@@ -141,5 +145,7 @@ impl TransferFlags {
 
 impl core::ops::BitOr for TransferFlags {
     type Output = Self;
-    fn bitor(self, rhs: Self) -> Self { self.union(rhs) }
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
 }

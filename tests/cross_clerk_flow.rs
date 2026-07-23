@@ -4,15 +4,20 @@
 //! independent `MemLedger`s, one voucher between them, two
 //! settlement claims that reconcile to identity.
 
-#![cfg(all(feature = "helpers", feature = "viewing-keys", feature = "voucher", feature = "settlement"))]
+#![cfg(all(
+    feature = "helpers",
+    feature = "viewing-keys",
+    feature = "voucher",
+    feature = "settlement"
+))]
 
 use cipher_clerk::crypto::{Amount, Keypair};
 use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
-use cipher_clerk::settlement::{reconcile, sum_commits, SettlementClaim};
+use cipher_clerk::proof::Proof;
+use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
 use cipher_clerk::viewing_keys::{EncryptedEnvelope, SpendKey};
 use cipher_clerk::voucher::Voucher;
-use cipher_clerk::proof::Proof;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
@@ -52,9 +57,30 @@ fn cross_clerk_send_receive_settle_reconcile() {
     let (mut l2, mut o2, j2, c2_registrar) = bootstrap_clerk();
 
     // ----- accounts -----
-    let (alice, alice_kp) = open_account(&mut l1, &mut o1, j1, &c1_registrar, AccountKind::Liability, Iso4217::USD.as_ledger_id());
-    let (bob, bob_kp) = open_account(&mut l2, &mut o2, j2, &c2_registrar, AccountKind::Liability, Iso4217::USD.as_ledger_id());
-    let (vault1, vault1_kp) = open_account(&mut l1, &mut o1, j1, &c1_registrar, AccountKind::Asset, Iso4217::USD.as_ledger_id());
+    let (alice, alice_kp) = open_account(
+        &mut l1,
+        &mut o1,
+        j1,
+        &c1_registrar,
+        AccountKind::Liability,
+        Iso4217::USD.as_ledger_id(),
+    );
+    let (bob, bob_kp) = open_account(
+        &mut l2,
+        &mut o2,
+        j2,
+        &c2_registrar,
+        AccountKind::Liability,
+        Iso4217::USD.as_ledger_id(),
+    );
+    let (vault1, vault1_kp) = open_account(
+        &mut l1,
+        &mut o1,
+        j1,
+        &c1_registrar,
+        AccountKind::Asset,
+        Iso4217::USD.as_ledger_id(),
+    );
 
     // Fund alice via clerk1's vault: debit vault, credit alice.
     let fund_amt = o1.commit(1000);
@@ -66,8 +92,22 @@ fn cross_clerk_send_receive_settle_reconcile() {
     assert_eq!(r[0].status, EventStatus::Created);
 
     // Pseudo-accounts for cross-clerk routing.
-    let (outgoing_to_c2, _outgoing_kp) = open_account(&mut l1, &mut o1, j1, &c1_registrar, AccountKind::Liability, Iso4217::USD.as_ledger_id());
-    let (incoming_from_c1, incoming_kp) = open_account(&mut l2, &mut o2, j2, &c2_registrar, AccountKind::Asset, Iso4217::USD.as_ledger_id());
+    let (outgoing_to_c2, _outgoing_kp) = open_account(
+        &mut l1,
+        &mut o1,
+        j1,
+        &c1_registrar,
+        AccountKind::Liability,
+        Iso4217::USD.as_ledger_id(),
+    );
+    let (incoming_from_c1, incoming_kp) = open_account(
+        &mut l2,
+        &mut o2,
+        j2,
+        &c2_registrar,
+        AccountKind::Asset,
+        Iso4217::USD.as_ledger_id(),
+    );
 
     // ----- clerk1: local debit + voucher emission -----
     let send_amount: u64 = 100;
@@ -107,7 +147,10 @@ fn cross_clerk_send_receive_settle_reconcile() {
     );
     // Record opening on clerk2's oracle so the local credit's negativity
     // checks have honest openings.
-    o2.openings.insert(voucher.amount_commit.0, (recovered_value, recovered_blinding));
+    o2.openings.insert(
+        voucher.amount_commit.0,
+        (recovered_value, recovered_blinding),
+    );
 
     let local_credit = Transfer::builder(j2)
         .debit(&incoming_from_c1, Layer::Settled, voucher.amount_commit)

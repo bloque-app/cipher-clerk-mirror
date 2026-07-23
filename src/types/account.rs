@@ -2,9 +2,9 @@
 
 use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::conventions::{AccountCode, Currency};
 #[cfg(feature = "signing")]
 use crate::conventions::AccountKind;
+use crate::conventions::{AccountCode, Currency};
 use crate::crypto::{Amount, AuthKey};
 use crate::ids::{AccountId, JournalId};
 use crate::types::flags::{AccountFlags, Direction, Layer};
@@ -22,7 +22,10 @@ pub struct BalancePair {
 }
 
 impl BalancePair {
-    pub const ZERO: Self = Self { dr: Amount::ZERO, cr: Amount::ZERO };
+    pub const ZERO: Self = Self {
+        dr: Amount::ZERO,
+        cr: Amount::ZERO,
+    };
 }
 
 /// A ledger account. Carries identity, the auth key that signs on
@@ -146,7 +149,14 @@ impl Account {
         ledger: impl Currency,
         code: impl AccountCode,
     ) -> Self {
-        Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Debit)
+        Self::new(
+            crate::ids::AccountId::random(),
+            journal_id,
+            auth_key,
+            ledger,
+            code,
+            Direction::Debit,
+        )
     }
 
     /// Convenience: a liability or equity account (credit-normal).
@@ -157,7 +167,14 @@ impl Account {
         ledger: impl Currency,
         code: impl AccountCode,
     ) -> Self {
-        Self::new(crate::ids::AccountId::random(), journal_id, auth_key, ledger, code, Direction::Credit)
+        Self::new(
+            crate::ids::AccountId::random(),
+            journal_id,
+            auth_key,
+            ledger,
+            code,
+            Direction::Credit,
+        )
     }
 
     /// Bytes the journal's registrar signs over to authorize creating

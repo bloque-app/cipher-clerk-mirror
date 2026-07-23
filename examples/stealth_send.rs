@@ -20,8 +20,8 @@
 //!
 //!   cargo run --features helpers,stealth-experimental,voucher --example stealth_send
 
-use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
 use cipher_clerk::fmd::Precision;
+use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
 use cipher_clerk::prelude::*;
 use cipher_clerk::stealth::{Address, DiversifierKey};
 use cipher_clerk::viewing_keys::{EncryptedNoteEnvelope, SpendKey};
@@ -130,7 +130,10 @@ fn main() {
         .expect("ck_d decompresses");
     let matched = scanner_dk.test(&flag);
     assert!(matched, "scanner should match the address's own flag");
-    println!("Scanner prefiltered the flag at γ={} → match.", precision.as_u8());
+    println!(
+        "Scanner prefiltered the flag at γ={} → match.",
+        precision.as_u8()
+    );
 
     // An unrelated detection key (different stealth address) should
     // miss most of the time.

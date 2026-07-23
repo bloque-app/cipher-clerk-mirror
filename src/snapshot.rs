@@ -401,8 +401,11 @@ mod tests {
     fn vec_ledger_root_matches_composite_state_root() {
         let (_public, secret) = build_sample();
         let s = &secret.snapshot;
-        let pending: alloc::vec::Vec<([u8; 16], u8)> =
-            s.pending_statuses.iter().map(|p| (p.id, p.status)).collect();
+        let pending: alloc::vec::Vec<([u8; 16], u8)> = s
+            .pending_statuses
+            .iter()
+            .map(|p| (p.id, p.status))
+            .collect();
         assert_eq!(
             s.root(),
             composite_state_root(

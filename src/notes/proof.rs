@@ -45,7 +45,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::crypto::Amount;
-use crate::merkle::{leaf_hash, MerkleInclusionProof};
+use crate::merkle::{MerkleInclusionProof, leaf_hash};
 use crate::viewing_keys::SpendKey;
 
 use super::{Note, Nullifier};
@@ -175,8 +175,7 @@ mod tests {
 
     fn note(asset_tag: u32, value: u64, sk: &SpendKey) -> Note {
         // Derive owner pubkey from the spend key.
-        let owner_pt =
-            &sk.scalar * curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+        let owner_pt = &sk.scalar * curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
         let owner = crate::crypto::AuthKey(owner_pt.compress().to_bytes());
         Note {
             asset_tag,
@@ -337,10 +336,7 @@ mod tests {
         let w_eur = crate::merkle::prove_inclusion(&leaves, 1).unwrap();
 
         let public = Public {
-            spent_nullifiers: alloc::vec![
-                in_usd.nullifier(&sk1),
-                in_eur.nullifier(&sk2),
-            ],
+            spent_nullifiers: alloc::vec![in_usd.nullifier(&sk1), in_eur.nullifier(&sk2),],
             created_commitments: alloc::vec![
                 out_usd.commitment().unwrap(),
                 out_eur.commitment().unwrap(),

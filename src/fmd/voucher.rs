@@ -59,12 +59,13 @@ use alloc::vec::Vec;
 
 use rand_core::RngCore;
 
-use super::{ClueKey, CompactClueKey, CompactDetectionKey, DetectionKey, Flag, Precision, FLAG_BYTES};
+use super::{
+    ClueKey, CompactClueKey, CompactDetectionKey, DetectionKey, FLAG_BYTES, Flag, Precision,
+};
 use crate::voucher::ShieldedVoucher;
 
 /// Domain tag for `FlaggedShieldedVoucher` wire bytes.
-pub const FLAGGED_SHIELDED_VOUCHER_DOMAIN: &[u8] =
-    b"cipher-clerk/flagged-shielded-voucher/v1";
+pub const FLAGGED_SHIELDED_VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/flagged-shielded-voucher/v1";
 
 /// A `ShieldedVoucher` paired with an FMD [`Flag`] for delegated-
 /// scanner prefiltering.
@@ -169,9 +170,7 @@ impl FlaggedShieldedVoucher {
         if bytes.len() < FLAGGED_SHIELDED_VOUCHER_DOMAIN.len() + 8 {
             return None;
         }
-        if &bytes[..FLAGGED_SHIELDED_VOUCHER_DOMAIN.len()]
-            != FLAGGED_SHIELDED_VOUCHER_DOMAIN
-        {
+        if &bytes[..FLAGGED_SHIELDED_VOUCHER_DOMAIN.len()] != FLAGGED_SHIELDED_VOUCHER_DOMAIN {
             return None;
         }
         p += FLAGGED_SHIELDED_VOUCHER_DOMAIN.len();
@@ -235,12 +234,8 @@ mod tests {
         let root = RootKey::generate(&mut rand_core::OsRng);
         let ck = root.clue_key();
         let prec = Precision::new(8).unwrap();
-        let flagged = FlaggedShieldedVoucher::new(
-            voucher.clone(),
-            &ck,
-            prec,
-            &mut rand_core::OsRng,
-        );
+        let flagged =
+            FlaggedShieldedVoucher::new(voucher.clone(), &ck, prec, &mut rand_core::OsRng);
 
         let wire = flagged.to_bytes();
         let parsed = FlaggedShieldedVoucher::from_bytes(&wire).expect("round-trip");
@@ -260,7 +255,10 @@ mod tests {
         let dk = root.detection_key(prec);
 
         let flagged = FlaggedShieldedVoucher::new(voucher, &ck, prec, &mut rand_core::OsRng);
-        assert!(flagged.matches(&dk), "intended recipient must prefilter true");
+        assert!(
+            flagged.matches(&dk),
+            "intended recipient must prefilter true"
+        );
     }
 
     #[test]
@@ -296,12 +294,8 @@ mod tests {
         let voucher = dummy_voucher(&issuer);
         let root = RootKey::generate(&mut rand_core::OsRng);
         let prec = Precision::new(8).unwrap();
-        let flagged = FlaggedShieldedVoucher::new(
-            voucher,
-            &root.clue_key(),
-            prec,
-            &mut rand_core::OsRng,
-        );
+        let flagged =
+            FlaggedShieldedVoucher::new(voucher, &root.clue_key(), prec, &mut rand_core::OsRng);
         let wire = flagged.to_bytes();
         // Drop the last few bytes — flag is incomplete.
         let truncated = &wire[..wire.len() - 5];
@@ -338,13 +332,9 @@ mod tests {
         let prec = Precision::new(8).unwrap();
         let dk = sk.detection_key(prec);
 
-        let flagged = FlaggedShieldedVoucher::new_compact(
-            voucher,
-            &ck,
-            prec,
-            &mut rand_core::OsRng,
-        )
-        .expect("ck_d decompresses");
+        let flagged =
+            FlaggedShieldedVoucher::new_compact(voucher, &ck, prec, &mut rand_core::OsRng)
+                .expect("ck_d decompresses");
         assert!(flagged.matches_compact(&dk));
     }
 

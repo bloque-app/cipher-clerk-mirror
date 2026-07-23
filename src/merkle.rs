@@ -60,7 +60,11 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
         let mut next: Vec<[u8; 32]> = Vec::with_capacity(current.len().div_ceil(2));
         for chunk in current.chunks(2) {
             let a = &chunk[0];
-            let b = if chunk.len() == 2 { &chunk[1] } else { &chunk[0] };
+            let b = if chunk.len() == 2 {
+                &chunk[1]
+            } else {
+                &chunk[0]
+            };
             next.push(blake2b_256(MERKLE_NODE, &[a, b]));
         }
         current = next;
@@ -118,7 +122,11 @@ pub fn prove_inclusion(leaves: &[[u8; 32]], index: usize) -> Option<MerkleInclus
         let mut next: Vec<[u8; 32]> = Vec::with_capacity(current.len().div_ceil(2));
         for chunk in current.chunks(2) {
             let a = &chunk[0];
-            let b = if chunk.len() == 2 { &chunk[1] } else { &chunk[0] };
+            let b = if chunk.len() == 2 {
+                &chunk[1]
+            } else {
+                &chunk[0]
+            };
             next.push(blake2b_256(MERKLE_NODE, &[a, b]));
         }
         current = next;
@@ -221,12 +229,8 @@ impl SparseMerkleTree {
             let level_from_leaf = depth;
             let sibling_prefix_len = SMT_DEPTH - 1 - depth;
             let prefix = key_prefix(&key, sibling_prefix_len);
-            let sibling_subtree = subtree_with_prefix(
-                &self.leaves,
-                &prefix,
-                sibling_prefix_len,
-                bit ^ true,
-            );
+            let sibling_subtree =
+                subtree_with_prefix(&self.leaves, &prefix, sibling_prefix_len, bit ^ true);
             let sibling_hash = compute_subtree_root(
                 &sibling_subtree,
                 sibling_prefix_len + 1,
@@ -238,7 +242,11 @@ impl SparseMerkleTree {
         // Reverse so siblings[0] = sibling at leaf level.
         siblings.reverse();
         let leaf = self.leaves.get(&key).copied().unwrap_or(SMT_EMPTY_LEAF);
-        SmtProof { key, leaf, siblings }
+        SmtProof {
+            key,
+            leaf,
+            siblings,
+        }
     }
 }
 
@@ -306,12 +314,7 @@ fn key_prefix(key: &[u8; 16], len: usize) -> [u8; 16] {
 
 /// Whether `key` matches `prefix` in its first `prefix_len` MSB bits
 /// AND the next bit (at position `prefix_len`) equals `next_bit`.
-fn key_in_subtree(
-    key: &[u8; 16],
-    prefix: &[u8; 16],
-    prefix_len: usize,
-    next_bit: bool,
-) -> bool {
+fn key_in_subtree(key: &[u8; 16], prefix: &[u8; 16], prefix_len: usize, next_bit: bool) -> bool {
     for i in 0..prefix_len {
         let byte_idx = i / 8;
         let bit_idx = 7 - (i % 8);
@@ -373,8 +376,18 @@ fn compute_subtree_root(
             left.insert(*k, *v);
         }
     }
-    let l = compute_subtree_root(&left, prefix_len_from_root + 1, depth_from_leaf - 1, empty_cache);
-    let r = compute_subtree_root(&right, prefix_len_from_root + 1, depth_from_leaf - 1, empty_cache);
+    let l = compute_subtree_root(
+        &left,
+        prefix_len_from_root + 1,
+        depth_from_leaf - 1,
+        empty_cache,
+    );
+    let r = compute_subtree_root(
+        &right,
+        prefix_len_from_root + 1,
+        depth_from_leaf - 1,
+        empty_cache,
+    );
     smt_node_hash(&l, &r)
 }
 
