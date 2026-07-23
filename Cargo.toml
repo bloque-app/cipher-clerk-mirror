@@ -87,7 +87,7 @@ bech32 = { version = "0.11", default-features = false, features = ["alloc"], opt
 # On non-PVM builds the shim's typed API falls through to dalek,
 # so the same code path runs in tests.  Enabled by the
 # `pvm-precompile` feature.
-zkpvm-precompiles = { path = "/home/daniel/src/virto/vos/.wt_alt/zkpvm/precompiles", optional = true }
+zkpvm-precompiles = { path = "../vos/zkpvm/precompiles", optional = true }
 
 [dev-dependencies]
 proptest = "1"
