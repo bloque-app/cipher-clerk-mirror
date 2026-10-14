@@ -316,7 +316,7 @@ fn entry_with_wrong_transfer_id_rejected() {
     ];
     let t = Transfer::draft(tx_id, journal, entries).signed_by(&[&alice_kp.secret]);
     let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
-    assert_eq!(r[0].status, EventStatus::EntryLedgerMismatch);
+    assert_eq!(r[0].status, EventStatus::EntryTransferIdMismatch);
 }
 
 #[test]

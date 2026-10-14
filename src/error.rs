@@ -44,9 +44,12 @@ pub enum EventStatus {
 
     // ----- cross-field consistency -----
     AccountsMustHaveSameJournal = 40,
+    /// An entry's `ledger` or `code` differs from the account it touches.
     EntryLedgerMismatch = 41,
     LayerMismatchWithPending = 42,
     VoidEntriesMustMirror = 43,
+    /// An entry's `transfer_id` differs from its transfer's `id`.
+    EntryTransferIdMismatch = 44,
 
     // ----- crypto -----
     InvalidSignature = 60,

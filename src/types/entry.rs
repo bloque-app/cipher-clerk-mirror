@@ -10,6 +10,7 @@ use crate::types::flags::{Direction, Layer};
 /// One side of a double-entry transfer. A [`super::Transfer`] carries
 /// 2..N entries; each [`Entry`] commits a single Pedersen `amount` to
 /// one account on one [`Layer`] in one [`Direction`]. The kernel
+/// requires `ledger` and `code` to equal the touched account's and
 /// enforces zero-sum across entries grouped by `(ledger, layer)`.
 ///
 /// The opening `(value, blinding)` for `amount` is held by the

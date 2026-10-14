@@ -127,7 +127,7 @@ fn duplicate_transfer_id_is_rejected_on_replay() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());

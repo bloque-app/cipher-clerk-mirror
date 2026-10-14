@@ -231,7 +231,7 @@ fn apply_one<L: LedgerState, W: Oracle>(
             return EventStatus::IdMustNotBeZero;
         }
         if e.transfer_id != event.id {
-            return EventStatus::EntryLedgerMismatch;
+            return EventStatus::EntryTransferIdMismatch;
         }
         if e.journal_id != event.journal_id {
             return EventStatus::AccountsMustHaveSameJournal;
@@ -279,6 +279,9 @@ fn apply_one<L: LedgerState, W: Oracle>(
         if a.journal_id != event.journal_id {
             return EventStatus::AccountsMustHaveSameJournal;
         }
+    }
+    if let Err(s) = check_entries_match_accounts(&event.entries, &loaded) {
+        return s;
     }
 
     // ----- closure check, collect debited accounts (signing key set) -----
@@ -484,6 +487,9 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
             None => return EventStatus::AccountNotFound,
         }
     }
+    if let Err(s) = check_entries_match_accounts(&pending.entries, &loaded) {
+        return s;
+    }
     for a in &loaded {
         if a.flags.contains(AccountFlags::CLOSED) {
             // Distinguish which side the closed account is on for an
@@ -610,6 +616,26 @@ fn apply_finalize_deltas(
                 Direction::Credit => &mut acct.balances[settled_layer].cr,
             };
             update(settled_slot, delta, |a, b| a + b)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every entry's `ledger` and `code` must equal those of the account it
+/// touches. Zero-sum is checked per entry-labelled `(ledger, layer)`, so
+/// without this a debtor could label a debit on one currency and a
+/// credit on another with the same `ledger` and convert between them.
+fn check_entries_match_accounts(
+    entries: &[crate::types::Entry],
+    accounts: &[crate::types::Account],
+) -> Result<(), EventStatus> {
+    for e in entries {
+        let acct = accounts
+            .iter()
+            .find(|a| a.id == e.account_id)
+            .ok_or(EventStatus::AccountNotFound)?;
+        if e.ledger != acct.ledger || e.code != acct.code {
+            return Err(EventStatus::EntryLedgerMismatch);
         }
     }
     Ok(())

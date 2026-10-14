@@ -158,8 +158,8 @@ fn build_transfer(
             debit.id,
             Layer::Settled,
             amount,
-            840,
-            100,
+            debit.ledger,
+            debit.code,
         ),
         Entry::credit(
             EntryId(rand_id_16()),
@@ -168,8 +168,8 @@ fn build_transfer(
             credit.id,
             Layer::Settled,
             amount,
-            840,
-            100,
+            credit.ledger,
+            credit.code,
         ),
     ];
     let mut t = Transfer::new(

@@ -183,7 +183,7 @@ fn zero_amount_entries_are_accepted() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
@@ -259,7 +259,7 @@ fn void_of_void_re_applies_original_deltas() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
@@ -546,7 +546,7 @@ fn chain_rollback_preserves_account_state_bytewise() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
@@ -667,7 +667,7 @@ fn imported_void_uses_caller_timestamp() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());

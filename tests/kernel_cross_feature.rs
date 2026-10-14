@@ -212,7 +212,7 @@ fn closing_inside_chain_commits_atomically_on_success() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
@@ -277,7 +277,7 @@ fn closing_inside_chain_rolls_back_on_chain_failure() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
@@ -343,7 +343,7 @@ fn cannot_void_a_closing_transfer() {
         journal,
         bob_auth,
         840,
-        200,
+        100,
         Direction::Credit,
     );
     state.accounts.insert(alice.id.0, alice.clone());
