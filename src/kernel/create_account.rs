@@ -6,6 +6,7 @@
 //!  - the registrar's signature is valid over the rkyv-archived
 //!    account body (no signature self-coverage)
 //!  - the account id is non-zero and not already present in state
+//!  - the account's auth key is not the identity point
 //!  - the account's balances are all zero (no minting via creation)
 //!  - the account belongs to the named journal
 //!
@@ -94,6 +95,9 @@ fn apply_one<S: LedgerState, O: Oracle>(
     }
     if acct.timestamp != 0 {
         return EventStatus::TimestampMustBeZero;
+    }
+    if acct.auth_key.is_identity() {
+        return EventStatus::InvalidAuthKey;
     }
     // Balances must be zero: account creation cannot mint.
     let zero = BalancePair::ZERO;

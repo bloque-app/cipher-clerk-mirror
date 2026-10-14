@@ -96,10 +96,12 @@ impl SpendKey {
         }
     }
 
-    /// Build from canonical 32 bytes; returns `None` if non-canonical.
+    /// Build from canonical 32 bytes; returns `None` if non-canonical
+    /// or zero (whose public key is the identity).
     pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
         Scalar::from_canonical_bytes(b)
             .into_option()
+            .filter(|s| *s != Scalar::ZERO)
             .map(|scalar| Self { scalar })
     }
 

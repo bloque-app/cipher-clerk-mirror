@@ -56,6 +56,8 @@ pub enum EventStatus {
     InvalidAmount = 61,
     RangeCheckFailed = 62,
     BlindingMismatch = 63,
+    /// An account's auth key is the identity point.
+    InvalidAuthKey = 64,
 
     // ----- balance / invariant -----
     UnbalancedTransfer = 80,

@@ -2,6 +2,7 @@
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
+use curve25519_dalek::traits::IsIdentity;
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::crypto::hash::blake2b_512;
@@ -12,6 +13,16 @@ use crate::crypto::hash::blake2b_512;
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
 pub struct AuthKey(pub [u8; 32]);
+
+impl AuthKey {
+    /// Whether this is the encoding of the identity point: the all-zero
+    /// bytes, the only encoding that decompresses to it. The identity
+    /// verifies every signature (`s·G = R + e·0`), so it never
+    /// authorizes anything.
+    pub fn is_identity(&self) -> bool {
+        self.0 == [0u8; 32]
+    }
+}
 
 /// A 64-byte signature authorizing a transfer. The kernel checks one
 /// of these per debited account on every transfer.
@@ -32,14 +43,15 @@ impl Signature {
 pub const SCHNORR_DOMAIN: &[u8] = b"cipher-clerk/schnorr/v1";
 
 /// Verify a signature against an auth key and message. Returns `true`
-/// iff the signature is valid.
+/// iff the signature is valid. The identity key is refused: any
+/// `(R = s·G, s)` would verify under it.
 pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool {
     let p = match CompressedRistretto::from_slice(&auth_key.0)
         .ok()
         .and_then(|c| c.decompress())
     {
-        Some(p) => p,
-        None => return false,
+        Some(p) if !p.is_identity() => p,
+        _ => return false,
     };
     let big_r = match CompressedRistretto::from_slice(&sig.r)
         .ok()
@@ -187,9 +199,13 @@ impl SecretKey {
         Self(DalekScalar::from_bytes_mod_order_wide(&buf))
     }
 
-    /// Build from canonical 32 bytes; returns `None` if non-canonical.
+    /// Build from canonical 32 bytes; returns `None` if non-canonical
+    /// or zero (whose public key is the identity).
     pub fn from_bytes(b: [u8; 32]) -> Option<Self> {
-        DalekScalar::from_canonical_bytes(b).into_option().map(Self)
+        DalekScalar::from_canonical_bytes(b)
+            .into_option()
+            .filter(|s| *s != DalekScalar::ZERO)
+            .map(Self)
     }
 
     /// Canonical 32-byte serialization. Used by wallets / keystores to
