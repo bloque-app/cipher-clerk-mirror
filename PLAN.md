@@ -1,16 +1,54 @@
 # Plan
 
-The current plan is [docs/viability-plan.md](docs/viability-plan.md);
-the milestones below record v0.1's roadmap, and modules they name
-may since have been removed (see [CHANGELOG](CHANGELOG.md)).
+Forward-looking work. For shipped work see [CHANGELOG](CHANGELOG.md);
+for the current capability matrix see [STATUS](STATUS.md).
 
-Forward-looking work, ordered by what unlocks what. Each milestone
-has an *Outcome* (the user-visible deliverable) and a *Definition of
-Done* (concrete bar). For shipped work see
-[CHANGELOG](CHANGELOG.md); for the current capability matrix see
-[STATUS](STATUS.md).
+## Now: v0.2.0
 
-## Active
+The plan of record is [docs/viability-plan.md](docs/viability-plan.md),
+which answers the design and implementation review of 2026-10-15. All
+of it is done but its postponed phase:
+
+- **Phase 1,** soundness fixes on the 0.1 line: v0.1.1 and v0.1.2,
+  tagged on that line (`release-0.1`).
+- **Phase 2,** the shape VOS needs: the v2 kernel (D1 to D4,
+  `docs/kernel-v2.md`), payments and settlement between spaces (D5),
+  predicates (D6), the CLI (D8), and the VOS fit check (`fit/`).
+- **Phase 4,** the documents: README, STATUS, this plan, the CHANGELOG
+  and the book, with [Running inside VOS](docs/src/integration/vos.md).
+- **Phase 3,** the private tier, is postponed (D7). Its checklist in
+  the viability plan is the entry criteria for resuming: a reviewed
+  design document comes before any code.
+
+## Next
+
+1. **VOS's consumers move to v0.2.** `actors/clerk-ledger` re-pins and
+   wraps the v2 kernel: it builds an `Authority` per event from the
+   logged origin, implements `LedgerState` over its committed maps,
+   and enforces the agent rules (`docs/kernel-v2.md`, "What the agents
+   must enforce"). The voucher's consumers (`clerk-bridge`, the
+   `voucher-check` fixture) go with the voucher. Tagging and
+   publishing v0.2.0 is the owner's call.
+2. **The settlement protocol is VOS's:** the cut at which windows
+   close, the JAM agent's consecutive windows from the last settled
+   anchor, and window numbers on one JAM-derived schedule.
+3. **Decisions the owner may overturn:** the payee's consent to post
+   or void a reservation, and reservation expiry. B's exposure to a
+   peer's credits may feed one kernel rule back ("post on
+   settlement"), and a `bounce` helper follows once the suspense
+   account's convention is fixed.
+4. **A confidential value model,** if a space wants one between
+   "trust the operator" and the private tier, starts from
+   `docs/confidential-value.md`.
+
+## History: the v0.1 roadmap
+
+Kept as it was written. Its milestone numbers are that roadmap's, not
+crate versions, and modules it names may since have been removed (see
+the [CHANGELOG](CHANGELOG.md)); the self-audit it cites is withdrawn
+([docs/self-audit.md](docs/self-audit.md)).
+
+### Active, at v0.1
 
 The library is in a coherent shippable state. The remaining
 load-bearing items:
@@ -31,7 +69,7 @@ The library is feature-frozen pending consumer-shaped testing.
 Crypto modules behind `*-experimental` flags stay there pending
 external review or first-real-deployment self-validation.
 
-## Milestone v0.2 — proof API & VOS host wiring (✅ closed)
+### Milestone v0.2 — proof API & VOS host wiring (✅ closed)
 
 cipher-clerk's role in privacy is to define **what gets proved** for
 each kind of record (vouchers, disclosures, settlements, shielded
@@ -105,7 +143,7 @@ just signature presence.
 or explicitly de-scoped (—). Tag `v0.2.0` is held until the first
 real-world consumer (VOS actor) validates the surface.
 
-## Milestone v0.3 — production-grade primitives (✅ closed)
+### Milestone v0.3 — production-grade primitives (✅ closed)
 
 Items that aren't soundness-blocking today but are required before a
 deployment.
@@ -147,7 +185,7 @@ that contradict it; see [docs/self-audit.md](docs/self-audit.md) and
 
 **v0.3 closed.**
 
-## Milestone v0.4 — privacy depth (in progress; one item open)
+### Milestone v0.4 — privacy depth (in progress; one item open)
 
 Round out the L2/L3 privacy ladder beyond the data-structural v0.1
 versions.
@@ -211,7 +249,7 @@ versions.
       decrypts each voucher with the fvk; prints hits and a summary).
       Outgoing-note scanning lands when `ovk`-tagged envelopes ship.
 
-## Milestone v0.5 — ergonomics + ecosystem (mostly closed)
+### Milestone v0.5 — ergonomics + ecosystem (mostly closed)
 
 Lower-priority polish that makes the library more pleasant to adopt.
 
@@ -249,7 +287,7 @@ Lower-priority polish that makes the library more pleasant to adopt.
 
 **v0.5 status:** every item shipped or explicitly held back.
 
-## Milestone v0.6 — compact ck + 80-byte Address (✅ closed)
+### Milestone v0.6 — compact ck + 80-byte Address (✅ closed)
 
 The 48-byte stealth `Address` shipped in v0.4 (`d || pk_d`) didn't
 carry an FMD clue. v0.6 ports Penumbra's `decaf377-fmd2`
@@ -304,7 +342,7 @@ for the full L3 ladder — payment target (`pk_d`) AND FMD clue
 end-to-end CLI smoke verified, library primitives ready for the
 follow-up `--fmd-precision` flag on `shielded-send`.
 
-## Wishlist — short-term follow-ups to v0.6
+### Wishlist — short-term follow-ups to v0.6
 
 - ✅ **CLI: `shielded-send --fmd-precision <γ>`.** Shipped. Wraps
   the voucher in `FlaggedShieldedVoucher::new_compact` using the
@@ -319,7 +357,7 @@ follow-up `--fmd-precision` flag on `shielded-send`.
   from ≈ 1/16K to ≈ 1/16M. Wire breaks: `Flag` 67 → 68 bytes,
   `ClueKey::to_bytes` 476 → 796 bytes.
 
-## Self-audit (closed)
+### Self-audit (closed)
 
 No external auditor engaged; ran a thorough internal review instead
 (see `docs/src/reference/self-audit.md` for findings). Scope was every module that
@@ -352,7 +390,7 @@ structural reminders until external review or first-real-deployment
 self-validation concludes — internal audit was a precondition, not
 a substitute.
 
-## Wishlist / deferred
+### Wishlist / deferred
 
 Items the audit surfaced or that are interesting but unscoped.
 

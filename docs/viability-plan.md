@@ -399,6 +399,15 @@ In this order, with each step updating the docs it invalidates:
    *Done,* with the cut rule for windows open (D5).
 7. **D8:** the CLI on the new API, with a two-space payment and a
    settled window as its showcase.
+
+   *Done:* a ledger directory is one space and the CLI its host,
+   signing for the owners who act; accounts open with their holders;
+   transfers, reservations with expiry, voids and predicates; `pay`,
+   `receive`, `anchor`, `window` and `reconcile` between two spaces.
+   The shielded, FMD, stealth and audit commands go: the shielded ones
+   ran, but their pool did not survive a reload, and one process held
+   every key and opening (F18). `cli/tests/showcase.rs` and
+   `examples/demo.sh` run it.
 8. **The VOS fit check,** a test crate that does not depend on
    vos-core:
    - **host and PVM agree:** the same batch natively and on
@@ -414,6 +423,14 @@ In this order, with each step updating the docs it invalidates:
    - **steps:** a step count under master's pinned `vos-pvm`
      interpreter if it is reachable; otherwise the counts above stand
      in, said as such.
+
+   *Done* (`fit/`, and the book's "Running inside VOS" for the
+   numbers). `vos-pvm` is reachable without vos-core, so the guest runs
+   on it as a refine invocation; the target is VOS's `riscv64em-vos`,
+   the name `riscv64em-javm` now goes by. The interpreter reports gas,
+   not steps: about 175,000 per payment, decoding and dumping
+   included. The hash and curve counts are zero by construction: the
+   unoptimized guest links no hash or curve function at all.
 
 ### Phase 3: the private tier (postponed; entry criteria)
 
@@ -486,6 +503,10 @@ A design document, reviewed before any code, must settle:
 
 - README, STATUS, PLAN, CHANGELOG and the book say what the code does.
 - `docs/architecture/vos-integration` is rewritten for D2, D4 and D5.
+
+*Done,* with the version at 0.2.0, untagged. The VOS page is the
+book's [Running inside VOS](src/integration/vos.md), since the v0.1
+pages went with the voucher.
 
 ## Out of scope here
 

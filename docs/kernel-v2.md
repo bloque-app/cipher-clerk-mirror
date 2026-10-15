@@ -2,7 +2,8 @@
 
 The kernel's public shape under D1 to D4 of `docs/viability-plan.md`.
 It uses only `core` and `alloc`, and builds for
-`riscv32imac-unknown-none-elf`.
+`riscv32imac-unknown-none-elf` and for VOS's PVM target,
+`riscv64em-vos` (`fit/`).
 
 ## `ValueModel`: the amount seam (D1)
 
@@ -665,3 +666,10 @@ encodings; `tests/payments.rs` runs payments between two spaces' stores
 and pins the message and its ids; `tests/settlement.rs` computes and
 reconciles their windows and pins the `NetFlow`; `tests/predicates.rs`
 checks the predicates on rows the kernel left holds in.
+
+The VOS fit check (`fit/`, its own workspace) runs the kernel as an
+agent would: the same scripts natively and as a PVM guest on the
+interpreter VOS master pins, compared byte for byte; a recording store
+showing each event touches only point keys it names; the guest linking
+no hash or curve function; the heap per event; and fuzzing under
+`panic = "abort"`. The book's "Running inside VOS" has its numbers.

@@ -19,6 +19,7 @@
 # Integration
 
 - [Embedding cipher-clerk](integration/embedding.md)
+- [Running inside VOS](integration/vos.md)
 
 # Reference
 

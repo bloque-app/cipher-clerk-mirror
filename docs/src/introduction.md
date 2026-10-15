@@ -7,8 +7,11 @@ not for value.
 
 The accounting model is ordinary: per-account balances in a journal,
 double-entry transfers authorized by their accounts' owners,
-registrar-gated account creation. Every privacy property is a
-separate cargo feature, so you only pay for what you turn on.
+registrar-gated account creation. Between spaces, a payment leaves one
+space as a message and lands in another, and each space's window
+statement over its pseudo-accounts settles the sum. Every privacy
+property is a separate cargo feature, so you only pay for what you
+turn on.
 
 ## The privacy ladder
 
@@ -32,7 +35,9 @@ with a worked example.
 
 If you're integrating cipher-clerk into a larger system, the
 [Integration](integration/embedding.md) chapter covers the storage
-trait, authority and the driver.
+trait, authority and the driver, and
+[Running inside VOS](integration/vos.md) what a VOS host and its
+agents do around the kernel.
 
 If you're already in the codebase, the
 [Module index](reference/modules.md) and

@@ -6,8 +6,8 @@ data types every higher layer is built on.
 ## What L0 hides
 
 Nothing. Account identifiers, transfer entries, and balances are
-all public — anyone reading the `LedgerState` can reconstruct who
-paid whom, when, and how much.
+all plain: anyone who reads the `LedgerState` (under VOS, the space's
+operators) can reconstruct who paid whom, when, and how much.
 
 What L0 protects is **integrity**: every state transition is
 authorized by the owners it touches, every double-entry sums to zero
@@ -98,6 +98,18 @@ A transfer can carry `TransferFlags::LINKED`. A run of linked
 transfers in one batch is atomic: if any one fails, the kernel
 rolls back the whole chain and reports each event with
 `EventStatus::LinkedEventFailed`.
+
+## Between spaces
+
+A space pays another through its pseudo-accounts: the payer's
+transfer credits `outgoing_to(B)` beside a `Payment` message, and B
+credits the recipient from `incoming_from(A)` on receipt, once per
+sequence. Each space's window statement (`settlement::window`) nets
+what it owes the peer between two anchors, and the JAM agent's
+`settlement::reconcile` pairs the two statements. The CLI's
+[payments between spaces](../cli/spaces.md) runs it end to end, and
+[Running inside VOS](../integration/vos.md) says what the host does
+around it.
 
 ## What's next
 

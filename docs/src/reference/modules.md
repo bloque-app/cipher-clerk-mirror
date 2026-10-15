@@ -25,14 +25,14 @@ Quick map for contributors. For detailed API docs, run
 |---|---|
 | `helpers` | `MemLedger`, the reference store, with `bootstrap_journal` and `account_history`. Real deployments implement `LedgerState` against their own storage. |
 
-## Privacy modules (feature-gated)
+## Feature-gated modules
 
-| Feature | Module | Layer |
+| Feature | Module | What |
 |---|---|---|
 | `signatures` | `signatures` | Signed events → `Authority`, for standalone hosts |
 | `viewing-keys` | `viewing_keys` | Key hierarchy + ECDH-sealed envelopes |
 | `notes` | `notes`, `merkle` | L2 graph privacy (prototype) |
-| `settlement` | `settlement` | Window statements over a space's pseudo-accounts (`window`, `NetFlow`) and the bilateral check (`reconcile`) |
+| `settlement` | `settlement` | Window statements over a space's pseudo-accounts (`window`, `Reads`, `NetFlow`) and the bilateral check (`reconcile`) |
 | `fmd-experimental` | `fmd` | L3 metadata privacy |
 | `stealth-experimental` | `stealth` | L3 payee privacy |
 
