@@ -234,6 +234,17 @@ flagged accounts that both receive and make reservations.
       `incoming_from(A)` on receipt.
     - B trusts A until the window settles. The library provides both
       halves' transfers and the dedup key.
+    - **Done** (`docs/kernel-v2.md`, "Payments between spaces"):
+      `conventions::PseudoAccount` (codes 500 and 501, the peer in
+      `user_data`, an id derived from flow, peer and currency so a
+      decoy is refused, owned by the operator); `payment::Payment`
+      (version 1, pinned); `payment::send` and `payment::receive`;
+      `Payment::external_id`, a hash of `(from_space, to_space,
+      sequence)`, which both halves carry, so B credits a sequence once
+      and A sends one once. **Found on the way:** a client choosing a
+      raw external id could spend a payment's before it arrives, so
+      `conventions::client_external_id` gives client keys a namespace
+      of their own, and the host must use it.
   - **The window statement** `settlement::window(rows_at_i, rows_at_j)`
     derives `to_space` and `currency` from the rows, and refuses rows
     that disagree.

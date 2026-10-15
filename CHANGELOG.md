@@ -95,6 +95,20 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
 
 ### Added
 
+- **Payments between spaces (D5):** `payment::Payment
+  { from_space, to_space, sequence, currency, amount, recipient }`, a
+  versioned message tagged `cipher-clerk/payment`; `payment::send`
+  builds space A's transfer (payer → `outgoing_to(B)`) beside the
+  message, and `payment::receive` space B's (`incoming_from(A)` →
+  recipient), refusing a payment for another space. Both carry
+  `Payment::external_id`, a hash of the spaces and the sequence, so the
+  external-id set credits each sequence once. `ids::SpaceId`.
+- **`conventions::PseudoAccount`:** the pseudo-accounts `outgoing_to`
+  and `incoming_from` a peer in a currency (codes `OUTGOING` = 500 and
+  `INCOMING` = 501, the peer in `user_data`, the id derived from the
+  three), owned by the space's operator; `PseudoAccount::of` reads a
+  row back and refuses a decoy. `conventions::client_external_id` gives
+  client idempotency keys a namespace apart from payments'.
 - **`Authority::limited_to`:** an optional account set, so an
   authority acts for an account only when it holds the owner and names
   the account; narrowing never widens, and account creation under a

@@ -79,7 +79,13 @@ breaking release; v0.1.1's refusals below are soundness fixes.
   the note pool.
 - **Conventions** — `AccountKind` (5-way), `Holder`, `Currency` trait
   + `Iso4217`, `AccountCode` trait + `BankCode`. Bring-your-own
-  currency enums via blanket `impl Currency for u32`.
+  currency enums via blanket `impl Currency for u32`. `PseudoAccount`:
+  `outgoing_to(peer)` and `incoming_from(peer)` per currency, with
+  derived ids, owned by the operator; `client_external_id`, the
+  namespace of client idempotency keys.
+- **Payments between spaces** (`payment`) — the `Payment` message and
+  both halves' transfers (`send`, `receive`), deduplicated by
+  `Payment::external_id` through the external-id set.
 - **State** — `LedgerState` of point reads and writes on single
   keys; the host owns roots, proofs and witnessed reads.
 - **Helpers** (feature: `helpers`) — `MemLedger`, the reference store,

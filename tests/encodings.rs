@@ -396,6 +396,10 @@ fn no_domain_tag_is_a_prefix_of_another() {
     let tags = [
         <Account<Value> as Tagged>::DOMAIN,
         <Transfer<Value> as Tagged>::DOMAIN,
+        <cipher_clerk::payment::Payment as Tagged>::DOMAIN,
+        cipher_clerk::payment::PAYMENT_EXTERNAL_ID_DOMAIN,
+        cipher_clerk::conventions::PSEUDO_ACCOUNT_ID_DOMAIN,
+        cipher_clerk::conventions::CLIENT_EXTERNAL_ID_DOMAIN,
     ];
     for (i, a) in tags.iter().enumerate() {
         for (j, b) in tags.iter().enumerate() {

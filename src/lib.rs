@@ -20,6 +20,13 @@
 //! - Every record has one [`codec::Codec`] encoding, led by its version
 //!   byte; what is signed is a domain tag, then the record.
 //!
+//! ## Between spaces
+//!
+//! - [`conventions::PseudoAccount`]: what a space owes each peer and
+//!   what each peer owes it, per currency.
+//! - [`payment`]: the [`payment::Payment`] message and the transfers of
+//!   both its halves, deduplicated by the external-id set.
+//!
 //! ## Features
 //!
 //! - `transport`: rkyv derives on the records, for transports that
@@ -68,6 +75,7 @@ pub mod crypto;
 pub mod error;
 pub mod ids;
 pub mod kernel;
+pub mod payment;
 pub mod state;
 pub mod types;
 
@@ -102,7 +110,7 @@ pub use kernel::{
 };
 
 pub use error::{EventResult, EventStatus};
-pub use ids::{AccountId, JournalId, Owner, TransferId};
+pub use ids::{AccountId, JournalId, Owner, SpaceId, TransferId};
 pub use state::{LedgerState, Marker, PendingStatus};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,

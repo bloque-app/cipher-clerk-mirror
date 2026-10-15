@@ -5,7 +5,8 @@
 //! ```
 //!
 //! Brings in the records, ids, the kernel's authority and value types,
-//! the `LedgerState` trait and the `EventStatus` taxonomy; with
+//! the `LedgerState` trait, the `EventStatus` taxonomy, and payments
+//! between spaces with their pseudo-accounts; with
 //! `signing`, `Keypair` and `SecretKey`; with `signatures`, `Signed`.
 //! The in-memory store is `cipher_clerk::helpers::MemLedger`.
 //!
@@ -15,11 +16,14 @@
 //! - `settlement`: `SettlementClaim`.
 
 pub use crate::batch::TransferBatch;
-pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Holder, Iso4217};
+pub use crate::conventions::{
+    AccountCode, AccountKind, BankCode, Currency, Flow, Holder, Iso4217, PseudoAccount,
+};
 pub use crate::crypto::{AuthKey, Signature};
 pub use crate::error::{EventResult, EventStatus};
-pub use crate::ids::{AccountId, ExternalId, JournalId, Owner, TransferId, TxTemplateId};
+pub use crate::ids::{AccountId, ExternalId, JournalId, Owner, SpaceId, TransferId, TxTemplateId};
 pub use crate::kernel::{Authority, Authorized, TransferEvent, Value, ValueModel};
+pub use crate::payment::{Payment, PaymentError};
 pub use crate::state::{LedgerState, PendingStatus};
 pub use crate::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer,

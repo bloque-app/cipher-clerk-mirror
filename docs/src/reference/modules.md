@@ -15,7 +15,8 @@ Quick map for contributors. For detailed API docs, run
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
 | `state` | The `LedgerState` trait, and its bookkeeping rows `PendingStatus` and `Marker`. |
 | `batch` | `TransferBatch` collector. |
-| `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
+| `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`; `PseudoAccount`, the accounts payments between spaces move through; `client_external_id`. |
+| `payment` | Payments between spaces: the `Payment` message, `send` and `receive` for both halves' transfers, deduplicated by `Payment::external_id`. |
 
 ## Helpers (`helpers` feature)
 

@@ -15,6 +15,10 @@
 //!   account-type tag.
 //! - [`Holder`] — who may own which kind of account on a ledger that
 //!   holds deposits.
+//! - [`PseudoAccount`] — the accounts that carry payments between
+//!   spaces: what this space owes a peer, and what the peer owes it.
+//! - [`client_external_id`] — the namespace of client idempotency
+//!   keys, apart from the payments' own.
 //!
 //! Bring your own currency enum for crypto / multi-asset deployments:
 //!
@@ -48,8 +52,10 @@
 //! `ledger` ids cannot transact directly, regardless of which enum
 //! produced the id. Pick a stable allocation per deployment.
 
-use crate::ids::Owner;
-use crate::types::Direction;
+use crate::crypto::blake2b_256;
+use crate::ids::{AccountId, ExternalId, JournalId, Owner, SpaceId};
+use crate::kernel::ValueModel;
+use crate::types::{Account, Direction};
 
 /// Application taxonomy of account kinds. Five values mapping down to
 /// the kernel's two `Direction`s for `normal_balance`.
@@ -184,7 +190,8 @@ impl AccountCode for u16 {
 /// Common bank-style account codes; provided as a starting point.
 /// Numeric values mirror double-entry chart-of-accounts conventions
 /// (1-99: vault/equity, 100-199: customer assets, 200-299: payables,
-/// 300-399: revenue, 400-499: expenses).
+/// 300-399: revenue, 400-499: expenses). 500 and 501 are the
+/// pseudo-accounts' ([`OUTGOING`], [`INCOMING`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[repr(u16)]
@@ -203,4 +210,147 @@ impl AccountCode for BankCode {
     fn as_code(self) -> u16 {
         self as u16
     }
+}
+
+/// The account code of an `outgoing_to(peer)` pseudo-account.
+pub const OUTGOING: u16 = 500;
+/// The account code of an `incoming_from(peer)` pseudo-account.
+pub const INCOMING: u16 = 501;
+
+/// Domain tag of a pseudo-account's id.
+pub const PSEUDO_ACCOUNT_ID_DOMAIN: &[u8] = b"cipher-clerk/pseudo-account-id";
+/// Domain tag of a client's external id.
+pub const CLIENT_EXTERNAL_ID_DOMAIN: &[u8] = b"cipher-clerk/external-id/client";
+
+/// Which way a pseudo-account carries value between this space and a
+/// peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    /// What this space owes the peer, credited when someone here pays
+    /// someone there: a liability, credit-normal.
+    Outgoing,
+    /// What the peer owes this space, debited when someone there pays
+    /// someone here: an asset, debit-normal.
+    Incoming,
+}
+
+impl Flow {
+    /// The account code that marks it.
+    pub const fn code(self) -> u16 {
+        match self {
+            Flow::Outgoing => OUTGOING,
+            Flow::Incoming => INCOMING,
+        }
+    }
+
+    /// The flow an account code marks, if any.
+    pub const fn from_code(code: u16) -> Option<Self> {
+        match code {
+            OUTGOING => Some(Flow::Outgoing),
+            INCOMING => Some(Flow::Incoming),
+            _ => None,
+        }
+    }
+
+    pub const fn normal_balance(self) -> Direction {
+        match self {
+            Flow::Outgoing => Direction::Credit,
+            Flow::Incoming => Direction::Debit,
+        }
+    }
+}
+
+/// A pseudo-account: one space's running balance with a peer space in
+/// one currency, in one direction. Its row carries its flow in `code`,
+/// the peer's id in `user_data` and the currency in `ledger`, and its
+/// id is derived from the three, so a host reads it by key and a
+/// statement over it can refuse a decoy.
+///
+/// **It belongs to the space's operator.** `incoming_from` is
+/// debit-normal, which the ownership convention gives only to a party
+/// trusted to vouch that an asset arrived: the agent debits it on the
+/// operator's authority when a payment message arrives. `outgoing_to`
+/// is what the space owes a peer, the operator's obligation. A space
+/// keeps one of each per peer and currency, in the journal its payers
+/// and recipients transact in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PseudoAccount {
+    pub flow: Flow,
+    pub peer: SpaceId,
+    pub currency: u32,
+}
+
+impl PseudoAccount {
+    /// What this space owes `peer` in `currency`.
+    pub fn outgoing_to(peer: SpaceId, currency: impl Currency) -> Self {
+        Self {
+            flow: Flow::Outgoing,
+            peer,
+            currency: currency.as_ledger_id(),
+        }
+    }
+
+    /// What `peer` owes this space in `currency`.
+    pub fn incoming_from(peer: SpaceId, currency: impl Currency) -> Self {
+        Self {
+            flow: Flow::Incoming,
+            peer,
+            currency: currency.as_ledger_id(),
+        }
+    }
+
+    /// Its account id: the first 16 bytes of a hash of its flow's code,
+    /// its peer and its currency.
+    pub fn id(&self) -> AccountId {
+        let hash = blake2b_256(
+            PSEUDO_ACCOUNT_ID_DOMAIN,
+            &[
+                &self.flow.code().to_le_bytes(),
+                &self.peer,
+                &self.currency.to_le_bytes(),
+            ],
+        );
+        let mut id = [0; 16];
+        id.copy_from_slice(&hash[..16]);
+        AccountId(id)
+    }
+
+    /// The account to create in `journal`, owned by the operator.
+    pub fn open<V: ValueModel>(&self, journal: JournalId, operator: Owner) -> Account<V> {
+        Account::new(
+            self.id(),
+            journal,
+            operator,
+            self.currency,
+            self.flow.code(),
+            self.flow.normal_balance(),
+        )
+        .with_user_data(self.peer)
+    }
+
+    /// What a pseudo-account's row says. `None` unless its code names a
+    /// flow, its normal side is that flow's, and its id is the one its
+    /// flow, peer and currency derive.
+    pub fn of<V>(account: &Account<V>) -> Option<Self> {
+        let flow = Flow::from_code(account.code)?;
+        let pseudo = Self {
+            flow,
+            peer: account.user_data,
+            currency: account.ledger,
+        };
+        (account.normal_balance == flow.normal_balance() && account.id == pseudo.id())
+            .then_some(pseudo)
+    }
+}
+
+/// The external id a host gives a client's idempotency key `key`: a hash
+/// of the client's id and the key under a domain of its own.
+///
+/// The external-id set also deduplicates payments between spaces
+/// (`payment::Payment::external_id`). A host that let a client choose
+/// raw external ids would let it spend a payment's id before the
+/// payment arrives, and the payment would then be refused; derived this
+/// way, a client's ids cannot meet a payment's, nor another client's.
+pub fn client_external_id(client: &Owner, key: &[u8; 32]) -> ExternalId {
+    ExternalId(blake2b_256(CLIENT_EXTERNAL_ID_DOMAIN, &[client, key]))
 }

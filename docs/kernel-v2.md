@@ -400,6 +400,70 @@ which the signature therefore covers (F15 in the standalone path). To
 recompute a stored transfer's payload, a verifier zeroes its timestamp
 unless it is `IMPORTED`.
 
+## Payments between spaces (D5)
+
+Outside the kernel, in `conventions` and `payment`; the kernel applies
+both halves as ordinary transfers.
+
+```rust
+pub type SpaceId = [u8; 32];                // crate::ids
+pub enum Flow { Outgoing, Incoming }        // codes OUTGOING = 500, INCOMING = 501
+pub struct PseudoAccount { pub flow: Flow, pub peer: SpaceId, pub currency: u32 }
+// PseudoAccount::outgoing_to(peer, currency), ::incoming_from(peer, currency)
+// .id(), .open(journal, operator), PseudoAccount::of(&account) -> Option<Self>
+
+pub struct Payment {                        // version 1, tag cipher-clerk/payment
+    pub from_space: SpaceId, pub to_space: SpaceId, pub sequence: u64,
+    pub currency: u32, pub amount: Value, pub recipient: AccountId,
+}
+// Payment::external_id(): both halves' dedup key
+pub fn send(here, sequence, payer, outgoing, recipient, amount, id) -> Result<(Transfer, Payment), PaymentError>;
+pub fn receive(here, payment, incoming, recipient, id) -> Result<Transfer, PaymentError>;
+```
+
+- **A pseudo-account is one space's running balance with a peer,** in
+  one currency and one direction: `outgoing_to(B)` is what this space
+  owes B, a credit-normal liability; `incoming_from(A)` is what A owes
+  it, a debit-normal asset. Its row carries its flow in `code`, the
+  peer in `user_data` and the currency in `ledger`.
+- **Its id is derived** from its flow's code, its peer and its
+  currency (the first 16 bytes of a BLAKE2b hash under
+  `cipher-clerk/pseudo-account-id`), so the host reads it by key and
+  `PseudoAccount::of` refuses a decoy: a row whose id, code, normal
+  side, peer or currency disagree with each other. One of each per peer
+  and currency, in the journal the space's payers and recipients use.
+- **It belongs to the space's operator.** `incoming_from` is
+  debit-normal, which the ownership convention gives only to a party
+  trusted to vouch that an asset arrived; `outgoing_to` is the
+  operator's obligation. Pseudo-accounts are moved by the agent on an
+  authenticated message, never by an operator signature (F9).
+- **Space A's half** (`send`): debit the payer, credit
+  `outgoing_to(B)`. The destination and the currency come from the
+  outgoing row; the payer's authority is the only one the transfer
+  needs, since crediting a credit-normal account is a push.
+- **Space B's half** (`receive`), on the message the agent-pair
+  transport authenticated as A's: debit `incoming_from(A)`, credit the
+  recipient, under the operator's authority. It refuses a payment
+  addressed to another space (`ForAnotherSpace`), from B itself
+  (`SameSpace`), through the wrong pseudo-account, to an account other
+  than the one named, in another currency, or of nothing.
+- **Deduplication is the external-id set.** Both halves carry
+  `Payment::external_id()`, a BLAKE2b hash of `(from_space, to_space,
+  sequence)` under `cipher-clerk/external-id/payment`. B refuses a
+  second delivery of a sequence, whatever else it says, as
+  `ExternalIdAlreadyUsed`; A refuses to send a second payment under a
+  sequence it used. The key binds `to_space` too, which is always B at
+  B, so it is B's `(from_space, sequence)` set and lets A keep a
+  sequence per destination.
+- **Clients stay out of that namespace.** A client that could choose a
+  raw external id could spend a payment's id before the payment
+  arrives, and B would refuse the payment. A host that admits client
+  idempotency keys derives their ids with
+  `conventions::client_external_id(client, key)`, under a domain of
+  its own, which also keeps two clients' keys apart.
+- **B trusts A until the window settles:** the windows over both
+  spaces' pseudo-accounts net the sum (`settlement`).
+
 ## Its tests
 
 `tests/kernel/` states every rule above once, as functions generic over
@@ -409,4 +473,5 @@ to `spec!`. Beside the rules they pin the surface: the exact point keys
 a transfer reads and writes on a key-value store holding `Codec` rows,
 one authority form, one value width, and a witness that is not `()`
 meeting the nets an event reduced. `tests/encodings.rs` pins the
-encodings.
+encodings; `tests/payments.rs` runs payments between two spaces' stores
+and pins the message and its ids.

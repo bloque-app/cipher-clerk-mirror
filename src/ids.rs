@@ -2,6 +2,10 @@
 /// id under VOS, or a public key standalone. Never zero.
 pub type Owner = [u8; 32];
 
+/// A space's id: what a payment names as its source and destination,
+/// and what a pseudo-account names as its peer.
+pub type SpaceId = [u8; 32];
+
 macro_rules! id_newtype {
     ($name:ident, $size:expr) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
