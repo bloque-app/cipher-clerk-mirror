@@ -11,7 +11,6 @@
 
 #![cfg(all(
     feature = "helpers",
-    feature = "voucher",
     feature = "settlement",
     feature = "disclosure",
     feature = "notes"
@@ -22,13 +21,10 @@ use cipher_clerk::disclosure::{prove_balance_at_least, prove_transfer_existed};
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::notes::Note;
 use cipher_clerk::prelude::*;
-use cipher_clerk::proof::Proof;
 use cipher_clerk::settlement::SettlementClaim;
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
-use cipher_clerk::viewing_keys::EncryptedEnvelope;
-use cipher_clerk::voucher::Voucher;
 
 /// A SecretKey constructed from a fixed 32-byte canonical scalar.
 /// Same bytes everywhere → deterministic signatures? No — Schnorr
@@ -142,45 +138,6 @@ fn transfer_signing_payload_is_pinned() {
         bytes.len() >= 200,
         "Transfer signing payload shrunk unexpectedly: {} bytes",
         bytes.len()
-    );
-}
-
-#[test]
-fn voucher_signing_payload_starts_with_domain_tag() {
-    let issuer = fixed_secret();
-    let envelope = EncryptedEnvelope {
-        ephemeral_pub: AuthKey([7u8; 32]),
-        ciphertext: vec![0x11, 0x22, 0x33, 0x44],
-    };
-    let v = Voucher::sign(
-        Amount([0xAA; 32]),
-        envelope,
-        [0xBB; 32],
-        [0xCC; 32],
-        Proof {
-            mode: cipher_clerk::proof::Mode::Signature,
-            bytes: vec![0xEE; 8],
-        },
-        &issuer,
-    );
-    let payload = v.signing_payload();
-    assert!(
-        payload.starts_with(b"cipher-clerk/voucher/v2"),
-        "Voucher domain tag changed — bump signal"
-    );
-    // v2 Layout: domain || amount(32) || eph(32) || u64-len ct || ct ||
-    //         root_before(32) || root_after(32) || mode_tag(1) ||
-    //         u64-len proof || proof bytes.
-    let expected = b"cipher-clerk/voucher/v2".len()
-        + 32 + 32                   // amount, eph
-        + 8 + 4                     // ct len + ct
-        + 32 + 32                   // roots
-        + 1                         // wire v2 mode tag
-        + 8 + 8; // proof len + proof
-    assert_eq!(
-        payload.len(),
-        expected,
-        "Voucher signing-payload length drifted from documented layout"
     );
 }
 
@@ -308,56 +265,12 @@ fn memledger_root_is_deterministic_and_changes_on_writes() {
     );
 }
 
-#[test]
-fn voucher_round_trips_pinned_layout() {
-    let issuer = fixed_secret();
-    let envelope = EncryptedEnvelope {
-        ephemeral_pub: AuthKey([7u8; 32]),
-        ciphertext: vec![0x11, 0x22, 0x33, 0x44],
-    };
-    let v = Voucher::sign(
-        Amount([0xAA; 32]),
-        envelope,
-        [0xBB; 32],
-        [0xCC; 32],
-        Proof {
-            mode: cipher_clerk::proof::Mode::Signature,
-            bytes: vec![0xEE; 8],
-        },
-        &issuer,
-    );
-    let bytes = v.to_bytes();
-    let v2 = Voucher::from_bytes(&bytes).expect("round-trip");
-    // Field-by-field equality (Voucher doesn't derive PartialEq).
-    assert_eq!(v.amount_commit.0, v2.amount_commit.0);
-    assert_eq!(v.envelope.ephemeral_pub.0, v2.envelope.ephemeral_pub.0);
-    assert_eq!(v.envelope.ciphertext, v2.envelope.ciphertext);
-    assert_eq!(v.state_root_before, v2.state_root_before);
-    assert_eq!(v.state_root_after, v2.state_root_after);
-    assert_eq!(v.proof.bytes, v2.proof.bytes);
-    assert_eq!(v.signature, v2.signature);
-}
-
 // ---------- proof-module domain tags (v0.2 trait-light proof API) ----------
 //
 // Each per-circuit `proof` submodule's `public_bytes` starts with a
 // domain tag. These pins catch silent rename / repurposing of the
 // tag — a bump should be a deliberate `vN → vN+1` with a CHANGELOG
 // entry, not a casual edit.
-
-#[test]
-fn voucher_proof_domain_tag_is_pinned() {
-    use cipher_clerk::voucher::proof as vp;
-    let p = vp::Public {
-        issuer: AuthKey([0u8; 32]),
-        amount_commit: Amount([0u8; 32]),
-        state_root_before: [0u8; 32],
-        state_root_after: [0u8; 32],
-    };
-    let bytes = vp::public_bytes(&p);
-    assert!(bytes.starts_with(b"cipher-clerk/voucher-proof/v1"));
-    assert_eq!(bytes.len(), b"cipher-clerk/voucher-proof/v1".len() + 32 * 4);
-}
 
 #[test]
 fn settlement_proof_domain_tag_is_pinned() {

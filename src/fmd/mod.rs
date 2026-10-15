@@ -35,9 +35,6 @@
 
 pub mod compact;
 
-#[cfg(feature = "voucher")]
-pub mod voucher;
-
 pub use compact::{COMPACT_CLUE_KEY_BYTES, CompactClueKey, CompactDetectionKey, CompactSecretKey};
 
 use alloc::vec::Vec;

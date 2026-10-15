@@ -14,7 +14,7 @@
 //! | Layer | What's hidden | Feature(s) | Module |
 //! |---|---|---|---|
 //! | L0 | Nothing — public accounts and amounts | (always on) | [`kernel`], [`types`] |
-//! | L1 | Amount values | `viewing-keys` + `voucher` | [`crypto::Amount`], [`viewing_keys`], [`voucher`] |
+//! | L1 | Amount values | `viewing-keys` | [`crypto::Amount`], [`viewing_keys`] |
 //! | L2 | Sender ↔ recipient graph | `notes` | [`notes`] |
 //! | L3 metadata | Whether *anything* arrived for an account | `fmd-experimental` | [`fmd`] |
 //! | L3 payee | Which address belongs to which holder | `stealth-experimental` | [`stealth`] |
@@ -65,7 +65,7 @@
 //! Adding a privacy layer:
 //!
 //! - L1 amount privacy: read [`crypto::Amount`] then
-//!   [`viewing_keys`] then [`voucher`].
+//!   [`viewing_keys`].
 //! - L2 graph privacy: read [`notes`] (note commitments + nullifiers
 //!   + pool).
 //! - L3 metadata + payee privacy: read [`fmd`] then [`stealth`].
@@ -79,8 +79,6 @@
 //!   — FMD construction (standard + compact).
 //! - [`docs/src/reference/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/stealth.md)
 //!   — stealth-address construction.
-//! - [`docs/src/reference/vos-integration.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/vos-integration.md)
-//!   — host bridge / VOS-actor integration.
 //! - [`docs/src/reference/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/self-audit.md)
 //!   — internal-audit findings (no external auditor engaged yet).
 
@@ -114,9 +112,6 @@ mod kernel_v2;
 // Visible only with the matching feature so default builds stay clean.
 #[cfg(feature = "viewing-keys")]
 pub mod viewing_keys;
-
-#[cfg(feature = "voucher")]
-pub mod voucher;
 
 #[cfg(feature = "disclosure")]
 pub mod disclosure;

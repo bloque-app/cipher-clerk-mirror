@@ -216,7 +216,7 @@ enum Cmd {
     #[command(subcommand)]
     Account(AccountCmd),
     /// Print the local clerk's signing pubkey. Hand to peer clerks so
-    /// they can verify the vouchers we emit.
+    /// they can verify the settlement claims we emit.
     ClerkPubkey,
 
     // ---------- everyday transparent flows ----------
@@ -290,16 +290,13 @@ enum Cmd {
     },
 
     // ---------- grouped advanced commands ----------
-    /// Cross-clerk transparent value transfer.
-    #[command(subcommand)]
-    Cross(CrossCmd),
-    /// Cross-clerk shielded value (L1 + L2) and local note-pool ops.
+    /// Local note-pool ops (L2).
     #[command(subcommand)]
     Shielded(ShieldedCmd),
     /// Bilateral settlement claims and reconciliation.
     #[command(subcommand)]
     Settle(SettleCmd),
-    /// Audit-grade key handoff and trial-decryption.
+    /// Audit-grade key handoff.
     #[command(subcommand)]
     Audit(AuditCmd),
     /// Fuzzy Message Detection (L3 metadata privacy). EXPERIMENTAL.
@@ -376,81 +373,10 @@ enum AccountCmd {
     IvkPk { name: String },
 }
 
-/// Cross-clerk *transparent* value transfer. For shielded value, see
-/// `shielded`.
-#[derive(Subcommand)]
-enum CrossCmd {
-    /// Locally debit `from`, credit a peer-bound pseudo-account, and
-    /// emit a signed voucher file the peer clerk can verify and post.
-    /// The sealed envelope is encrypted under the recipient's IVK
-    /// pubkey (fetched via `account ivk-pk` on the peer side).
-    Send {
-        from: String,
-        amount: u64,
-        #[arg(long)]
-        to_clerk: String,
-        #[arg(long)]
-        to_ivk_pk: String,
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Read a voucher produced by a peer's `cross send`, verify the
-    /// signature against `--from-clerk`, decrypt the envelope under a
-    /// local IVK, and post the local credit.
-    Receive {
-        to: String,
-        #[arg(long)]
-        voucher: PathBuf,
-        #[arg(long)]
-        from_clerk: String,
-        /// Optional: assert the voucher's `state_root_before` matches
-        /// this hex root (e.g. the previous voucher's
-        /// `state_root_after`).
-        #[arg(long)]
-        expected_root_before: Option<String>,
-    },
-}
-
-/// Cross-clerk *shielded* value (L1 + L2) and local note-pool ops.
-/// Pair with `fmd` for L3 metadata privacy and `stealth` for L3
-/// payee privacy.
+/// Local note-pool ops (L2). Pair with `fmd` for L3 metadata privacy
+/// and `stealth` for L3 payee privacy.
 #[derive(Subcommand)]
 enum ShieldedCmd {
-    /// Cross-clerk shielded send. Mints a fresh note for the
-    /// recipient pubkey OR a stealth address; emits a
-    /// `ShieldedVoucher` file. With `--fmd-precision γ`, wraps the
-    /// voucher in a `FlaggedShieldedVoucher` against the address's
-    /// bundled `ck_d` for delegated-scanner prefiltering.
-    Send {
-        from: String,
-        amount: u64,
-        #[arg(long)]
-        to_clerk: String,
-        /// Recipient account's IVK pubkey (hex). Mutually exclusive
-        /// with `--to-address`.
-        #[arg(long, conflicts_with = "to_address")]
-        to_ivk_pk: Option<String>,
-        /// Recipient stealth address (Bech32m, `cclerk1...`).
-        /// Mutually exclusive with `--to-ivk-pk`. EXPERIMENTAL.
-        #[arg(long)]
-        to_address: Option<String>,
-        /// Attach an FMD flag at this precision (γ ∈ 1..=24, FP rate
-        /// `2^-γ`). Requires `--to-address` (the bundled `ck_d` is
-        /// the FMD clue key the flag commits to). EXPERIMENTAL.
-        #[arg(long, requires = "to_address")]
-        fmd_precision: Option<u8>,
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Verify a shielded voucher, trial-decrypt under local IVKs,
-    /// insert the note's commit into the local pool, post the
-    /// incoming-from-peer kernel transfer. Auto-detects the flagged
-    /// (`FlaggedShieldedVoucher`) form.
-    Receive {
-        voucher: PathBuf,
-        #[arg(long)]
-        from_clerk: String,
-    },
     /// Move value from a transparent account into the local note
     /// pool (L2). Debits `from`; credits the standing
     /// `pool-{currency}`; mints a fresh note owned by `to`'s pubkey.
@@ -492,25 +418,12 @@ enum SettleCmd {
     Reconcile { a: PathBuf, b: PathBuf },
 }
 
-/// Audit-grade key handoff and trial-decryption.
+/// Audit-grade key handoff.
 #[derive(Subcommand)]
 enum AuditCmd {
     /// Print the account's full viewing key (64 bytes, hex). Hand
-    /// to an auditor; pair with `audit scan` on their side.
+    /// to an auditor.
     Export { name: String },
-    /// Given a full viewing key (hex), trial-decrypt each shielded
-    /// voucher file. Prints decrypted notes; skips vouchers the fvk
-    /// can't open.
-    Scan {
-        /// 64-byte hex full viewing key.
-        #[arg(long)]
-        fvk: String,
-        /// Issuer (sending clerk's) signing pubkey (hex).
-        #[arg(long)]
-        issuer: String,
-        /// Shielded-voucher files to scan.
-        files: Vec<PathBuf>,
-    },
 }
 
 /// Fuzzy Message Detection — L3 metadata privacy. EXPERIMENTAL.
@@ -535,24 +448,6 @@ enum FmdCmd {
         #[arg(long, short = 'o')]
         out: PathBuf,
     },
-    /// Wrap a shielded voucher with an FMD flag for delegated-
-    /// scanner prefiltering.
-    Flag {
-        voucher: PathBuf,
-        #[arg(long)]
-        clue_key: PathBuf,
-        #[arg(long, default_value_t = 8)]
-        precision: u8,
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Test flagged-voucher files against a detection key.
-    /// Auto-detects standard vs compact dk form.
-    Prefilter {
-        #[arg(long)]
-        detection_key: PathBuf,
-        files: Vec<PathBuf>,
-    },
 }
 
 /// Stealth payment addresses — L3 payee privacy. EXPERIMENTAL.
@@ -570,9 +465,6 @@ enum StealthCmd {
 /// Diagnostic / read-only inspection.
 #[derive(Subcommand)]
 enum InspectCmd {
-    /// Print the metadata of a voucher file. Does NOT verify the
-    /// signature (use `cross receive` for that).
-    Voucher { path: PathBuf },
     /// Print the current ledger Merkle root.
     StateRoot,
     /// List every account in the journal.
@@ -686,60 +578,6 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
 
         // ----- grouped advanced -----
-        Cmd::Cross(CrossCmd::Send {
-            from,
-            amount,
-            to_clerk,
-            to_ivk_pk,
-            out,
-        }) => {
-            cross_send(state, &from, amount, &to_clerk, &to_ivk_pk, &out)?;
-            save(state)?;
-        }
-        Cmd::Cross(CrossCmd::Receive {
-            to,
-            voucher,
-            from_clerk,
-            expected_root_before,
-        }) => {
-            cross_receive(
-                state,
-                &to,
-                &voucher,
-                &from_clerk,
-                expected_root_before.as_deref(),
-            )?;
-            save(state)?;
-        }
-
-        Cmd::Shielded(ShieldedCmd::Send {
-            from,
-            amount,
-            to_clerk,
-            to_ivk_pk,
-            to_address,
-            fmd_precision,
-            out,
-        }) => {
-            shielded_send(
-                state,
-                &from,
-                amount,
-                &to_clerk,
-                to_ivk_pk.as_deref(),
-                to_address.as_deref(),
-                fmd_precision,
-                &out,
-            )?;
-            save(state)?;
-        }
-        Cmd::Shielded(ShieldedCmd::Receive {
-            voucher,
-            from_clerk,
-        }) => {
-            shielded_receive(state, &voucher, &from_clerk)?;
-            save(state)?;
-        }
         Cmd::Shielded(ShieldedCmd::Seal { from, to, amount }) => {
             seal_note(state, &from, &to, amount)?;
             save(state)?;
@@ -766,7 +604,6 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::Settle(SettleCmd::Reconcile { a, b }) => settle_reconcile(&a, &b)?,
 
         Cmd::Audit(AuditCmd::Export { name }) => account_audit_export(state, &name)?,
-        Cmd::Audit(AuditCmd::Scan { fvk, issuer, files }) => audit_scan(&fvk, &issuer, &files)?,
 
         Cmd::Fmd(FmdCmd::ClueKey { name, out }) => account_fmd_clue_key(state, &name, &out)?,
         Cmd::Fmd(FmdCmd::DetectionKey {
@@ -775,22 +612,11 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             address,
             out,
         }) => account_fmd_detection_key(state, &name, precision, address.as_deref(), &out)?,
-        Cmd::Fmd(FmdCmd::Flag {
-            voucher,
-            clue_key,
-            precision,
-            out,
-        }) => fmd_flag(&voucher, &clue_key, precision, &out)?,
-        Cmd::Fmd(FmdCmd::Prefilter {
-            detection_key,
-            files,
-        }) => fmd_prefilter(&detection_key, &files)?,
 
         Cmd::Stealth(StealthCmd::Address { name, index }) => {
             account_stealth_address(state, &name, index)?
         }
 
-        Cmd::Inspect(InspectCmd::Voucher { path }) => voucher_inspect(&path)?,
         Cmd::Inspect(InspectCmd::StateRoot) => {
             println!("{}", hex::encode(state.ledger.root()))
         }
@@ -1189,54 +1015,6 @@ fn incoming_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
     format!("{INCOMING_PREFIX}{prefix}-{cur_label}")
 }
 
-/// Look up (or create) a peer-bound pseudo-account.
-/// `outgoing` accounts are credit-normal liabilities (clerk owes peer);
-/// `incoming` accounts are debit-normal assets (clerk's claim on peer).
-fn ensure_peer_account(
-    state: &mut State,
-    name: String,
-    kind: AccountKind,
-    currency: u32,
-) -> Result<Account> {
-    if let Some(id) = state.names.get(&name).copied() {
-        return state
-            .ledger
-            .accounts
-            .get(&id.0)
-            .cloned()
-            .ok_or_else(|| anyhow!("`{name}` in name index but missing in ledger"));
-    }
-    let journal = state
-        .journal_id
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let registrar = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-    let kp = Keypair::generate();
-    let account = Account::open(kind, journal, kp.public, currency, BankCode::Vault);
-    let create = CreateAccount::signed(account.clone(), registrar);
-    let results = cipher_clerk::apply_account_creations(
-        &mut state.ledger,
-        &[create],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
-    if results[0].status != EventStatus::Created {
-        bail!(
-            "kernel rejected peer-account creation `{name}`: {:?}",
-            results[0].status
-        );
-    }
-    state.names.insert(name.clone(), account.id);
-    state.secrets.insert(account.id.0, kp.secret);
-    println!(
-        "created peer-bound account `{name}` ({})",
-        hex::encode(account.id.0)
-    );
-    Ok(account)
-}
-
 fn clerk_pubkey(state: &State) -> Result<()> {
     let registrar = state
         .registrar_secret
@@ -1366,167 +1144,6 @@ fn account_stealth_address(state: &State, name: &str, index: u32) -> Result<()> 
     Ok(())
 }
 
-fn fmd_flag(
-    voucher_path: &std::path::Path,
-    clue_key_path: &std::path::Path,
-    precision: u8,
-    out: &std::path::Path,
-) -> Result<()> {
-    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
-    use cipher_clerk::fmd::{CLUE_KEY_BYTES, ClueKey, Precision};
-    use cipher_clerk::voucher::ShieldedVoucher;
-
-    let prec = Precision::new(precision)
-        .ok_or_else(|| anyhow!("precision must be 1..=24, got {precision}"))?;
-    let voucher_bytes =
-        std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
-    let voucher = ShieldedVoucher::from_bytes(&voucher_bytes)
-        .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
-    let ck_bytes_v =
-        std::fs::read(clue_key_path).context(format!("read {}", clue_key_path.display()))?;
-    if ck_bytes_v.len() != CLUE_KEY_BYTES {
-        bail!(
-            "clue key file: expected {CLUE_KEY_BYTES} bytes, got {}",
-            ck_bytes_v.len()
-        );
-    }
-    let mut ck_buf = [0u8; CLUE_KEY_BYTES];
-    ck_buf.copy_from_slice(&ck_bytes_v);
-    let ck = ClueKey::from_bytes(&ck_buf).ok_or_else(|| anyhow!("malformed clue key"))?;
-
-    let flagged = FlaggedShieldedVoucher::new(voucher, &ck, prec, &mut rand_core::OsRng);
-    std::fs::write(out, flagged.to_bytes()).context(format!("write {}", out.display()))?;
-    println!(
-        "FMD-flagged voucher → {} (γ={precision})\n  scanners can prefilter; full scan still requires the recipient's IVK",
-        out.display()
-    );
-    Ok(())
-}
-
-fn fmd_prefilter(detection_key_path: &std::path::Path, files: &[PathBuf]) -> Result<()> {
-    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
-    use cipher_clerk::fmd::{CompactDetectionKey, DetectionKey};
-
-    let dk_bytes = std::fs::read(detection_key_path)
-        .context(format!("read {}", detection_key_path.display()))?;
-
-    // Auto-detect detection-key form by domain tag. The standard and
-    // compact wire shapes are disjoint by their first 30+ bytes, so
-    // there's no ambiguity. We hold an enum and dispatch matching at
-    // each per-flag call site.
-    enum DkForm {
-        Standard(DetectionKey),
-        Compact(CompactDetectionKey),
-    }
-    let dk = if let Some(d) = DetectionKey::from_bytes(&dk_bytes) {
-        DkForm::Standard(d)
-    } else if let Some(d) = CompactDetectionKey::from_bytes(&dk_bytes) {
-        DkForm::Compact(d)
-    } else {
-        bail!("malformed detection key (neither standard nor compact form)")
-    };
-    let scope = match &dk {
-        DkForm::Standard(_) => "wallet-level",
-        DkForm::Compact(_) => "per-address (compact)",
-    };
-    println!("  detection key: {scope}");
-
-    if files.is_empty() {
-        bail!("no flagged-voucher files to prefilter");
-    }
-    let mut hits = 0usize;
-    let mut misses = 0usize;
-    let mut malformed = 0usize;
-    for path in files {
-        let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-        match FlaggedShieldedVoucher::from_bytes(&bytes) {
-            Some(flagged) => {
-                let matched = match &dk {
-                    DkForm::Standard(d) => flagged.matches(d),
-                    DkForm::Compact(d) => flagged.matches_compact(d),
-                };
-                if matched {
-                    println!("  match:    {}", path.display());
-                    hits += 1;
-                } else {
-                    misses += 1;
-                }
-            }
-            None => {
-                println!("  malformed: {}", path.display());
-                malformed += 1;
-            }
-        }
-    }
-    let precision_bits = match &dk {
-        DkForm::Standard(d) => d.precision().as_u8(),
-        DkForm::Compact(d) => d.precision().as_u8(),
-    };
-    println!(
-        "fmd prefilter: {hits} match, {misses} miss, {malformed} malformed (of {})\n  (FP rate at this precision ≈ 1/{}; some matches are false positives)",
-        files.len(),
-        1u32 << precision_bits
-    );
-    Ok(())
-}
-
-fn audit_scan(fvk_hex: &str, issuer_hex: &str, files: &[PathBuf]) -> Result<()> {
-    use cipher_clerk::viewing_keys::FullViewingKey;
-    use cipher_clerk::voucher::{ShieldedVoucher, VoucherError};
-
-    let fvk_bytes_v = hex::decode(fvk_hex.trim()).context("hex decode fvk")?;
-    if fvk_bytes_v.len() != 64 {
-        bail!("fvk: expected 64-byte hex, got {} bytes", fvk_bytes_v.len());
-    }
-    let mut fvk_bytes = [0u8; 64];
-    fvk_bytes.copy_from_slice(&fvk_bytes_v);
-    let fvk =
-        FullViewingKey::from_bytes(&fvk_bytes).ok_or_else(|| anyhow!("non-canonical fvk bytes"))?;
-    let issuer = parse_pubkey("issuer", issuer_hex)?;
-
-    if files.is_empty() {
-        bail!("no voucher files to scan");
-    }
-    let mut hits = 0usize;
-    let mut misses = 0usize;
-    for path in files {
-        let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-        let voucher = match ShieldedVoucher::from_bytes(&bytes) {
-            Some(v) => v,
-            None => {
-                println!("  {}: malformed (skipped)", path.display());
-                misses += 1;
-                continue;
-            }
-        };
-        match fvk.scan_voucher(&voucher, &issuer) {
-            Ok(decrypted) => {
-                let cur_label = currency_display(decrypted.note.asset_tag);
-                println!(
-                    "  {}: {} {cur_label}\n      note_commit: {}\n      state_root: {}",
-                    path.display(),
-                    decrypted.note.value,
-                    hex::encode(voucher.note_commit.0),
-                    hex::encode(voucher.state_root_after),
-                );
-                hits += 1;
-            }
-            Err(VoucherError::PublicInputMismatch) => {
-                misses += 1;
-            }
-            Err(e) => {
-                println!("  {}: voucher error: {e:?}", path.display());
-                misses += 1;
-            }
-        }
-    }
-    println!(
-        "audit-scan: {hits} decrypted, {misses} skipped (out of {})",
-        files.len()
-    );
-    Ok(())
-}
-
 fn parse_pubkey(label: &str, hex_str: &str) -> Result<AuthKey> {
     let v = hex::decode(hex_str.trim()).context(format!("hex decode {label}"))?;
     if v.len() != 32 {
@@ -1535,225 +1152,6 @@ fn parse_pubkey(label: &str, hex_str: &str) -> Result<AuthKey> {
     let mut buf = [0u8; 32];
     buf.copy_from_slice(&v);
     Ok(AuthKey(buf))
-}
-
-fn cross_send(
-    state: &mut State,
-    from: &str,
-    amount: u64,
-    to_clerk_hex: &str,
-    to_ivk_pk_hex: &str,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    use cipher_clerk::viewing_keys::EncryptedEnvelope;
-    use cipher_clerk::voucher::Voucher;
-    let journal = state
-        .journal_id
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
-    let to_ivk_pk = parse_pubkey("to-ivk-pk", to_ivk_pk_hex)?;
-    let from_acc = state.account_by_name(from)?.clone();
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
-    let outgoing = ensure_peer_account(
-        state,
-        outgoing_account_name(&to_clerk, from_acc.ledger),
-        AccountKind::Liability,
-        from_acc.ledger,
-    )?;
-
-    // Snapshot the pre-debit ledger root so the voucher can pin its
-    // claim to a specific state.
-    let root_before = state.ledger.root();
-
-    // Local debit: from_acc → outgoing-to-peer (in `from`'s currency).
-    let amt = state.oracle.commit(amount);
-    let t = Transfer::builder(journal)
-        .debit(&from_acc, Layer::Settled, amt)
-        .credit(&outgoing, Layer::Settled, amt)
-        .signed_with(&[(&from_acc, &from_secret)]);
-    let local_id = t.id;
-
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    if results[0].status != EventStatus::Created {
-        bail!("kernel rejected local debit: {:?}", results[0].status);
-    }
-
-    // Snapshot the post-debit root.
-    let root_after = state.ledger.root();
-    let blinding = state
-        .oracle
-        .openings
-        .get(&amt.0)
-        .map(|(_, b)| *b)
-        .ok_or_else(|| anyhow!("opening missing for committed amount"))?;
-    let envelope =
-        EncryptedEnvelope::seal(amount, &blinding, &to_ivk_pk, &Voucher::envelope_aad(&amt))
-            .ok_or_else(|| anyhow!("failed to seal envelope (recipient ivk_pk decoding)"))?;
-    let issuer_secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-
-    // Populate the inner Proof using the trait-light proof API.
-    // For Mode::Signature (today's baseline) this is a Schnorr sig
-    // over voucher::proof::public_bytes; an external runtime would
-    // produce External-mode bytes here instead. Either way, the
-    // outer Voucher.signature continues to bind the whole wire
-    // payload — the two checks complement each other.
-    let issuer_pub = issuer_secret.public_key();
-    let vp_public = cipher_clerk::voucher::proof::Public {
-        issuer: issuer_pub,
-        amount_commit: amt,
-        state_root_before: root_before,
-        state_root_after: root_after,
-    };
-    let inner_proof = cipher_clerk::proof::signature::sign(
-        &cipher_clerk::voucher::proof::public_bytes(&vp_public),
-        issuer_secret,
-    );
-
-    let voucher = Voucher::sign(
-        amt,
-        envelope,
-        root_before,
-        root_after,
-        inner_proof,
-        issuer_secret,
-    );
-
-    std::fs::write(out_path, voucher.to_bytes())
-        .context(format!("write {}", out_path.display()))?;
-    println!(
-        "cross send {amount} {} from `{from}` → voucher {}\n  local transfer: {}",
-        currency_display(from_acc.ledger),
-        out_path.display(),
-        hex::encode(local_id.0),
-    );
-    Ok(())
-}
-
-fn cross_receive(
-    state: &mut State,
-    to: &str,
-    voucher_path: &std::path::Path,
-    from_clerk_hex: &str,
-    expected_root_before_hex: Option<&str>,
-) -> Result<()> {
-    use cipher_clerk::viewing_keys::SpendKey;
-    use cipher_clerk::voucher::Voucher;
-    let journal = state
-        .journal_id
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
-    let bytes = std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
-    let voucher = Voucher::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed voucher file"))?;
-    let expected_root_before = match expected_root_before_hex {
-        Some(s) => {
-            let bytes = hex::decode(s.trim()).context("hex decode expected-root-before")?;
-            if bytes.len() != 32 {
-                bail!(
-                    "expected-root-before must be 32 bytes hex, got {} bytes",
-                    bytes.len()
-                );
-            }
-            let mut buf = [0u8; 32];
-            buf.copy_from_slice(&bytes);
-            Some(buf)
-        }
-        None => None,
-    };
-    voucher
-        .verify_against(&from_clerk, expected_root_before)
-        .map_err(|e| anyhow!("voucher outer-signature verification failed: {e:?}"))?;
-
-    // Inner-Proof verification — routes through proof::signature for
-    // Mode::Signature (today's baseline). For Mode::External, dispatch
-    // to the user's runtime verifier here instead of bailing.
-    {
-        let vp_public = cipher_clerk::voucher::proof::Public {
-            issuer: from_clerk,
-            amount_commit: voucher.amount_commit,
-            state_root_before: voucher.state_root_before,
-            state_root_after: voucher.state_root_after,
-        };
-        let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
-        match voucher.proof.mode {
-            cipher_clerk::proof::Mode::Signature => {
-                cipher_clerk::proof::signature::verify(&pub_bytes, &from_clerk, &voucher.proof)
-                    .map_err(|e| anyhow!("voucher inner-proof verification failed: {e:?}"))?;
-            }
-            cipher_clerk::proof::Mode::External => {
-                bail!(
-                    "voucher carries Mode::External proof; CLI has no \
-                     external-runtime verifier wired. Use a host-side \
-                     verifier or downgrade to Mode::Signature."
-                );
-            }
-        }
-    }
-
-    let to_acc = state.account_by_name(to)?.clone();
-    let to_secret = state
-        .secrets
-        .get(&to_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{to}`"))?
-        .clone();
-    let to_spend = SpendKey::from_bytes(to_secret.to_bytes())
-        .ok_or_else(|| anyhow!("non-canonical secret for `{to}`"))?;
-    let to_ivk = to_spend.incoming_viewing_key();
-    let (value, blinding) = voucher
-        .envelope
-        .open(&to_ivk, &Voucher::envelope_aad(&voucher.amount_commit))
-        .ok_or_else(|| anyhow!("envelope MAC failed — wrong recipient or tampered voucher"))?;
-
-    // Re-record the (commit, opening) so subsequent local operations
-    // can sum/reveal it (e.g. balance_value walking history).
-    state
-        .oracle
-        .openings
-        .insert(voucher.amount_commit.0, (value, blinding));
-
-    // Verify the opening actually opens amount_commit.
-    let recommit = cipher_clerk::crypto::Amount::commit(value, &blinding);
-    if recommit.0 != voucher.amount_commit.0 {
-        bail!("decrypted opening does not match voucher amount_commit");
-    }
-
-    // Local credit: incoming-from-peer (asset) → to_acc.
-    let incoming = ensure_peer_account(
-        state,
-        incoming_account_name(&from_clerk, to_acc.ledger),
-        AccountKind::Asset,
-        to_acc.ledger,
-    )?;
-    let incoming_secret = state
-        .secrets
-        .get(&incoming.id.0)
-        .ok_or_else(|| anyhow!("no secret for incoming pseudo-account"))?
-        .clone();
-    let t = Transfer::builder(journal)
-        .debit(&incoming, Layer::Settled, voucher.amount_commit)
-        .credit(&to_acc, Layer::Settled, voucher.amount_commit)
-        .signed_with(&[(&incoming, &incoming_secret)]);
-    let local_id = t.id;
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    if results[0].status != EventStatus::Created {
-        bail!("kernel rejected local credit: {:?}", results[0].status);
-    }
-    let cur_label = currency_display(to_acc.ledger);
-    println!(
-        "cross receive {value} {cur_label} → `{to}` (local transfer {})",
-        hex::encode(local_id.0),
-    );
-    Ok(())
 }
 
 fn settle(
@@ -2108,390 +1506,6 @@ fn notes_list(state: &State) -> Result<()> {
             println!("  {}", hex::encode(nf));
         }
     }
-    Ok(())
-}
-
-fn shielded_send(
-    state: &mut State,
-    from: &str,
-    amount: u64,
-    to_clerk_hex: &str,
-    to_ivk_pk_hex: Option<&str>,
-    to_address_bech: Option<&str>,
-    fmd_precision: Option<u8>,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    use cipher_clerk::fmd::Precision;
-    use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
-    use cipher_clerk::notes::Note;
-    use cipher_clerk::stealth::Address;
-    use cipher_clerk::viewing_keys::EncryptedNoteEnvelope;
-    use cipher_clerk::voucher::ShieldedVoucher;
-    use rand_core::RngCore;
-
-    if fmd_precision.is_some() && to_address_bech.is_none() {
-        bail!("--fmd-precision requires --to-address (the bundled ck_d is the FMD clue key)");
-    }
-
-    let journal = state
-        .journal_id
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let to_clerk = parse_pubkey("to-clerk", to_clerk_hex)?;
-
-    // Resolve recipient: either a Bech32m stealth address (preferred
-    // path) or a raw IVK pubkey (legacy). Exactly one must be set;
-    // clap's `conflicts_with` enforces the at-most-one side.
-    let stealth_dest = to_address_bech
-        .map(|s| Address::from_bech32(s).ok_or_else(|| anyhow!("malformed stealth address")))
-        .transpose()?;
-    let to_ivk_pk = match (to_ivk_pk_hex, &stealth_dest) {
-        (Some(hex), None) => Some(parse_pubkey("to-ivk-pk", hex)?),
-        (None, Some(_)) => None,
-        (None, None) => bail!("specify either --to-ivk-pk or --to-address"),
-        (Some(_), Some(_)) => unreachable!("clap rejects both"),
-    };
-
-    let from_acc = state.account_by_name(from)?.clone();
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
-    let outgoing = ensure_peer_account(
-        state,
-        outgoing_account_name(&to_clerk, from_acc.ledger),
-        AccountKind::Liability,
-        from_acc.ledger,
-    )?;
-
-    let root_before = state.ledger.root();
-
-    // Local debit: from_acc → outgoing-to-peer. We commit the value
-    // with a fresh blinding so we can re-encrypt that blinding for
-    // the recipient (they need it to open the kernel transfer's
-    // amount_commit on their side).
-    let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
-    let amt = cipher_clerk::crypto::Amount::commit(amount, &transfer_blinding);
-    state
-        .oracle
-        .openings
-        .insert(amt.0, (amount, transfer_blinding));
-    let t = Transfer::builder(journal)
-        .debit(&from_acc, Layer::Settled, amt)
-        .credit(&outgoing, Layer::Settled, amt)
-        .signed_with(&[(&from_acc, &from_secret)]);
-    let local_id = t.id;
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    if results[0].status != EventStatus::Created {
-        bail!("kernel rejected local debit: {:?}", results[0].status);
-    }
-    let root_after = state.ledger.root();
-
-    // Mint the note locally; envelope encrypts to recipient's
-    // viewing key (legacy path) or to a stealth address (preferred
-    // path).
-    let mut rho = [0u8; 32];
-    rand_core::OsRng.fill_bytes(&mut rho);
-    let note_blinding = Blinding::random(&mut rand_core::OsRng);
-
-    // Owner is set from the chosen destination — IVK pubkey for
-    // legacy, address.pk_d for stealth. Stealth's seal_note_to_address
-    // re-derives this internally; we pre-build the Note with the same
-    // owner so its commitment matches what the recipient will compute.
-    let owner = match (&to_ivk_pk, &stealth_dest) {
-        (Some(pk), _) => *pk,
-        (None, Some(addr)) => addr.pk_d,
-        _ => unreachable!(),
-    };
-    let note = Note {
-        asset_tag: from_acc.ledger,
-        value: amount,
-        owner,
-        blinding: note_blinding,
-        rho,
-    };
-    let note_commit = note
-        .commitment()
-        .ok_or_else(|| anyhow!("note's blinding is non-canonical (internal error)"))?;
-
-    let envelope_aad = ShieldedVoucher::envelope_aad(&amt, &note_commit);
-    let envelope = match (&to_ivk_pk, &stealth_dest) {
-        (Some(pk), _) => EncryptedNoteEnvelope::seal_note(
-            note.asset_tag,
-            note.value,
-            &note.owner,
-            &note.blinding,
-            &note.rho,
-            &transfer_blinding,
-            pk,
-            &envelope_aad,
-        )
-        .ok_or_else(|| anyhow!("envelope seal failed"))?,
-        (None, Some(addr)) => EncryptedNoteEnvelope::seal_note_to_address(
-            note.asset_tag,
-            note.value,
-            &note.blinding,
-            &note.rho,
-            &transfer_blinding,
-            addr,
-            &envelope_aad,
-        )
-        .ok_or_else(|| anyhow!("stealth envelope seal failed"))?,
-        _ => unreachable!(),
-    };
-
-    let issuer_secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-
-    // Inner Proof: signing-mode signature over voucher::proof::public_bytes,
-    // covering (issuer, amount_commit, state_roots). Mirrors cross-send.
-    let issuer_pub = issuer_secret.public_key();
-    let vp_public = cipher_clerk::voucher::proof::Public {
-        issuer: issuer_pub,
-        amount_commit: amt,
-        state_root_before: root_before,
-        state_root_after: root_after,
-    };
-    let inner_proof = cipher_clerk::proof::signature::sign(
-        &cipher_clerk::voucher::proof::public_bytes(&vp_public),
-        issuer_secret,
-    );
-
-    let voucher = ShieldedVoucher::sign(
-        amt,
-        note_commit,
-        envelope,
-        root_before,
-        root_after,
-        inner_proof,
-        issuer_secret,
-    );
-
-    // If --fmd-precision was set, wrap the voucher in a
-    // FlaggedShieldedVoucher using the address's bundled ck_d.
-    // The wire bytes the receiver sees auto-detect by domain tag.
-    let (bytes, fmd_note) = match (fmd_precision, &stealth_dest) {
-        (Some(gamma), Some(addr)) => {
-            let prec = Precision::new(gamma)
-                .ok_or_else(|| anyhow!("--fmd-precision must be 1..=24, got {gamma}"))?;
-            let flagged = FlaggedShieldedVoucher::new_compact(
-                voucher,
-                &addr.ck_d,
-                prec,
-                &mut rand_core::OsRng,
-            )
-            .ok_or_else(|| anyhow!("address ck_d does not decompress"))?;
-            (
-                flagged.to_bytes(),
-                Some(format!("flagged at γ={gamma} (FP rate 2^-{gamma})")),
-            )
-        }
-        _ => (voucher.to_bytes(), None),
-    };
-
-    std::fs::write(out_path, &bytes).context(format!("write {}", out_path.display()))?;
-    let cur_label = currency_display(from_acc.ledger);
-    println!(
-        "shielded send {amount} {cur_label} from `{from}` → voucher {}\n  local transfer: {}\n  note commit:    {}",
-        out_path.display(),
-        hex::encode(local_id.0),
-        hex::encode(note_commit.0),
-    );
-    if let Some(note) = fmd_note {
-        println!("  fmd:            {note}");
-    }
-    Ok(())
-}
-
-fn shielded_receive(
-    state: &mut State,
-    voucher_path: &std::path::Path,
-    from_clerk_hex: &str,
-) -> Result<()> {
-    use cipher_clerk::fmd::voucher::{FLAGGED_SHIELDED_VOUCHER_DOMAIN, FlaggedShieldedVoucher};
-    use cipher_clerk::viewing_keys::{IncomingViewingKey, SpendKey};
-    use cipher_clerk::voucher::ShieldedVoucher;
-
-    let journal = state
-        .journal_id
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let from_clerk = parse_pubkey("from-clerk", from_clerk_hex)?;
-    let bytes = std::fs::read(voucher_path).context(format!("read {}", voucher_path.display()))?;
-
-    // Auto-detect the wire form: FlaggedShieldedVoucher prefixes with
-    // its own domain tag. We don't act on the flag here (the wallet
-    // already has ivk and can decrypt directly); we just unwrap to
-    // get at the inner ShieldedVoucher and surface the precision in
-    // the output.
-    let (voucher, flag_note) = if bytes.starts_with(FLAGGED_SHIELDED_VOUCHER_DOMAIN) {
-        let flagged = FlaggedShieldedVoucher::from_bytes(&bytes)
-            .ok_or_else(|| anyhow!("malformed flagged-shielded-voucher"))?;
-        let prec = flagged.flag().precision.as_u8();
-        let (v, _f) = flagged.into_parts();
-        (v, Some(format!("flagged at γ={prec}")))
-    } else {
-        let v = ShieldedVoucher::from_bytes(&bytes)
-            .ok_or_else(|| anyhow!("malformed shielded voucher"))?;
-        (v, None)
-    };
-
-    // Wallet-side scan: collect every locally-derivable IVK and let
-    // ShieldedVoucher::scan find the one that decrypts. Returns
-    // BadSignature / StateRootMismatch / PublicInputMismatch (no
-    // matching IVK) on the first failure encountered.
-    let ivks: Vec<IncomingViewingKey> = state
-        .secrets
-        .values()
-        .filter_map(|s| SpendKey::from_bytes(s.to_bytes()))
-        .map(|sk| sk.incoming_viewing_key())
-        .collect();
-    let decrypted = voucher
-        .scan(&from_clerk, ivks.iter(), None)
-        .map_err(|e| match e {
-            cipher_clerk::voucher::VoucherError::BadSignature => {
-                anyhow!("voucher outer-signature verification failed")
-            }
-            cipher_clerk::voucher::VoucherError::PublicInputMismatch => anyhow!(
-                "no local IVK could decrypt the envelope (envelope MAC failed for every candidate)"
-            ),
-            other => anyhow!("voucher scan failed: {other:?}"),
-        })?;
-    let note = decrypted.note;
-    let transfer_blinding = decrypted.transfer_blinding;
-
-    // Inner-Proof verification — mirrors cross-receive. Mode::External
-    // would dispatch to the user's runtime verifier; today's CLI bails.
-    {
-        let vp_public = cipher_clerk::voucher::proof::Public {
-            issuer: from_clerk,
-            amount_commit: voucher.amount_commit,
-            state_root_before: voucher.state_root_before,
-            state_root_after: voucher.state_root_after,
-        };
-        let pub_bytes = cipher_clerk::voucher::proof::public_bytes(&vp_public);
-        match voucher.proof.mode {
-            cipher_clerk::proof::Mode::Signature => {
-                cipher_clerk::proof::signature::verify(&pub_bytes, &from_clerk, &voucher.proof)
-                    .map_err(|e| {
-                        anyhow!("shielded-voucher inner-proof verification failed: {e:?}")
-                    })?;
-            }
-            cipher_clerk::proof::Mode::External => {
-                bail!(
-                    "shielded-voucher carries Mode::External proof; CLI has no \
-                     external-runtime verifier wired."
-                );
-            }
-        }
-    }
-
-    // An identical note would share a nullifier with the one already
-    // held; refuse it before crediting anything.
-    if state.note_pool.contains_commitment(&voucher.note_commit) {
-        bail!("note commitment already in the local pool");
-    }
-
-    // Per-currency-pool credit + incoming-from-peer debit.
-    let pool = ensure_pool(state, note.asset_tag)?;
-    let incoming = ensure_peer_account(
-        state,
-        incoming_account_name(&from_clerk, note.asset_tag),
-        AccountKind::Asset,
-        note.asset_tag,
-    )?;
-    let incoming_secret = state
-        .secrets
-        .get(&incoming.id.0)
-        .ok_or_else(|| anyhow!("no secret for incoming pseudo-account"))?
-        .clone();
-
-    // Record the cross-clerk transfer's opening so kernel range
-    // checks succeed. The transfer_blinding came in the encrypted
-    // envelope; combined with the note's plaintext value it opens the
-    // voucher's amount_commit.
-    state
-        .oracle
-        .openings
-        .insert(voucher.amount_commit.0, (note.value, transfer_blinding));
-
-    // Apply the kernel transfer. We use the voucher's amount_commit
-    // for both entries so per-currency zero-sum holds (their sum is
-    // 0 because both reference the same Pedersen point with opposite
-    // direction tags).
-    let t = Transfer::builder(journal)
-        .debit(&incoming, Layer::Settled, voucher.amount_commit)
-        .credit(&pool, Layer::Settled, voucher.amount_commit)
-        .signed_with(&[(&incoming, &incoming_secret)]);
-    let local_id = t.id;
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    if results[0].status != EventStatus::Created {
-        bail!("kernel rejected local credit: {:?}", results[0].status);
-    }
-
-    // Insert the note in the local pool + side index.
-    state
-        .note_pool
-        .insert_commitment(voucher.note_commit)
-        .map_err(|e| anyhow!("note pool refused the commitment: {e:?}"))?;
-    state.notes.insert(voucher.note_commit.0, note.clone());
-
-    let cur_label = currency_display(note.asset_tag);
-    println!(
-        "shielded receive: note for {} {cur_label} added to local pool\n  note commit:    {}\n  local transfer: {}",
-        note.value,
-        hex::encode(voucher.note_commit.0),
-        hex::encode(local_id.0),
-    );
-    if let Some(note) = flag_note {
-        println!("  fmd:            {note}");
-    }
-    println!("  (the note's owner can later `open` it to credit a transparent account)");
-    Ok(())
-}
-
-fn voucher_inspect(path: &std::path::Path) -> Result<()> {
-    use cipher_clerk::voucher::Voucher;
-    let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-    let voucher = Voucher::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed voucher file"))?;
-    println!("voucher inspection:");
-    println!("  file size:           {} bytes", bytes.len());
-    println!(
-        "  amount commit:       {}",
-        hex::encode(voucher.amount_commit.0)
-    );
-    println!(
-        "  ephemeral pubkey:    {}",
-        hex::encode(voucher.envelope.ephemeral_pub.0)
-    );
-    println!(
-        "  envelope ciphertext: {} bytes ({})",
-        voucher.envelope.ciphertext.len(),
-        hex::encode(&voucher.envelope.ciphertext)
-    );
-    println!(
-        "  state_root_before:   {}",
-        hex::encode(voucher.state_root_before)
-    );
-    println!(
-        "  state_root_after:    {}",
-        hex::encode(voucher.state_root_after)
-    );
-    println!("  proof bytes:         {} bytes", voucher.proof.bytes.len());
-    println!(
-        "  signature.r:         {}",
-        hex::encode(voucher.signature.r)
-    );
-    println!(
-        "  signature.s:         {}",
-        hex::encode(voucher.signature.s)
-    );
-    println!("\n  (run `cross receive` to verify signature + decrypt envelope + post locally)");
     Ok(())
 }
 

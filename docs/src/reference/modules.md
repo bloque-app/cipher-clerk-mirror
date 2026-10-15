@@ -30,7 +30,6 @@ Quick map for contributors. For detailed API docs, run
 | Feature | Module | Layer |
 |---|---|---|
 | `viewing-keys` | `viewing_keys` | L1 — key hierarchy + ECDH-sealed envelopes |
-| `voucher` | `voucher` | L1 cross-clerk |
 | `notes` | `notes` | L2 graph privacy |
 | `disclosure` | `disclosure` | Selective-disclosure proofs |
 | `settlement` | `settlement` | Bilateral net-flow reconciliation |
@@ -42,7 +41,6 @@ Quick map for contributors. For detailed API docs, run
 Every privacy module ships a `proof` submodule with the
 `Public` / `Secret` / `check` / `public_bytes` shape:
 
-- `voucher::proof`
 - `notes::proof`
 - `disclosure::proof::balance_at_least`, `::transfer_existed`,
   `::transfer_amount_equals`, `::aggregate_in_window`
@@ -54,7 +52,7 @@ Every privacy module ships a `proof` submodule with the
 - Reading the kernel? Start in `src/kernel/apply.rs`. Then
   `src/kernel/verify.rs` for crypto checks and
   `src/kernel/invariants.rs` for accounting checks.
-- Adding a privacy module? Use `src/voucher/` as a template — it
+- Adding a privacy module? Use `src/settlement/` as a template — it
   has a `mod.rs` (wire format + sign/verify helpers) and a
   `proof.rs` (typed Public/Secret/check shape).
 - Working on one of the experimental features? The chapters
@@ -67,4 +65,3 @@ Every privacy module ships a `proof` submodule with the
 - [Proof envelope spec](proofs.md)
 - [FMD construction](fmd.md)
 - [Stealth-address construction](stealth.md)
-- [VOS integration spec](vos-integration.md)

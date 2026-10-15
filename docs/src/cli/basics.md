@@ -61,7 +61,6 @@ cipherclerk -p ./mystate balance alice
 cipherclerk -p ./mystate history alice
 cipherclerk -p ./mystate inspect state-root
 cipherclerk -p ./mystate inspect accounts
-cipherclerk -p ./mystate inspect voucher file.bin
 ```
 
 ## REPL

@@ -17,7 +17,7 @@ cannot tell which is which. Only the holder of the matching
 Two concrete benefits over a naïve trial-decrypt scan:
 
 1. **Bandwidth.** A wallet that owns 5 IVKs in a network producing
-   50K vouchers per day no longer downloads all 50K to trial-
+   50K messages per day no longer downloads all 50K to trial-
    decrypt. It downloads ~200 prefilter positives and trial-
    decrypts those locally.
 2. **Audit gradient.** Hand a detection key to a scanning service:

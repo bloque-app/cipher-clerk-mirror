@@ -15,7 +15,7 @@ is a separate cargo feature, so you only pay for what you turn on.
 | Layer | What's hidden | Feature |
 |---|---|---|
 | L0 | Nothing — public accounting | (always on) |
-| L1 | Amount values | `viewing-keys` + `voucher` |
+| L1 | Amount values | `viewing-keys` |
 | L2 | Sender ↔ recipient graph | `notes` |
 | L3 metadata | Whether anything happened for an account | `fmd-experimental` |
 | L3 payee | Which address belongs to which holder | `stealth-experimental` |

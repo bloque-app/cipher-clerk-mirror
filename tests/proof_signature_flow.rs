@@ -19,7 +19,6 @@
 
 #![cfg(all(
     feature = "signing",
-    feature = "voucher",
     feature = "settlement",
     feature = "notes",
     feature = "disclosure"
@@ -27,56 +26,8 @@
 
 use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair};
 use cipher_clerk::ids::{AccountId, TransferId};
-use cipher_clerk::proof::{Mode, Proof, ProofError, signature};
+use cipher_clerk::proof::{Mode, ProofError, signature};
 use cipher_clerk::types::Layer;
-
-#[test]
-fn voucher_proof_signature_round_trip() {
-    use cipher_clerk::voucher::proof as vp;
-
-    let issuer = Keypair::generate();
-    let amount: u64 = 250;
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    let amount_commit = Amount::commit(amount, &blinding);
-
-    let public = vp::Public {
-        issuer: issuer.public,
-        amount_commit,
-        state_root_before: [11u8; 32],
-        state_root_after: [22u8; 32],
-    };
-    let secret = vp::Secret {
-        amount,
-        amount_blinding: blinding,
-        sender_balance_before: 1_000,
-    };
-
-    // 1+2: sanity check the rules.
-    vp::check(&public, &secret);
-
-    // 3: canonical public bytes.
-    let public_bytes = vp::public_bytes(&public);
-
-    // 4: sign.
-    let proof = signature::sign(&public_bytes, &issuer.secret);
-    assert_eq!(proof.mode, Mode::Signature);
-    assert_eq!(proof.bytes.len(), 64);
-
-    // 5: round-trip through a wire buffer (ProofMode tag + bytes).
-    let mut wire = alloc_with_mode_tag(&proof);
-    let parsed = parse_with_mode_tag(&wire).expect("round-trip");
-    assert_eq!(parsed, proof);
-    // Tamper one bit at the end of the signature: verify must reject.
-    *wire.last_mut().unwrap() ^= 1;
-    let tampered = parse_with_mode_tag(&wire).unwrap();
-    assert_eq!(
-        signature::verify(&public_bytes, &issuer.public, &tampered),
-        Err(ProofError::BadSignature)
-    );
-
-    // 6: verify the original.
-    signature::verify(&public_bytes, &issuer.public, &proof).expect("honest proof verifies");
-}
 
 #[test]
 fn settlement_proof_signature_round_trip() {
@@ -218,43 +169,12 @@ fn disclosure_transfer_amount_equals_round_trip() {
 fn signature_verifier_rejects_external_mode_envelope() {
     // Build a syntactically-valid signature, swap `mode` to External,
     // verify rejects with WrongMode.
-    use cipher_clerk::voucher::proof as vp;
     let issuer = Keypair::generate();
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    let public = vp::Public {
-        issuer: issuer.public,
-        amount_commit: Amount::commit(50, &blinding),
-        state_root_before: [0u8; 32],
-        state_root_after: [0u8; 32],
-    };
-    let public_bytes = vp::public_bytes(&public);
-    let mut p = signature::sign(&public_bytes, &issuer.secret);
+    let public_bytes = b"cipher-clerk/test/public-bytes";
+    let mut p = signature::sign(public_bytes, &issuer.secret);
     p.mode = Mode::External;
     assert_eq!(
-        signature::verify(&public_bytes, &issuer.public, &p),
+        signature::verify(public_bytes, &issuer.public, &p),
         Err(ProofError::WrongMode)
     );
-}
-
-// ----- helpers: a tiny wire format the e2e test uses to round-trip the
-// Proof envelope through bytes. cipher-clerk doesn't ship a canonical
-// Proof wire format because the choice of where to put it (inside a
-// Voucher's `proof` field, alongside a Disclosure file, in a separate
-// envelope) is the user's. The format below is just `[mode_tag_u8 ||
-// bytes]`, the simplest thing that round-trips.
-
-fn alloc_with_mode_tag(p: &Proof) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1 + p.bytes.len());
-    out.push(p.mode.tag());
-    out.extend_from_slice(&p.bytes);
-    out
-}
-
-fn parse_with_mode_tag(buf: &[u8]) -> Option<Proof> {
-    let (tag, rest) = buf.split_first()?;
-    let mode = Mode::from_tag(*tag)?;
-    Some(Proof {
-        mode,
-        bytes: rest.to_vec(),
-    })
 }

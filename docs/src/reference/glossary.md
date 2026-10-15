@@ -27,11 +27,10 @@ is `cr - dr` (or `dr - cr` depending on `normal_balance`).
 single-character typos.
 
 **Clerk.** A single instance of a cipher-clerk deployment. One
-clerk holds one or more journals; cross-clerk vouchers move value
-between clerks.
+clerk holds one or more journals.
 
 **Clue key (`ClueKey` / `CompactClueKey`).** Public side of an FMD
-key pair. Senders use it to attach a `Flag` to a flagged voucher.
+key pair. Senders use it to attach a `Flag` to what they send.
 
 **Compact form (FMD).** Penumbra's `decaf377-fmd2` BIP32-style HKD
 construction. 32-byte clue key suitable for embedding in a payment
@@ -39,8 +38,7 @@ address. Tradeoff: capability separation across precisions is given
 up (any per-bit child secret recovers the master).
 
 **Cross-clerk.** A flow that crosses clerk boundaries. Outgoing /
-incoming peer-bound pseudo-accounts keep the books balanced; the
-voucher carries the value commitment + envelope across the boundary.
+incoming peer-bound pseudo-accounts keep the books balanced.
 
 **Detection key (`DetectionKey` / `CompactDetectionKey`).** Receiver-
 side scanning capability. A holder hands one to a delegated
@@ -134,10 +132,6 @@ ck_d)`. 80 bytes; Bech32m-encoded as `cclerk1...`.
 **`SpendKey`.** The root of a holder's key hierarchy. Owns the
 spend authority. Derives `ivk`, `ovk`, `fvk`, `fmd_root_key`. Never
 exposed to remote parties.
-
-**Voucher.** Cross-clerk shielded transfer record. Signed by the
-issuing clerk; binds an amount commitment to a state-root pair to
-an envelope.
 
 **Witness.** Generic term for whatever the oracle returns when the
 kernel asks for a private input. Could be a Pedersen opening, a

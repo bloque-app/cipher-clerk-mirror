@@ -9,19 +9,16 @@
 //!   2. Alice sealing a note to that address; the envelope uses the
 //!      diversified basepoint so the address acts as a one-time
 //!      destination.
-//!   3. Wrapping the resulting voucher in a `FlaggedShieldedVoucher`
-//!      against the address's bundled `ck_d`.
-//!   4. A delegated scanner (running with only the per-address
-//!      detection key, no access to bob's IVK) prefiltering the
-//!      flagged voucher.
-//!   5. Bob's wallet (with the IVK) decrypting the note for real.
+//!   3. Bob's wallet (with the IVK) decrypting the note for real.
+//!   4. An FMD flag against the address's bundled `ck_d`, which a
+//!      delegated scanner (running with only the per-address
+//!      detection key, no access to bob's IVK) prefilters.
 //!
 //! Run with:
 //!
-//!   cargo run --features helpers,stealth-experimental,voucher --example stealth_send
+//!   cargo run --features helpers,stealth-experimental --example stealth_send
 
 use cipher_clerk::fmd::Precision;
-use cipher_clerk::fmd::voucher::FlaggedShieldedVoucher;
 use cipher_clerk::prelude::*;
 use cipher_clerk::stealth::{Address, DiversifierKey};
 use cipher_clerk::viewing_keys::{EncryptedNoteEnvelope, SpendKey};
@@ -106,15 +103,10 @@ fn main() {
     // 4. FMD flagging via the bundled ck_d.
     // ============================================================
     //
-    // To make the voucher detectable by a delegated scanner without
+    // To make the envelope detectable by a delegated scanner without
     // giving the scanner the IVK, attach an FMD flag against the
     // address's bundled compact clue key. Pick a precision γ — the
     // false-positive rate is 2^-γ.
-    //
-    // (In a real flow the flag wraps a `ShieldedVoucher`; this
-    // example shows the FMD primitive directly with a plain envelope
-    // for clarity. The CLI's `shielded send --fmd-precision` does
-    // both halves.)
     let precision = Precision::new(8).expect("γ ∈ 1..=24");
 
     // A scanner runs with only the per-address detection key.
@@ -123,8 +115,7 @@ fn main() {
     // ivk or dtk for any other address.
     let scanner_dk = bob_ivk.compact_fmd_secret(&addr.d).detection_key(precision);
 
-    // The sender's flag work — would normally be attached to a
-    // ShieldedVoucher in production. Here the primitive directly:
+    // The sender's flag work:
     let flag = addr
         .ck_d
         .flag(precision, &mut rng)
@@ -148,24 +139,6 @@ fn main() {
         mismatch,
         1u32 << precision.as_u8(),
     );
-
-    // ============================================================
-    // 5. Combining into a flagged voucher (sketch).
-    // ============================================================
-    //
-    // In a full cross-clerk flow you'd build a `ShieldedVoucher`
-    // around the envelope (signed by alice's clerk, anchored to
-    // alice's state-root), then wrap it via:
-    //
-    //   FlaggedShieldedVoucher::new_compact(voucher, &addr.ck_d, γ, rng)
-    //
-    // The wire bytes carry both halves; the receiver auto-detects
-    // the flagged form by domain prefix and unwraps it back to the
-    // bare voucher for the standard receive flow.
-    //
-    // The CLI's `shielded send --to-address ... --fmd-precision γ`
-    // does this end-to-end across two clerks.
-    let _ = FlaggedShieldedVoucher::matches_compact;
 
     println!("\nFull L3 stack demonstrated.");
 }

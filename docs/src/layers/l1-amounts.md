@@ -3,8 +3,8 @@
 **Adds:** value privacy. An observer sees that alice paid bob but
 not how much.
 
-**Features:** `viewing-keys` (key hierarchy and ECDH-sealed
-envelopes) and `voucher` (cross-clerk shielded value transfer).
+**Feature:** `viewing-keys` (key hierarchy and ECDH-sealed
+envelopes).
 
 ## The cryptographic move
 
@@ -45,19 +45,6 @@ The recipient scans incoming transfers, trial-decrypts envelopes
 with their `ivk`, and recovers `(value, blinding)` on a match. They
 can then re-derive `Amount::commit(value, &blinding)` and confirm
 it matches the on-ledger commitment.
-
-## Vouchers — cross-clerk shielded value
-
-The above works inside one clerk. To send shielded value from clerk
-A to clerk B, the bundle is a `Voucher` (or `ShieldedVoucher` for
-envelope-attached form): a signed package binding the issuing
-clerk's commitment to the proof envelope, plus the encrypted
-envelope with the openings for the recipient.
-
-The wire format carries a `Proof` envelope with a `Mode` tag
-(`Signature` for the built-in signing baseline; `External` for a
-privacy-preserving runtime). See [Proofs and external
-runtimes](../integration/proofs.md) for the pattern.
 
 ## Code path
 

@@ -33,13 +33,11 @@ shadow = []
 # Per-account viewing keys (cross-cutting; needed at L1+). Pulls
 # in chacha20poly1305 for the envelope AEAD.
 viewing-keys = ["dep:chacha20poly1305"]
-# Cross-clerk voucher type + verifier shell.
-voucher = ["viewing-keys"]
 # Disclosure-proof helpers (balance/transfer/aggregate claims).
 disclosure = []
 # Settlement aggregation: per-peer net-flow claims signed by the
-# claiming clerk; companion to voucher.
-settlement = ["voucher"]
+# claiming clerk.
+settlement = []
 # L2 — parallel notes-and-nullifiers pool for graph privacy.
 notes = ["viewing-keys"]
 # Fuzzy Message Detection (Phase 1, scheme port of Beck/Len/Miers/Green
@@ -56,7 +54,7 @@ fmd-experimental = ["signing", "dep:subtle"]
 # value until reviewed.
 stealth-experimental = ["signing", "viewing-keys", "fmd-experimental", "dep:bech32"]
 # Umbrella turning on every roadmap module at once.
-roadmap = ["viewing-keys", "voucher", "disclosure", "settlement", "notes"]
+roadmap = ["viewing-keys", "disclosure", "settlement", "notes"]
 
 # zkpvm precompile integration: replaces the four scalar-mult call
 # sites (Amount::commit, sign, verify_signature, Note::commitment)

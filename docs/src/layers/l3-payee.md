@@ -138,19 +138,3 @@ This is the most fine-grained authorization the system supports.
   link every address Bob produces.
 - Side channels above the protocol layer (Bob's CRM tagging the
   address with the customer's name) are out of scope.
-
-## Putting it all together
-
-A single CLI command produces a transfer that's amount-private,
-graph-private, metadata-private, and payee-private:
-
-```sh
-cipherclerk -p clerkA shielded send alice 250 \
-    --to-clerk <bob-clerk-pubkey> \
-    --to-address cclerk1... \
-    --fmd-precision 8 \
-    --out voucher.bin
-```
-
-The [CLI privacy chapter](../cli/privacy.md) walks through the full
-flow.

@@ -91,8 +91,6 @@ proposed mutations into a `StateDelta`, and returns
 parent then calls `delta.apply(&mut state, &mut oracle)` to fold
 the changes into shared state.
 
-→ [VOS actor pattern](vos-actor.md) covers the full lifecycle.
-
 ## Feature flags recap
 
 | Feature | What it adds | Use when |
@@ -100,7 +98,6 @@ the changes into shared state.
 | `helpers` | `MemLedger`, `MemOracle` | Tests, showcase, CLI |
 | `signing` | `Keypair`, `SecretKey`, `sign()` | Off-kernel signers |
 | `viewing-keys` | Key hierarchy, ECDH envelopes | L1 amount privacy |
-| `voucher` | Cross-clerk shielded transfer | L1 cross-clerk |
 | `notes` | Shielded pool, nullifiers | L2 graph privacy |
 | `fmd-experimental` | Fuzzy Message Detection | L3 metadata |
 | `stealth-experimental` | Diversifier-based addresses | L3 payee |

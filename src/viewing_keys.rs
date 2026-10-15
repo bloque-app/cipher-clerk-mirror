@@ -300,18 +300,6 @@ impl FullViewingKey {
             ivk: ivk?,
         })
     }
-
-    /// Scan a [`crate::voucher::ShieldedVoucher`] using this fvk's
-    /// incoming half. Convenience for audit callers; equivalent to
-    /// `voucher.scan(issuer, [&self.ivk], None)`.
-    #[cfg(all(feature = "voucher", feature = "notes"))]
-    pub fn scan_voucher(
-        &self,
-        voucher: &crate::voucher::ShieldedVoucher,
-        issuer: &AuthKey,
-    ) -> Result<crate::voucher::DecryptedShieldedVoucher, crate::voucher::VoucherError> {
-        voucher.scan(issuer, [&self.ivk], None)
-    }
 }
 
 /// An ephemeral payload accompanying a transfer that carries its
@@ -928,69 +916,5 @@ mod tests {
             accepts <= 5,
             "{accepts}/50 cross-account flags wrongly accepted"
         );
-    }
-
-    #[cfg(all(feature = "voucher", feature = "notes"))]
-    #[test]
-    fn fvk_scan_voucher_finds_recipient() {
-        use crate::crypto::{Amount, Keypair};
-        use crate::notes::Note;
-        use crate::proof::Proof;
-        use crate::voucher::ShieldedVoucher;
-
-        let issuer = Keypair::generate();
-        let target_sk = SpendKey::generate();
-        let fvk = target_sk.full_viewing_key();
-
-        // Build a voucher sealed to target_sk's ivk.
-        let owner_kp = Keypair::generate();
-        let note_blinding = Blinding::random(&mut rand_core::OsRng);
-        let transfer_blinding = Blinding::random(&mut rand_core::OsRng);
-        use rand_core::RngCore;
-        let mut rho = [0u8; 32];
-        rand_core::OsRng.fill_bytes(&mut rho);
-        let note = Note {
-            asset_tag: 840,
-            value: 777,
-            owner: owner_kp.public,
-            blinding: note_blinding,
-            rho,
-        };
-        let note_commit = note.commitment().expect("canonical");
-        let amount_commit = Amount::commit(note.value, &transfer_blinding);
-        let envelope = EncryptedNoteEnvelope::seal_note(
-            note.asset_tag,
-            note.value,
-            &note.owner,
-            &note.blinding,
-            &note.rho,
-            &transfer_blinding,
-            &fvk.ivk.public(),
-            &ShieldedVoucher::envelope_aad(&amount_commit, &note_commit),
-        )
-        .unwrap();
-        let voucher = ShieldedVoucher::sign(
-            amount_commit,
-            note_commit,
-            envelope,
-            [1u8; 32],
-            [2u8; 32],
-            Proof::default(),
-            &issuer.secret,
-        );
-
-        // Audit-grade scan via fvk.
-        let decrypted = fvk
-            .scan_voucher(&voucher, &issuer.public)
-            .expect("fvk should decrypt");
-        assert_eq!(decrypted.note.value, 777);
-
-        // Round-trip the fvk through bytes — same scan result.
-        let bytes = fvk.to_bytes();
-        let recovered = FullViewingKey::from_bytes(&bytes).unwrap();
-        let decrypted2 = recovered
-            .scan_voucher(&voucher, &issuer.public)
-            .expect("recovered fvk also decrypts");
-        assert_eq!(decrypted2.note.value, 777);
     }
 }

@@ -4,7 +4,7 @@
 destination. An observer sees something move into a shielded pool
 and something later leave it, but cannot match input to output.
 
-**Feature:** `notes` (depends on `viewing-keys` and `voucher`).
+**Feature:** `notes` (depends on `viewing-keys`).
 
 ## Why L1 is not enough
 

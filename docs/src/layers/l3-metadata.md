@@ -50,38 +50,27 @@ Senders need the recipient's clue key. With L3 payee privacy
 it's an out-of-band exchange.
 
 ```rust,ignore
-use cipher_clerk::fmd::{Precision, RootKey, voucher::FlaggedShieldedVoucher};
+use cipher_clerk::fmd::Precision;
 
 // Recipient's clue key — obtained out of band.
 let recipient_clue_key = /* given to us by recipient */;
 let prec = Precision::new(8).unwrap(); // FP rate 2^-8 ≈ 1/256
 
-let flagged = FlaggedShieldedVoucher::new(
-    voucher,                  // a ShieldedVoucher from L2
-    &recipient_clue_key,
-    prec,
-    &mut rand_core::OsRng,
-);
-let wire = flagged.to_bytes();
+let flag = recipient_clue_key.flag(prec, &mut rand_core::OsRng);
 ```
 
-`FlaggedShieldedVoucher` wraps the voucher with a `Flag` — the
-sender's commitment to the recipient's clue. The wire-stable form
-is the inner voucher length-prefixed plus the 68-byte flag.
+The `Flag` is the sender's commitment to the recipient's clue: 68
+bytes, sent alongside whatever it marks.
 
 ## Recipient / scanner code path
 
 ```rust,ignore
-use cipher_clerk::fmd::{DetectionKey, voucher::FlaggedShieldedVoucher};
-
 // The holder hands out a precision-truncated detection key.
 let dk = root.detection_key(prec);
 
-// The scanner runs over all flagged vouchers:
-for bytes in incoming {
-    let Some(flagged) = FlaggedShieldedVoucher::from_bytes(&bytes)
-        else { continue };
-    if flagged.matches(&dk) {
+// The scanner runs over every incoming flag:
+for flag in incoming_flags {
+    if dk.test(&flag) {
         // Forward to the wallet for full L1+L2 decryption.
     }
     // Else: definitely not for this recipient (modulo FP rate).

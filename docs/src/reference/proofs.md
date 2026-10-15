@@ -137,6 +137,3 @@ voucher bytes can't be replayed as a disclosure proof and vice versa.
   not recommend one.
 - **Cross-currency netting.** `settlement::proof` segregates per
   currency; FX layering is application-side.
-
-See [VOS integration spec](vos-integration.md) for how proofs flow
-through a parent / sub-actor lifecycle.

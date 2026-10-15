@@ -20,8 +20,7 @@ Three primary record types in `cipher_clerk::types`:
 
 **`Journal`** — the unit of accounting scope. One journal holds one
 set of accounts and one registrar. Journals do not transact with
-each other directly; cross-journal flows go through cross-clerk
-vouchers (covered later).
+each other directly.
 
 **`Account`** — identity (`AccountId`), authority (`AuthKey`),
 accounting metadata (`ledger`, `code`, `normal_balance`),

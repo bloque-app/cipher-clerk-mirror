@@ -1,21 +1,13 @@
 //! Property test for bilateral settlement: random sequences of
-//! cross-clerk vouchers in both directions must always reconcile to
+//! cross-clerk transfers in both directions must always reconcile to
 //! identity at every snapshot.
 
-#![cfg(all(
-    feature = "helpers",
-    feature = "viewing-keys",
-    feature = "voucher",
-    feature = "settlement"
-))]
+#![cfg(all(feature = "helpers", feature = "settlement"))]
 
 use cipher_clerk::crypto::{Amount, Blinding, Keypair};
 use cipher_clerk::helpers::{MemLedger, MemOracle};
 use cipher_clerk::prelude::*;
-use cipher_clerk::proof::Proof;
 use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
-use cipher_clerk::viewing_keys::{EncryptedEnvelope, SpendKey};
-use cipher_clerk::voucher::Voucher;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 use proptest::prelude::*;
@@ -144,13 +136,7 @@ fn settled_idx() -> usize {
 /// `outgoing_to_peer`; receiver debits its `incoming_from_peer`,
 /// credits its `user`. Same Pedersen commit on both sides so blindings
 /// line up at settlement time.
-fn cross_transfer(
-    sender: &mut Clerk,
-    receiver: &mut Clerk,
-    receiver_clerk_pk: AuthKey,
-    amount: u64,
-    ts: u64,
-) -> bool {
+fn cross_transfer(sender: &mut Clerk, receiver: &mut Clerk, amount: u64, ts: u64) -> bool {
     let blinding = Blinding::random(&mut rand_core::OsRng);
     let amt = Amount::commit(amount, &blinding);
     sender.oracle.openings.insert(amt.0, (amount, blinding));
@@ -166,28 +152,6 @@ fn cross_transfer(
     if r[0].status != EventStatus::Created {
         return false;
     }
-
-    // Build the voucher — only used here to demonstrate the encrypted
-    // path; we don't decrypt because the receiver already has the
-    // opening from the shared (commit, blinding) above.
-    let recipient_spend = SpendKey::from_bytes(receiver.user_kp.secret.to_bytes()).unwrap();
-    let recipient_ivk_pk = recipient_spend.incoming_viewing_key().public();
-    let envelope = EncryptedEnvelope::seal(
-        amount,
-        &blinding,
-        &recipient_ivk_pk,
-        &Voucher::envelope_aad(&amt),
-    )
-    .unwrap();
-    let _voucher = Voucher::sign(
-        amt,
-        envelope,
-        sender.ledger.root(),
-        sender.ledger.root(),
-        Proof::default(),
-        &sender.registrar.secret,
-    );
-    let _ = receiver_clerk_pk;
 
     let rt = Transfer::builder(receiver.journal)
         .debit(&receiver.incoming_from_peer, Layer::Settled, amt)
@@ -220,10 +184,10 @@ proptest! {
             let v = step.amount as u64;
             match step.dir {
                 Direction12::OneToTwo => {
-                    let _ = cross_transfer(&mut c1, &mut c2, c2_pk, v, ts);
+                    let _ = cross_transfer(&mut c1, &mut c2, v, ts);
                 }
                 Direction12::TwoToOne => {
-                    let _ = cross_transfer(&mut c2, &mut c1, c1_pk, v, ts);
+                    let _ = cross_transfer(&mut c2, &mut c1, v, ts);
                 }
             }
 

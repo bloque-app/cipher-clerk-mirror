@@ -7,6 +7,23 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
+## Unreleased
+
+Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
+`docs/viability-plan.md`.
+
+### Removed
+
+- **`voucher`** (feature removed), with `fmd::voucher`
+  (`FlaggedShieldedVoucher`) and `FullViewingKey::scan_voucher`. A
+  voucher named no recipient and no sequence (F4, F6, F10); cross-space
+  payments return as D5's `Payment` message. The CLI loses
+  `cross send` / `cross receive`, `shielded send` / `shielded receive`,
+  `audit scan`, `fmd flag` / `fmd prefilter` and `inspect voucher`;
+  the `audit_handoff` and `cross_clerk_payment` examples and the
+  v0.1 VOS integration and privacy-flow pages go with them.
+  `settlement` no longer depends on it.
+
 ## v0.1.1
 
 ### Soundness fixes — the design and implementation review of 2026-10-15
