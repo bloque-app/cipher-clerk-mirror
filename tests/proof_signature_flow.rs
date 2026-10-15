@@ -25,7 +25,7 @@
     feature = "disclosure"
 ))]
 
-use cipher_clerk::crypto::{Amount, Blinding, Keypair};
+use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair};
 use cipher_clerk::ids::{AccountId, TransferId};
 use cipher_clerk::proof::{Mode, Proof, ProofError, signature};
 use cipher_clerk::types::Layer;
@@ -124,26 +124,23 @@ fn notes_proof_signature_round_trip() {
     use cipher_clerk::viewing_keys::SpendKey;
     use rand_core::RngCore;
 
-    fn note(asset_tag: u32, value: u64) -> Note {
-        // The note's `owner` field is just hashed into the commitment;
-        // it doesn't need to be the spend key's derived pubkey for the
-        // math. Use a fresh AuthKey to keep this test self-contained.
-        let owner_kp = Keypair::generate();
+    fn note(asset_tag: u32, value: u64, owner: AuthKey) -> Note {
         let mut rho = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut rho);
         Note {
             asset_tag,
             value,
-            owner: owner_kp.public,
+            owner,
             blinding: Blinding::random(&mut rand_core::OsRng),
             rho,
         }
     }
 
-    // Spend one input note worth 200; create one output note worth 200.
+    // Spend one input note worth 200, owned by the spend key; create one
+    // output note worth 200 for someone else.
     let sk = SpendKey::generate();
-    let input = note(7, 200);
-    let output = note(7, 200);
+    let input = note(7, 200, sk.public());
+    let output = note(7, 200, Keypair::generate().public);
 
     let in_commit = input.commitment().unwrap();
     let mut pool = NotePool::new();

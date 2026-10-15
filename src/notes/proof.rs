@@ -18,21 +18,24 @@
 //!
 //! ## Check
 //!
-//! [`check`] enforces three rules a real shielded-spend circuit needs:
+//! [`check`] enforces four rules a real shielded-spend circuit needs:
 //!
-//! 1. **Nullifier derivation**: each spent input's
+//! 1. **Owner binding**: each spent input's `spend_key.public()` is
+//!    the note's `owner`, so knowing a note's plaintext (as its sender
+//!    or an auditor does) is not enough to spend it.
+//! 2. **Nullifier derivation**: each spent input's
 //!    `note.nullifier(spend_key) == spent_nullifiers[i]`.
-//! 2. **Commitment binding**: each created output's
+//! 3. **Commitment binding**: each created output's
 //!    `note.commitment() == created_commitments[i]`.
-//! 3. **Per-asset value balance**: `Σ input values == Σ output values`
+//! 4. **Per-asset value balance**: `Σ input values == Σ output values`
 //!    for every `asset_tag`.
 //!
-//! What `check` does *not* yet enforce:
+//! What `check` does *not* enforce:
 //!
-//! - **Spend-key knowledge**: implicit in (1) — knowledge of `spend_key`
-//!   is what lets you compute the matching nullifier. A real circuit
-//!   would prove this via a Schnorr-style sigma; for v0.1 the secret
-//!   carries the cleartext key and `check` runs the derivation.
+//! - **Spend-key knowledge** beyond (1) and (2): the secret carries
+//!   the cleartext key and `check` runs the derivations. One key signs,
+//!   derives nullifiers and seeds the viewing keys, so proving cannot
+//!   be delegated without spend authority.
 //!
 //! ## Anchor membership
 //!
@@ -99,6 +102,11 @@ pub fn check(public: &Public, secret: &Secret) {
     );
 
     for (i, input) in secret.spent_inputs.iter().enumerate() {
+        assert!(
+            input.spend_key.public() == input.note.owner,
+            "spend key does not own spent_inputs[{}]",
+            i
+        );
         let derived = input.note.nullifier(&input.spend_key);
         assert_eq!(
             derived, public.spent_nullifiers[i],
@@ -282,6 +290,19 @@ mod tests {
         let bad_commit = bad.commitment().unwrap();
         s.created_outputs = alloc::vec![CreatedOutput { note: bad }];
         p.created_commitments = alloc::vec![bad_commit];
+        check(&p, &s);
+    }
+
+    #[test]
+    #[should_panic(expected = "spend key does not own spent_inputs[0]")]
+    fn check_panics_when_a_non_owner_spends() {
+        // The sender of a note knows its plaintext. Spending it with the
+        // sender's own key yields a fresh nullifier that would pass the
+        // derivation rule; the owner rule refuses it.
+        let (mut p, mut s) = balanced_sample();
+        let sender = SpendKey::generate();
+        p.spent_nullifiers[0] = s.spent_inputs[0].note.nullifier(&sender);
+        s.spent_inputs[0].spend_key = sender;
         check(&p, &s);
     }
 
