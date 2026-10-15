@@ -4,7 +4,10 @@
 destination. An observer sees something move into a shielded pool
 and something later leave it, but cannot match input to output.
 
-**Feature:** `notes` (depends on `viewing-keys`).
+**Feature:** `notes` (depends on `viewing-keys`). A prototype, not
+for value: with no spend proof, the transparent legs of a seal and an
+open link them by amount and timing, and inside one clerk the
+operator sees every seal and open.
 
 ## Why L1 is not enough
 
@@ -39,8 +42,7 @@ A `Note` carries:
 - `value: u64` — the amount (private, never persisted).
 - `owner: AuthKey` — the public key of the only spend key that can
   spend it.
-- `note_blinding: Blinding` — the Pedersen blinding for the
-  commitment.
+- `blinding: Blinding` — the Pedersen blinding for the commitment.
 - `rho: [u8; 32]` — uniqueness nonce; differentiates two notes
   with identical asset/value/owner. A spend refuses two outputs with
   the same `rho`.
@@ -66,31 +68,34 @@ use cipher_clerk::notes::{Note, NotePool, seal, open};
 
 let mut pool = NotePool::new();
 
-// Alice seals 250 USD into a note targeted at Bob.
+// Alice seals 250 USD into a note Bob's spend key owns. The
+// transparent leg debits her wallet and credits the shielded pool, an
+// asset the operator holds: both agree.
 let note = Note {
     asset_tag: 840,
     value: 250,
-    owner: bob_ivk_pk,
-    note_blinding: Blinding::random(&mut rand_core::OsRng),
+    owner: bob_spend.public(),
+    blinding: Blinding::random(&mut rand_core::OsRng),
     rho: rand_rho(),
 };
 seal(
-    &mut state, &mut pool, &mut oracle,
-    journal, &alice_acc, &alice_secret,
-    note.asset_tag, note.value, &note.note_blinding,
+    &mut ledger, &mut pool, journal,
+    &alice_wallet, &shielded_pool,
+    Authority::of([alice_wallet.owner, operator]),
+    note.clone(), ts,
 )?;
 
 // ... time passes ...
 
-// Bob spends it: nullifier published, transparent credit applied.
+// Bob spends it: the pool pays him on the operator's authority, and
+// the nullifier is published once the kernel accepts the transfer.
 open(
-    &mut state, &mut pool, &mut oracle,
-    journal,
+    &mut ledger, &mut pool, journal,
     &note,
-    &bob_spend,        // proves spend authority
-    &shielded_pool,
-    &pool_secret,      // pool's clerk-managed key
-    &bob_acc,
+    &bob_spend,        // must own the note
+    &shielded_pool, &bob_wallet,
+    Authority::of([operator]),
+    ts2,
 )?;
 ```
 
@@ -103,9 +108,10 @@ use cipher_clerk::notes::seal_many;
 
 let notes = vec![note_a, note_b, note_c]; // all asset_tag-equal
 seal_many(
-    &mut state, &mut pool, &mut oracle, journal,
-    &alice_acc, &alice_secret, &shielded_pool,
-    notes,
+    &mut ledger, &mut pool, journal,
+    &alice_wallet, &shielded_pool,
+    Authority::of([alice_wallet.owner, operator]),
+    notes, ts,
 )?;
 ```
 
@@ -114,8 +120,9 @@ pool, all anchored against the post-insert root.
 
 ## What L2 protects
 
-- The linkage between a deposit (seal) and a withdrawal (open) is
-  hidden.
+- With a spend proof (Phase 3), the linkage between a deposit (seal)
+  and a withdrawal (open); without one, only which pool slot was
+  spent.
 - Double-spend is prevented by nullifier publication.
 
 ## What L2 does not protect

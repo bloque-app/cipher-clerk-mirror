@@ -3,8 +3,10 @@
 The `cipherclerk` binary drives the full library surface from the
 shell, backed by a state directory at `--path`. Everyday transparent
 operations live at the top level; advanced privacy and diagnostic
-flows are grouped under verb subcommands (`cross`, `shielded`,
-`settle`, `audit`, `fmd`, `stealth`, `inspect`).
+flows are grouped under verb subcommands (`shielded`, `settle`,
+`audit`, `fmd`, `stealth`, `inspect`). The CLI holds every account's
+key, so it acts as their host: each command runs under the authority
+of the owners the kernel's rule asks for.
 
 ## Bootstrap
 

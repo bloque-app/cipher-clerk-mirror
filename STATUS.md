@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **256 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Tests | **273 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -19,11 +19,20 @@ v0.1.1); the self-audit's "no fundamental soundness flaws" is
 withdrawn (see [docs/self-audit.md](docs/self-audit.md)). Build on
 the transparent kernel only.
 
-A second kernel gap is open in v0.1.x (F25,
-[docs/viability-plan.md](docs/viability-plan.md)): signatures are
+Two kernel gaps are open in v0.1.x
+([docs/viability-plan.md](docs/viability-plan.md)): signatures are
 required from debited accounts only, so a credit can drain a
-debit-normal account without its owner. Do not give users
-debit-normal accounts.
+debit-normal account without its owner (F25); and posting or voiding
+a pending transfer skips the negativity check, so a reservation can
+fund a spend that never arrived (F26). The v2 kernel on this branch
+closes both: every entry needs its owner but a push payment, and
+holds keep a flagged account's available balance non-negative.
+
+**Do not give users debit-normal accounts**, in v0.1.x or v2. The v2
+rule trusts a debit-normal account's owner to vouch that its asset
+grew, so such accounts belong to the operator or a custodian;
+`conventions::Holder` refuses a user one, but the kernel cannot tell a
+user from an operator.
 
 These modules must not hold real value:
 
@@ -32,41 +41,44 @@ These modules must not hold real value:
 | `notes` | Owner binding and nullifier uniqueness are interim checks with no spend proof; inside one clerk it hides nothing from the operator, who holds the pool key and sees every seal and open (F18); the pool is a prototype that rebuilds its tree on every insert (F21). |
 | `fmd` | An unaudited port whose need depends on an undecided note-discovery design. |
 | `stealth` | An unaudited port, and a note sent to a stealth address has owner `pk_d`, which no spend key matches, so it cannot be spent (F8). |
-| `settlement` | A claim's net flow is a self-reported commitment tied to no pseudo-account or state (F5), with no sequence against replay (F10). |
+| `settlement` | A claim's net flow is a self-reported number tied to no pseudo-account or state (F5), with no sequence against replay (F10). |
 
 ## Solid — kernel + types
 
 The kernel surface is wire-stable. Behavior changes here would be a
 breaking release; v0.1.1's refusals below are soundness fixes.
 
-- **Kernel** — `apply_batch`, `apply_account_creations`,
-  every entry's `ledger` and `code` equal to its account's (on
-  transfers, voids and pending posts or voids),
-  per-`(ledger, layer)` zero-sum, signature verification (the
-  identity key refused, at creation and on verification), range checks
-  via the witness oracle, three balance layers (Settled / Pending /
-  Encumbrance), kernel-stamped strictly-monotonic timestamps, linked
-  chains with atomic rollback, voiding via mirror entries with
-  double-void protection, idempotency via `external_id`,
-  `BALANCE_MUST_NOT_BE_NEGATIVE` flag, `CLOSING_DEBIT` /
-  `CLOSING_CREDIT`, `IMPORTED` for replay-from-history.
+- **Kernel (v2, `docs/kernel-v2.md`)** — `apply_batch` and
+  `apply_account_creations` over per-event `Authority`, with the
+  authority rule, the host marker for `IMPORTED` and the registrar
+  for creation; every entry's `ledger` and `code` equal to its
+  account's; per-`(ledger, layer)` zero-sum; holds and non-negative
+  available and encumbered nets on flagged accounts; three balance
+  layers (Settled / Pending / Encumbrance); kernel-stamped
+  strictly-monotonic timestamps; linked chains with atomic rollback;
+  voiding via mirror entries with double-void protection; two-phase
+  transfers the payee captures or releases; idempotency via
+  `external_id`; `CLOSING_DEBIT` / `CLOSING_CREDIT`.
+- **Value** — the `ValueModel` seam and `Value(u64)`, the only model
+  shipped; a confidential model is written up and postponed
+  (`docs/confidential-value.md`).
 - **Types** — `Account`, `Transfer`, `Entry`, `Journal`, `BalancePair`,
-  `AccountFlags`, `TransferFlags`, `Direction`, `Layer`, all
-  rkyv-archived for stable bytes. Closed `EventStatus` taxonomy,
-  every status emitted by some path, with `transient()` classifier.
-- **Crypto** — Pedersen `Amount` on Ristretto255, `Blinding`,
-  `AuthKey`, `Signature` (Schnorr-on-Ristretto with blake2b
-  challenge and hedged nonces), domain-separated `pedersen_h`, `blake2b_256`,
-  `blake2b_512`, `SCHNORR_DOMAIN`.
-- **Conventions** — `AccountKind` (5-way), `Currency` trait + `Iso4217`,
-  `AccountCode` trait + `BankCode`. Bring-your-own currency enums
-  via blanket `impl Currency for u32`.
+  generic over the value model, with canonical `Codec` encodings
+  (`codec`) and rkyv derives for transports. Closed `EventStatus`
+  taxonomy with a `transient()` classifier.
+- **Signatures** (feature: `signatures`) — `Signed<T>`, the edge
+  helper that turns Schnorr signatures into an `Authority`.
+- **Crypto** — `AuthKey`, `Signature` (Schnorr-on-Ristretto with
+  blake2b challenge and hedged nonces), `blake2b_256`, `blake2b_512`,
+  `SCHNORR_DOMAIN`; Pedersen `Amount`, `Blinding` and `pedersen_h` for
+  the note pool.
+- **Conventions** — `AccountKind` (5-way), `Holder`, `Currency` trait
+  + `Iso4217`, `AccountCode` trait + `BankCode`. Bring-your-own
+  currency enums via blanket `impl Currency for u32`.
 - **State** — `LedgerState` of point reads and writes on single
   keys; the host owns roots, proofs and witnessed reads.
-- **Helpers** (feature: `helpers`) — `MemLedger`, `MemOracle`
-  (with optional `strict()` mode), `bootstrap_journal`,
-  `apply_batch_with_openings` (incremental precompute + LINKED
-  fallback), `account_history` (cursor-paginated).
+- **Helpers** (feature: `helpers`) — `MemLedger`, the reference store,
+  `bootstrap_journal`, `account_history` (cursor-paginated).
 - **Batch** — `TransferBatch` collector.
 - **Merkle** — flat `merkle_root` over a leaf list with inclusion
   proofs, for the note pool.

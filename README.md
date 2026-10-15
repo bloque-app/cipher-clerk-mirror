@@ -1,10 +1,12 @@
 # CipherClerk
 
-A `no_std + alloc` Rust core library for a **confidential
-double-entry financial ledger**. Targets a `riscv32imac` VM and a
-separate zkVM. Default builds ship a transparent kernel; privacy
-levels (amount / graph / metadata / payee) layer on as opt-in cargo
-features.
+A `no_std + alloc` Rust core library for a **double-entry financial
+ledger** that runs inside a VOS agent as is, and builds for
+`riscv32imac`. Default builds ship the operator-readable kernel:
+plain amounts, authority from the host, point reads and writes.
+Privacy modules (graph / metadata / payee) are opt-in cargo features
+and not for value; a confidential value model is written up and
+postponed (`docs/confidential-value.md`).
 
 > **📖 Read the [book](docs/src/SUMMARY.md)** for the tutorial path
 > through the privacy ladder, CLI walkthroughs, and integration
@@ -12,7 +14,7 @@ features.
 
 ## Status
 
-- 319 tests passing across the workspace.
+- 273 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
 - All crypto schemes are ports of published constructions; `*-experimental`
@@ -24,25 +26,28 @@ features.
 
 ```rust,ignore
 use cipher_clerk::prelude::*;
-use cipher_clerk::helpers::{MemLedger, MemOracle, bootstrap_journal};
+use cipher_clerk::helpers::MemLedger;
 
-let registrar = Keypair::generate();
-let journal_id = JournalId::new();
-let mut state = MemLedger::new();
-let mut oracle = MemOracle::new();
-bootstrap_journal(&mut state, journal_id, registrar.public, /*code=*/ 1);
+// The host knows who each event acts for: under VOS the caller's
+// identity, standalone verified signatures (feature `signatures`).
+let (registrar, bank, alice): (Owner, Owner, Owner) = ([0xEE; 32], [0xB0; 32], [0xA1; 32]);
+let mut ledger = MemLedger::new();
+let journal = ledger.bootstrap_journal(registrar, /*code=*/ 1);
 
-let alice = state.create_account(journal_id, alice_kp.public, /*ledger=*/ 840, 100, &registrar.secret)?;
-let bob   = state.create_account(journal_id, bob_kp.public,   /*ledger=*/ 840, 100, &registrar.secret)?;
+let vault = Account::open(AccountKind::Asset, journal, Holder::Operator(bank), Iso4217::USD, BankCode::Vault)?;
+let wallet = Account::open(AccountKind::Liability, journal, Holder::User(alice), Iso4217::USD, BankCode::Checking)?;
+cipher_clerk::apply_account_creations(
+    &mut ledger,
+    &[vault.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([registrar]))),
+    /*ts=*/ 500_000,
+);
 
-let amt = oracle.commit(100); // commits + records the opening
-
-let t = Transfer::builder(journal_id)
-    .debit(&alice, Layer::Settled, amt)
-    .credit(&bob,  Layer::Settled, amt)
-    .signed_with(&[(&alice, &alice_kp.secret)]);
-
-state.apply_batch_with_openings(&[t], &mut oracle, /*ts=*/ 1_000_000);
+// Debiting the vault records cash arriving: the bank vouches for it.
+let deposit = Transfer::builder(journal)
+    .debit(&vault, Layer::Settled, Value(100))
+    .credit(&wallet, Layer::Settled, Value(100))
+    .build();
+cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(deposit, Authority::of([bank]))], /*ts=*/ 1_000_000);
 ```
 
 → Full walkthrough: [book / Quickstart](docs/src/quickstart.md).
@@ -52,8 +57,8 @@ state.apply_batch_with_openings(&[t], &mut oracle, /*ts=*/ 1_000_000);
 A `cipherclerk` binary lives in `cli/` with the full library surface
 behind a CSV-backed state file. Top-level commands cover everyday
 transparent operations; advanced privacy / settlement / audit /
-diagnostics are grouped under named subcommand verbs (`cross`,
-`shielded`, `settle`, `audit`, `fmd`, `stealth`, `inspect`).
+diagnostics are grouped under named subcommand verbs (`shielded`,
+`settle`, `audit`, `fmd`, `stealth`, `inspect`).
 
 ```sh
 cargo run -p cipherclerk-cli -- -p ./mystate init

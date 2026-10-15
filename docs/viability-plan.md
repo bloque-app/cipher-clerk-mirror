@@ -6,8 +6,8 @@ This plan turns cipher-clerk into the library the VOS Clerk agent wraps:
 - later, if spaces choose it, private payments proven on the device.
 
 It answers the design and implementation review of 2026-10-15 (HEAD
-`e9a7b08`). Finding numbers (F1–F24) refer to that review; F25 is
-recorded [below](#f25-a-credit-drains-a-debit-normal-account). Version
+`e9a7b08`). Finding numbers (F1–F24) refer to that review; F25 and
+F26 are recorded [below](#f25-a-credit-drains-a-debit-normal-account). Version
 2 folds the review of this plan's first version. Work happens on the
 local branch `viability`; nothing is published.
 
@@ -66,7 +66,40 @@ Found while settling the v2 kernel surface (`docs/kernel-v2.md`).
   documented. Fixing the kernel there would change the convention that
   orders signatures by debited account.
 - **Fixed in v2** by D2's rule: every entry needs its owner, except a
-  credit to a credit-normal account.
+  credit to a credit-normal account. The fix rests on an ownership
+  convention, since the rule trusts a debit-normal account's owner to
+  vouch that its asset grew:
+  - on a ledger holding deposits, debit-normal accounts belong to a
+    party trusted with that, the operator or a custodian, and an
+    obligation belongs to its creditor;
+  - `conventions::Holder` enforces it for accounts opened through it:
+    a `Holder::User` cannot open a debit-normal account;
+  - the kernel cannot know who is a user, so "do not give users
+    debit-normal accounts" stays a rule for registrars in v2.
+
+## F26: finalization skips the negativity check
+
+Found by the review of Phase 2a. **High** in any deployment with
+flagged accounts that both receive and make reservations.
+- **The gap:** v0.1.1 checks a flagged account's layers each on its
+  own when a pending is created, and not at all when it is posted or
+  voided, arguing that a post cannot take Settled below zero. It can,
+  once a pending debit is offset by a pending credit.
+  - The bank reserves 100 for Alice's never-negative wallet; Alice
+    reserves 100 for Dave against it, so her Pending net is 0. Alice
+    posts hers, the bank voids its own: every event is accepted, and
+    her Settled side ends at debits 100, credits 0.
+- **Present in v0.1.1,** and in the kernel master's `clerk-ledger`
+  pins (`e9a7b08`), which hands pendings and their finalizers to it.
+- **Fixed in v2 by holds, as TigerBeetle has them.** On a flagged
+  account a pending entry on the reducing side holds its amount until
+  posted or voided, and one on the normal side counts only once posted.
+  The kernel keeps the available balance (the Settled net less the
+  holds) and the Encumbrance layer's own net non-negative, checked when
+  a pending is created and when it is posted or voided, with `reduced`
+  taken from the deltas. Encumbrance is a bucket of its own, moved only
+  by ordinary entries: it neither holds against nor adds to what the
+  account can spend.
 
 ## Decisions
 
@@ -112,8 +145,14 @@ Found while settling the v2 kernel surface (`docs/kernel-v2.md`).
       to a credit-normal account (a push payment). Signatures covered
       debits only, which lets a credit drain a debit-normal account
       (F25);
-    - posting or voiding a pending transfer applies the rule to the
-      pending's entries;
+    - creating a pending transfer applies the rule to its entries, so
+      its debtors take the hold; posting or voiding it needs the owners
+      its credit entries name, so the payee captures or releases the
+      reservation and the payer cannot claw it back. *A decision the
+      owner may overturn* for the rule over the pending's entries,
+      which would make the payer consent instead;
+    - every event needs at least one owner of an account it touches,
+      so a zero credit under an empty authority is refused;
     - a void applies it to its own mirrored entries, so it needs the
       original's creditors, and its debtors where the void reduces
       them;
@@ -261,7 +300,7 @@ In this order, with each step updating the docs it invalidates:
    - D4's modules;
    - `voucher`;
    - `settlement::proof`;
-   - `disclosure::proof`;
+   - `disclosure`, all of it;
    - `proof`;
    - their tests.
 3. **D1:**

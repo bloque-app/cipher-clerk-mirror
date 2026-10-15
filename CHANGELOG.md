@@ -12,7 +12,68 @@ versions follow [SemVer](https://semver.org/) once we hit 1.0.
 Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
 `docs/viability-plan.md`.
 
+### Changed
+
+- **The kernel is v2 (D1, D2).** Amounts go through the `ValueModel`
+  seam; `Value(u64)` is the only model, with `Witness = ()`, `i128`
+  nets and `OverflowsBalance` emitted. `LedgerState` is point reads
+  and writes over its value model, with no oracle. Records are generic
+  over the model: `Account.owner` and `Journal.registrar` are
+  `Owner = [u8; 32]`, `Transfer` loses `signatures`, and `Entry` is
+  `{ account_id, direction, layer, amount, ledger, code }`. Each record
+  has a canonical `Codec` encoding (`codec`); the rkyv derives stay
+  for transports.
+- **Authority comes from the host, per event (D2).** `apply_batch`
+  takes `Authorized<Transfer<V>, V::Witness>` events and
+  `apply_account_creations` takes `Authorized<Account<V>>`; both return
+  `Vec<EventResult>`. Every entry needs its owner except a credit to a
+  credit-normal account, which closes F25; posting or voiding a
+  pending needs the owners its credit entries name; `IMPORTED` needs
+  the host marker (F15); creation needs the journal's registrar; every
+  event needs one owner of an account it touches.
+- **Holds (F26).** On a flagged account a pending entry on the
+  reducing side holds its amount, a pending credit counts once posted,
+  and the available balance and the Encumbrance net stay non-negative,
+  checked on creation, post and void. v0.1.1 skipped the check on
+  finalization, so a reservation could fund a spend that never
+  arrived.
+- **`conventions::Holder`:** a user cannot open a debit-normal
+  account; `Account::open` takes a `Holder` and returns a `Result`.
+- **Statuses:** `InvalidOwner`, `Unauthorized`, `ImportedRequiresHost`,
+  `InvalidWitness` and `OverflowsBalance` (82) are new or back;
+  `InvalidSignature`, `SignatureCountMismatch`, `InvalidAmount`,
+  `RangeCheckFailed`, `BlindingMismatch`, `DuplicateEntryId`,
+  `EntryTransferIdMismatch` and `InvalidAuthKey` go, their numbers
+  reserved.
+- **`settlement`:** a claim's net flow is a plain `i128`, signed under
+  `cipher-clerk/settlement/v2`; reconciliation checks the two flows
+  sum to zero, and `reconcile_multi_peer` totals plain amounts per
+  currency (`sum_commits` goes).
+- **`notes`:** `seal`, `seal_many` and `open` run their transparent
+  legs as kernel transfers under a caller-supplied `Authority`, on any
+  `LedgerState<Value = Value>`, and report a refusal as
+  `NotePoolError::Refused(status)`. `open` publishes the nullifier only
+  once the kernel accepts the transfer.
+- `MemLedger<V>` is the reference store; `TransferBatch<V>` holds
+  events. `merkle` is compiled only with `notes`.
+- The CLI acts as the host of the accounts whose keys it holds.
+
+### Added
+
+- **`signatures`** (feature): `Signed<T>` turns Schnorr signatures over
+  a domain-tagged canonical payload into an `Authority`, refusing the
+  identity key (F13). The kernel never calls it.
+- **`docs/confidential-value.md`:** the Zether-style `ValueModel`
+  instance on paper, postponed with its requirements.
+
 ### Removed
+
+- **The oracle-opened Pedersen model (D1):** `Oracle`, `Reveal`,
+  `Opening`, `MemOracle`, `apply_batch_with_openings`,
+  `precompute_negativity_openings`, `kernel::verify`, `CreateAccount`,
+  `Transfer::signing_payload`, `Account::signing_payload`, `EntryId`,
+  the unused `Error` and the `shadow` feature. `crypto::Amount` stays
+  for the note pool.
 
 - **`voucher`** (feature removed), with `fmd::voucher`
   (`FlaggedShieldedVoucher`) and `FullViewingKey::scan_voucher`. A
@@ -22,7 +83,8 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   `audit scan`, `fmd flag` / `fmd prefilter` and `inspect voucher`;
   the `audit_handoff` and `cross_clerk_payment` examples and the
   v0.1 VOS integration and privacy-flow pages go with them.
-  `settlement` no longer depends on it.
+  `settlement` no longer depends on it, and so no longer enables
+  `viewing-keys`.
 - **`disclosure`** (feature removed). Its statements compared values
   the prover supplied and read no ledger state (F5), and its signed
   claims are a credential format that belongs to VOS's attestation

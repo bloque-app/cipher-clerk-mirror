@@ -7,37 +7,38 @@ Quick map for contributors. For detailed API docs, run
 
 | Module | Purpose |
 |---|---|
-| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`. |
-| `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`. |
-| `crypto` | Pedersen commits (`Amount`), Schnorr-on-Ristretto (`Signature`, `verify_signature`), blake2b helpers. |
-| `merkle` | Flat `merkle_root` over a leaf list with inclusion proofs, for the note pool. |
-| `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.). |
+| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`, `Authority`, the `ValueModel` seam and `Value`. |
+| `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`, generic over the value model. |
+| `codec` | The canonical `Codec` encoding of values and records. |
+| `crypto` | Schnorr-on-Ristretto (`Signature`, `verify_signature`), Pedersen commits (`Amount`) for the note pool, blake2b helpers. |
+| `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.) and `Owner`. |
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
-| `state` | `LedgerState` and `Oracle` traits. |
+| `state` | The `LedgerState` trait and `PendingStatus`. |
 | `batch` | `TransferBatch` collector. |
-| `conventions` | `AccountKind`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
+| `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
 
 ## Helpers (`helpers` feature)
 
 | Module | Purpose |
 |---|---|
-| `helpers` | `MemLedger`, `MemOracle`, `bootstrap_journal`, `apply_batch_with_openings`, `account_history`. In-memory backend; real deployments implement `LedgerState`/`Oracle` against their own storage. |
+| `helpers` | `MemLedger`, the reference store, with `bootstrap_journal` and `account_history`. Real deployments implement `LedgerState` against their own storage. |
 
 ## Privacy modules (feature-gated)
 
 | Feature | Module | Layer |
 |---|---|---|
-| `viewing-keys` | `viewing_keys` | L1 — key hierarchy + ECDH-sealed envelopes |
-| `notes` | `notes` | L2 graph privacy |
+| `signatures` | `signatures` | Signed events → `Authority`, for standalone hosts |
+| `viewing-keys` | `viewing_keys` | Key hierarchy + ECDH-sealed envelopes |
+| `notes` | `notes`, `merkle` | L2 graph privacy (prototype) |
 | `settlement` | `settlement` | Bilateral net-flow reconciliation |
 | `fmd-experimental` | `fmd` | L3 metadata privacy |
 | `stealth-experimental` | `stealth` | L3 payee privacy |
 
 ## Where the action is
 
-- Reading the kernel? Start in `src/kernel/apply.rs`. Then
-  `src/kernel/verify.rs` for crypto checks and
-  `src/kernel/invariants.rs` for accounting checks.
+- Reading the kernel? Start with `docs/kernel-v2.md`, then
+  `src/kernel/apply.rs`, `src/kernel/authority.rs` for the rule and
+  `src/kernel/invariants.rs` for the accounting checks and holds.
 - Adding a privacy module? Use `src/notes/` as a template — it
   has a `mod.rs` (records and helpers) and a `proof.rs` (typed
   Public/Secret/check shape).

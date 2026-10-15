@@ -3,7 +3,7 @@
 Project-specific terminology. General cryptographic terms (Pedersen
 commitment, ECDH, AEAD, Schnorr, blake2b) are out of scope.
 
-**Account.** A row in a [`Journal`]. Carries identity, an `AuthKey`,
+**Account.** A row in a [`Journal`]. Carries identity, an `owner`,
 accounting metadata (`ledger`, `code`, `normal_balance`), kernel
 flags, and a `BalancePair` per `Layer`.
 
@@ -14,12 +14,20 @@ time. Notes spent later carry a witness against the anchor at the
 moment of their commitment-insert (not the live root). Preserved
 via `NotePool::anchor_at(version)`.
 
-**`AuthKey`.** 32-byte Ristretto-compressed public key. Used by the
-kernel to verify spend signatures.
+**`AuthKey`.** 32-byte Ristretto-compressed public key. The
+`signatures` helper verifies signatures under it; standalone, it owns
+accounts by its bytes.
 
-**`BalancePair`.** Two `Amount` commitments per account per layer:
-the rolling debit total and the rolling credit total. Net balance
-is `cr - dr` (or `dr - cr` depending on `normal_balance`).
+**Authority.** The owners an event's caller proved it holds, and
+whether the event is a system input (the host marker). The host
+builds one per event; the kernel checks it against the rule.
+
+**Available balance.** What a flagged account can spend: its Settled
+net less the holds of pending reservations on its reducing side.
+
+**`BalancePair`.** Two values per account per layer: the rolling
+debit total and the rolling credit total. Net balance is `cr - dr`
+(or `dr - cr` depending on `normal_balance`).
 
 **Bech32m.** Human-readable encoding for stealth addresses. HRP
 `cclerk` (so addresses look like `cclerk1...`); checksum catches
@@ -96,10 +104,8 @@ key; published on spend; checked against the pool's nullifier set.
 **`NotePool`.** Append-only Merkle tree of note commitments + a set
 of revealed nullifiers. Anchor history preserved.
 
-**Oracle.** The trait that supplies private inputs (commitment
-openings, Merkle witnesses) to the kernel. In a host-VM deployment,
-a `BTreeMap` populated by the driver. In a zkVM deployment, the
-witness data.
+**Owner.** Who an account belongs to: an identity id under VOS, a
+public key standalone. 32 bytes, never zero.
 
 **`pk_d` (transmission key).** 32-byte public key bound to a
 diversifier: `pk_d = ivk · B_d`. The recipient half of ECDH for
@@ -110,8 +116,8 @@ Higher γ → lower FP rate (`2^-γ`) → tighter prefilter → less
 privacy for the scanner (more confidence per match). Bounded
 `1..=24` matching Penumbra's `decaf377-fmd2::MAX_PRECISION`.
 
-**Registrar.** The authority that may create new accounts in a
-journal. Bootstrapped off-kernel; stored on `Journal`.
+**Registrar.** Who may create new accounts in a journal: a role or
+grant under VOS. Written by the host; stored on `Journal`.
 
 **`rho`.** 32-byte uniqueness nonce on a `Note`. Differentiates two
 notes with otherwise-identical `(asset_tag, value, owner,
@@ -128,6 +134,9 @@ ck_d)`. 80 bytes; Bech32m-encoded as `cclerk1...`.
 spend authority. Derives `ivk`, `ovk`, `fvk`, `fmd_root_key`. Never
 exposed to remote parties.
 
-**Witness.** Generic term for whatever the oracle returns when the
-kernel asks for a private input. Could be a Pedersen opening, a
-Merkle path, etc.
+**Value model.** How a ledger represents amounts, behind the
+`ValueModel` trait. `Value(u64)` is the only model shipped.
+
+**Witness.** What a value model needs beside an event's amounts to
+check them, one per event; `()` for plain values. Also: a Merkle path
+proving a note is in the pool.
