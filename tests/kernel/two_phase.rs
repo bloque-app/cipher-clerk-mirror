@@ -15,6 +15,7 @@ fn reserve<V: Model>(
         .debit(from, Layer::Pending, V::amount(amount))
         .credit(to, Layer::Pending, V::amount(amount))
         .flags(TransferFlags::PENDING)
+        .timeout(TIMEOUT)
         .build()
 }
 
@@ -453,6 +454,125 @@ fn an_account_holding_reservations_cannot_close<V: Model>() {
     assert!(book.account(wallet.id).flags.contains(AccountFlags::CLOSED));
 }
 
+/// A flagged wallet funded with 100 and a reservation of 70 from it to
+/// Dave that lives for 5000, applied at the returned time.
+fn held<V: Model>() -> (Book<V>, Account<V>, Account<V>, TransferId, u64) {
+    let mut book = Book::<V>::new();
+    let never_negative = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
+    let cash = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let wallet = book.open(ALICE, Direction::Credit, never_negative);
+    let dave = book.open(CAROL, Direction::Credit, never_negative);
+    let fund = book.pay(&cash, &wallet, 100);
+    assert_eq!(book.submit(fund, &[BANK]), EventStatus::Created);
+    let hold = Transfer {
+        timeout: 5_000,
+        ..reserve(&mut book, &wallet, &dave, 70)
+    };
+    let hold_id = hold.id;
+    let at = book.tick();
+    let r = book.apply_at(vec![(hold, by(&[ALICE]))], at);
+    assert_eq!(r[0].status, EventStatus::Created);
+    assert_eq!(book.available(wallet.id), 30);
+    (book, wallet, dave, hold_id, at)
+}
+
+fn a_payee_who_never_finalizes_lets_the_payer_release_at_expiry<V: Model>() {
+    let (mut book, wallet, _, hold_id, at) = held::<V>();
+    let finalize_at = |book: &mut Book<V>, flag, owners: &[Owner], time| {
+        let t = book.finalize(hold_id, flag);
+        book.apply_at(vec![(t, by(owners))], time)[0].status
+    };
+    let (post, void) = (
+        TransferFlags::POST_PENDING_TRANSFER,
+        TransferFlags::VOID_PENDING_TRANSFER,
+    );
+
+    // Before expiry the payer cannot take the reservation back.
+    assert_eq!(
+        finalize_at(&mut book, void, &[ALICE], at + 4_999),
+        EventStatus::Unauthorized
+    );
+    // At expiry the payee can no longer capture it.
+    assert_eq!(
+        finalize_at(&mut book, post, &[CAROL], at + 5_000),
+        EventStatus::PendingTransferExpired
+    );
+    // And the payer may release it alone.
+    assert_eq!(
+        finalize_at(&mut book, void, &[ALICE], at + 5_000),
+        EventStatus::Created
+    );
+    assert_eq!(book.available(wallet.id), 100);
+    assert_eq!(
+        book.ledger.pending_statuses[&hold_id.0],
+        PendingStatus::Voided
+    );
+}
+
+fn an_expired_reservation_is_released_by_either_side_or_the_host<V: Model>() {
+    let void = TransferFlags::VOID_PENDING_TRANSFER;
+    for (authority, released) in [
+        (Authority::host(), true),
+        (by(&[CAROL]), true),
+        (by(&[MALLORY]), false),
+    ] {
+        let (mut book, wallet, _, hold_id, at) = held::<V>();
+        let early = book.finalize(hold_id, void);
+        let late = book.finalize(hold_id, void);
+
+        let early = book.apply_at(vec![(early, authority.clone())], at + 1);
+        let late = book.apply_at(vec![(late, authority.clone())], at + 9_000);
+
+        // The host acts for no owner, so it cannot release early; the
+        // payee always may.
+        let payee = authority == by(&[CAROL]);
+        let expected_early = if payee {
+            EventStatus::Created
+        } else {
+            EventStatus::Unauthorized
+        };
+        assert_eq!(early[0].status, expected_early, "{authority:?}");
+        let expected_late = match (payee, released) {
+            (true, _) => EventStatus::PendingTransferAlreadyVoided,
+            (false, true) => EventStatus::Created,
+            (false, false) => EventStatus::Unauthorized,
+        };
+        assert_eq!(late[0].status, expected_late, "{authority:?}");
+        let available = if released { 100 } else { 30 };
+        assert_eq!(book.available(wallet.id), available, "{authority:?}");
+    }
+}
+
+fn every_reservation_has_a_timeout_and_nothing_else_does<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 10);
+    let forever = Transfer {
+        timeout: 0,
+        ..reserve(&mut book, &cash, &wallet, 10)
+    };
+    let timed_payment = book.pay(&cash, &wallet, 10).with_timeout(5);
+    let timed_post = book
+        .finalize(pending.id, TransferFlags::POST_PENDING_TRANSFER)
+        .with_timeout(5);
+
+    let results = book.apply(vec![
+        (pending, by(&[BANK])),
+        (forever, by(&[BANK])),
+        (timed_payment, by(&[BANK])),
+        (timed_post, by(&[ALICE])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::PendingTimeoutMustBeNonzero,
+            EventStatus::TimeoutReservedForPendingTransfer,
+            EventStatus::TimeoutReservedForPendingTransfer,
+        ]
+    );
+}
+
 spec!(
     a_post_moves_the_reservation_to_settled,
     a_void_releases_the_reservation_without_settling,
@@ -466,4 +586,7 @@ spec!(
     only_a_reservation_writes_the_pending_layer,
     a_reservation_ends_only_by_its_post_or_void,
     an_account_holding_reservations_cannot_close,
+    a_payee_who_never_finalizes_lets_the_payer_release_at_expiry,
+    an_expired_reservation_is_released_by_either_side_or_the_host,
+    every_reservation_has_a_timeout_and_nothing_else_does,
 );

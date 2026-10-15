@@ -58,6 +58,14 @@ pub enum EventStatus {
     /// a reservation writes that layer, and only its post or void
     /// releases it.
     PendingLayerRequiresPendingFlag = 35,
+    /// A `PENDING` transfer with a zero timeout: every reservation
+    /// expires.
+    PendingTimeoutMustBeNonzero = 36,
+    /// A timeout on a transfer that is not `PENDING`.
+    TimeoutReservedForPendingTransfer = 37,
+    /// A post at or after the reservation's expiry, which may only be
+    /// voided then.
+    PendingTransferExpired = 38,
 
     // ----- consistency -----
     AccountsMustHaveSameJournal = 40,

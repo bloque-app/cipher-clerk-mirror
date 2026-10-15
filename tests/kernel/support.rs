@@ -66,6 +66,9 @@ pub const CAROL: Owner = [0xC1; 32];
 pub const MALLORY: Owner = [0x3A; 32];
 pub const JOURNAL: JournalId = JournalId([1; 16]);
 pub const USD: u32 = 840;
+/// A reservation's lifetime long enough that no test outlives it
+/// unless it means to.
+pub const TIMEOUT: u64 = 1_000_000_000;
 pub const EUR: u32 = 978;
 
 /// An authority holding `owners`.

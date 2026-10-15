@@ -138,7 +138,7 @@ fn shaped<V: Model>(book: &mut Book<V>, accounts: &[Account<V>], shape: &Shape) 
     };
     let mut t = book.builder();
     if shape.pending {
-        t = t.flags(TransferFlags::PENDING);
+        t = t.flags(TransferFlags::PENDING).timeout(TIMEOUT);
     }
     for &(d, c, dl, cl, amount) in &shape.pairs {
         t = t.debit(&accounts[d], layer(dl), V::amount(amount)).credit(
@@ -251,6 +251,7 @@ fn operation<V: Model>(
             .debit(&accounts[d], Layer::Pending, V::amount(a))
             .credit(&accounts[c], Layer::Pending, V::amount(a))
             .flags(TransferFlags::PENDING)
+            .timeout(TIMEOUT)
             .build(),
         Op::Finalize(k, post) => {
             let pending = *pendings.get(k % pendings.len().max(1))?;
@@ -604,35 +605,62 @@ fn the_two_f25_attacks_fail_without_the_victim<V: Model>() {
     });
 }
 
-fn only_the_payee_finalizes_a_pending<V: Model>() {
-    let strategy = (0..IN_USD, 2..5usize, 1..500u64, any::<bool>(), 0..32u8);
-    check(256, strategy, |(payer, payee, amount, post, mask)| {
-        let (mut book, accounts) = universe::<V>(false);
-        let pending = book
-            .builder()
-            .debit(&accounts[payer], Layer::Pending, V::amount(amount))
-            .credit(&accounts[payee], Layer::Pending, V::amount(amount))
-            .flags(TransferFlags::PENDING)
-            .build();
-        let flag = if post {
-            TransferFlags::POST_PENDING_TRANSFER
-        } else {
-            TransferFlags::VOID_PENDING_TRANSFER
-        };
-        let finalize = book.finalize(pending.id, flag);
-        let authority = owners_in(mask);
-        let allowed = authority.holds(&accounts[payee].owner);
+/// Before a reservation expires only its payee posts or voids it; at
+/// or after expiry it cannot be posted, and its payer, its payee or the
+/// host voids it.
+fn finalization_follows_the_payee_until_expiry<V: Model>() {
+    let strategy = (
+        (0..IN_USD, 2..5usize, 1..500u64, any::<bool>()),
+        (0..64u8, 1..1_000u64, 0..2_000u64),
+    );
+    check(
+        512,
+        strategy,
+        |((payer, payee, amount, post), (mask, timeout, delay))| {
+            let (mut book, accounts) = universe::<V>(false);
+            let pending = book
+                .builder()
+                .debit(&accounts[payer], Layer::Pending, V::amount(amount))
+                .credit(&accounts[payee], Layer::Pending, V::amount(amount))
+                .flags(TransferFlags::PENDING)
+                .timeout(timeout)
+                .build();
+            let flag = if post {
+                TransferFlags::POST_PENDING_TRANSFER
+            } else {
+                TransferFlags::VOID_PENDING_TRANSFER
+            };
+            let finalize = book.finalize(pending.id, flag);
+            // Bit 5 is the host marker.
+            let authority = if mask >> 5 & 1 == 1 {
+                owners_in(mask).with_host()
+            } else {
+                owners_in(mask)
+            };
+            let holds = |i: usize| authority.holds(&accounts[i].owner);
+            let expected = if delay < timeout {
+                if holds(payee) {
+                    EventStatus::Created
+                } else {
+                    EventStatus::Unauthorized
+                }
+            } else if post {
+                EventStatus::PendingTransferExpired
+            } else if authority.is_host() || holds(payee) || holds(payer) {
+                EventStatus::Created
+            } else {
+                EventStatus::Unauthorized
+            };
 
-        let results = book.apply(vec![(pending, everyone()), (finalize, authority)]);
+            let created_at = book.tick();
+            let created = book.apply_at(vec![(pending, everyone())], created_at);
+            let finalized = book.apply_at(vec![(finalize, authority)], created_at + delay);
 
-        let expected = if allowed {
-            EventStatus::Created
-        } else {
-            EventStatus::Unauthorized
-        };
-        prop_assert_eq!(statuses(&results), vec![EventStatus::Created, expected]);
-        Ok(())
-    });
+            prop_assert_eq!(created[0].status, EventStatus::Created);
+            prop_assert_eq!(finalized[0].status, expected);
+            Ok(())
+        },
+    );
 }
 
 // ----- determinism -----
@@ -793,7 +821,7 @@ spec!(
     chains_commit_or_roll_back_whole,
     the_authority_rule_holds_for_any_shape_and_authority,
     the_two_f25_attacks_fail_without_the_victim,
-    only_the_payee_finalizes_a_pending,
+    finalization_follows_the_payee_until_expiry,
     the_same_batch_on_the_same_state_gives_the_same_bytes,
     arbitrary_bytes_never_panic_the_kernel,
     wild_transfers_get_a_status_never_a_panic,

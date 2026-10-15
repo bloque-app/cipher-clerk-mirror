@@ -30,6 +30,10 @@ pub struct Transfer<V> {
     /// With `POST_PENDING_TRANSFER` or `VOID_PENDING_TRANSFER`, the
     /// pending transfer being finalized.
     pub pending_id: Option<TransferId>,
+    /// With `PENDING`, how long the reservation lives, in the units of
+    /// the kernel's timestamps: it expires at its own timestamp plus
+    /// this. Nonzero then, and zero on every other transfer.
+    pub timeout: u64,
     pub flags: TransferFlags,
     /// Zero when submitted, unless `IMPORTED`; the kernel stamps the
     /// transfer and its entries with it.
@@ -51,6 +55,7 @@ impl<V> Default for Transfer<V> {
             correlation_id: TransferId::ZERO,
             void_of: None,
             pending_id: None,
+            timeout: 0,
             flags: TransferFlags::NONE,
             timestamp: 0,
             entries: Vec::new(),
@@ -111,6 +116,11 @@ impl<V> Transfer<V> {
         self
     }
 
+    pub fn with_timeout(mut self, timeout: u64) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
     /// A builder for a transfer with a random id.
     #[cfg(feature = "signing")]
     pub fn builder(journal_id: JournalId) -> TransferBuilder<V> {
@@ -147,6 +157,7 @@ impl<V: Codec> Codec for Transfer<V> {
         self.correlation_id.encode(out);
         self.void_of.encode(out);
         self.pending_id.encode(out);
+        self.timeout.encode(out);
         self.flags.encode(out);
         self.timestamp.encode(out);
         self.entries.encode(out);
@@ -162,6 +173,7 @@ impl<V: Codec> Codec for Transfer<V> {
             correlation_id: Codec::decode(input)?,
             void_of: Codec::decode(input)?,
             pending_id: Codec::decode(input)?,
+            timeout: Codec::decode(input)?,
             flags: Codec::decode(input)?,
             timestamp: Codec::decode(input)?,
             entries: Codec::decode(input)?,
@@ -220,6 +232,12 @@ impl<V> TransferBuilder<V> {
 
     pub fn finalizing(mut self, pending: TransferId) -> Self {
         self.transfer.pending_id = Some(pending);
+        self
+    }
+
+    /// How long a `PENDING` reservation lives.
+    pub fn timeout(mut self, timeout: u64) -> Self {
+        self.transfer.timeout = timeout;
         self
     }
 

@@ -53,7 +53,7 @@ bold "6. List all accounts on clerk1"
 $CC -p "$C1" inspect accounts
 
 bold "7. Two-phase transfer: pending → post"
-note "(chuck is --allow-negative so the pending hold is allowed)"
+note "(the reservation holds what chuck may spend until it is posted or voided)"
 PENDING_OUT=$($CC -p "$C1" pending chuck alice 20)
 echo "$PENDING_OUT"
 PID=$(echo "$PENDING_OUT" | grep -oE 'id [0-9a-f]{32}' | head -1 | awk '{print $2}')

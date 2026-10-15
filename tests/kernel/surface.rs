@@ -285,17 +285,23 @@ fn the_kernel_reports_which_nets_each_event_reduced() {
     );
     assert_eq!(statuses(&created), [EventStatus::Created; 3]);
 
-    let on = |id: u8, layer, flags, pairs: &[(&Account<Listed>, Direction)]| Transfer {
-        flags,
-        ..Transfer::draft(
-            TransferId([id; 16]),
-            JOURNAL,
-            pairs
-                .iter()
-                .map(|(a, d)| Entry::on(a, *d, layer, Listed(10)))
-                .collect(),
-        )
-    };
+    let on =
+        |id: u8, layer, flags: TransferFlags, pairs: &[(&Account<Listed>, Direction)]| Transfer {
+            flags,
+            timeout: if flags.contains(TransferFlags::PENDING) {
+                TIMEOUT
+            } else {
+                0
+            },
+            ..Transfer::draft(
+                TransferId([id; 16]),
+                JOURNAL,
+                pairs
+                    .iter()
+                    .map(|(a, d)| Entry::on(a, *d, layer, Listed(10)))
+                    .collect(),
+            )
+        };
     let finalize = |id: u8, pending: u8, flag| {
         Transfer::draft(TransferId([id; 16]), JOURNAL, vec![])
             .finalizing(TransferId([pending; 16]))

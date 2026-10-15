@@ -135,6 +135,14 @@ fn apply_one<S: LedgerState>(
         !pending || !closes(t),
         EventStatus::ClosingRequiresNoPendingBalance,
     )?;
+    require(
+        !pending || t.timeout != 0,
+        EventStatus::PendingTimeoutMustBeNonzero,
+    )?;
+    require(
+        pending || t.timeout == 0,
+        EventStatus::TimeoutReservedForPendingTransfer,
+    )?;
     require(t.pending_id.is_none(), EventStatus::PendingIdMustNotBeSet)?;
     check_timestamp(t, &input.authority)?;
     // Without this, a transfer with no external id could be replayed:
@@ -230,6 +238,10 @@ fn apply_finalize<S: LedgerState>(
         EventStatus::PendingFinalizationMustNotVoid,
     )?;
     require(
+        t.timeout == 0,
+        EventStatus::TimeoutReservedForPendingTransfer,
+    )?;
+    require(
         state.get_transfer(&t.id).is_none(),
         EventStatus::TransferIdAlreadyExists,
     )?;
@@ -253,6 +265,10 @@ fn apply_finalize<S: LedgerState>(
         None => return Err(EventStatus::PendingTransferNotMarkedPending),
     }
     check_timestamp(t, &input.authority)?;
+    // A reservation lives for its timeout from the moment it was
+    // applied; after that it may only be released.
+    let expired = stamp >= pending.timestamp.saturating_add(pending.timeout);
+    require(!(post && expired), EventStatus::PendingTransferExpired)?;
 
     let mut touched = Touched::load(state, &pending.entries)?;
     touched.check_labels(&pending.entries)?;
@@ -271,15 +287,24 @@ fn apply_finalize<S: LedgerState>(
             }));
         }
     }
-    // The payee captures or releases: the owners the pending credits.
-    require(
+    // Before expiry the payee captures or releases: the owners the
+    // pending credits. After it, either side may release, and so may
+    // the host, which acts for no owner.
+    let authority = &input.authority;
+    let holds_side = |side| {
         touched
             .pairs(&pending.entries)
-            .filter(|(e, _)| e.direction == Direction::Credit)
-            .all(|(_, a)| input.authority.controls(a))
-            && acts_for_someone(&touched, &input.authority),
-        EventStatus::Unauthorized,
-    )?;
+            .filter(|(e, _)| e.direction == side)
+            .all(|(_, a)| authority.controls(a))
+    };
+    let payee = holds_side(Direction::Credit);
+    let authorized = if expired {
+        authority.is_host()
+            || ((payee || holds_side(Direction::Debit)) && acts_for_someone(&touched, authority))
+    } else {
+        payee && acts_for_someone(&touched, authority)
+    };
+    require(authorized, EventStatus::Unauthorized)?;
     check_postdates(t, &touched)?;
 
     let deltas: &[(Layer, bool)] = if post {

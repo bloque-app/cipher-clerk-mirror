@@ -11,7 +11,9 @@
 //! or equity account that its owner need not accept ([`needs_owner`]).
 //! Posting or voiding a pending transfer needs the owners its credit
 //! entries name, so the payee captures or releases a reservation and
-//! the payer cannot take it back.
+//! the payer cannot take it back. Once the reservation expires it can
+//! no longer be posted, and its payer, its payee or the host may void
+//! it.
 
 use alloc::vec::Vec;
 
@@ -51,7 +53,8 @@ impl Authority {
     }
 
     /// The same ids, as a system input. The marker allows only what is
-    /// host-only (`IMPORTED`); it confers no owner.
+    /// host-only (`IMPORTED`, and voiding an expired reservation); it
+    /// confers no owner.
     pub fn with_host(self) -> Self {
         Self { host: true, ..self }
     }

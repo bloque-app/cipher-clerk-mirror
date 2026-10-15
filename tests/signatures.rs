@@ -197,9 +197,9 @@ fn the_signing_payloads_are_a_domain_tag_and_the_canonical_encoding() {
     assert_eq!(payload, t.clone().signing_payload());
     assert_eq!(payload, [TRANSFER_DOMAIN, &codec::to_bytes(&t)].concat());
     // tag, three ids, the external id, the correlation id, two absent
-    // ids, flags, timestamp, one entry, user data.
+    // ids, timeout, flags, timestamp, one entry, user data.
     let entry = 16 + 1 + 1 + 8 + 4 + 2;
-    let expected = TRANSFER_DOMAIN.len() + 16 * 3 + 33 + 16 + 1 + 1 + 2 + 8 + 4 + entry + 32;
+    let expected = TRANSFER_DOMAIN.len() + 16 * 3 + 33 + 16 + 1 + 1 + 8 + 2 + 8 + 4 + entry + 32;
     assert_eq!(payload.len(), expected);
 
     let account = Account::<Value>::new(

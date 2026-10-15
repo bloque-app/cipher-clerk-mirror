@@ -124,9 +124,10 @@ pub fn apply_account_creations<S: LedgerState>(
   ("this app may move A but not B") lands inside it with D3: control
   becomes "owner held, and the account named when a set is present".
   Amount limits ("up to 100") stay an agent guard, not a kernel rule.
-- **The host marker** allows only the host-only operation, `IMPORTED`.
-  It confers no owner, so a mislabelled client input never gains every
-  account; the host names the owners it acts for.
+- **The host marker** allows only the host-only operations: `IMPORTED`,
+  and voiding an expired reservation. It confers no owner, so a
+  mislabelled client input never gains every account; the host names
+  the owners it acts for.
 - **`Authorized`, not `(Transfer, Authority)`,** because the witness
   travels with each event too. Plain callers write
   `Authorized::new(transfer, authority)`.
@@ -166,7 +167,9 @@ arrived.
 |---|---|
 | a transfer | the rule over its entries |
 | creating a pending | the rule over its entries: its debtors |
-| posting or voiding a pending | the owners its credit entries name |
+| posting or voiding a pending, before it expires | the owners its credit entries name |
+| posting a pending, once expired | refused (`PendingTransferExpired`) |
+| voiding a pending, once expired | its creditors' owners, its debtors' owners, or the host marker |
 | `CLOSING_DEBIT`, `CLOSING_CREDIT` | also the owner of every account it closes |
 | a void | the rule over the void's own mirrored entries: the original's creditors, and its debtors where the void reduces them |
 | `IMPORTED` | the host marker, besides the rule |
@@ -180,6 +183,20 @@ arrived.
   payer cannot claw it back. *This is a decision the owner may
   overturn;* the alternative is the rule over the pending's entries,
   which would make the payer consent instead.
+- **Reservations expire, as TigerBeetle's do.** Without expiry a payee
+  who never finalizes would hold the payer's funds for ever. *Also a
+  decision the owner may overturn.*
+  - A `PENDING` transfer carries a `timeout`, required and nonzero
+    (`PendingTimeoutMustBeNonzero`); every other transfer carries none
+    (`TimeoutReservedForPendingTransfer`).
+  - It expires at its kernel timestamp plus its timeout. The kernel's
+    time is the timestamp it stamps each event with, from the host's
+    batch timestamp; it reads no clock.
+  - Before expiry, posting or voiding needs the payee, as above.
+  - At or after expiry, a post is refused (`PendingTransferExpired`),
+    and a void needs only its payer, or its payee, or the host marker
+    alone. The kernel does not void on its own: the host or either
+    side does.
 - **Every event acts for someone.** A balanced transfer that moves
   value has a debit, which needs its owner already; the last row
   refuses the rest, such as a zero credit under an empty authority,
@@ -237,7 +254,8 @@ pub trait LedgerState {
   (`InvalidOwner`); those bytes also encode the Ristretto identity, so
   F13's check survives without a curve operation.
 - **`Journal`:** `registrar: Owner` replaces `registrar_auth_key`.
-- **`Transfer<V>`** loses `signatures`; its timestamp stamps it and
+- **`Transfer<V>`** gains `timeout` (on `PENDING` transfers only) and
+  loses `signatures`; its timestamp stamps it and
   its entries.
 - **`Entry<V>` is `{ account_id, direction, layer, amount, ledger,
   code }`:**
@@ -287,7 +305,9 @@ statuses stay reserved, and D3 pins the rest.
   `PendingTransferNotMarkedPending`, `PendingTransferAlreadyPosted`,
   `PendingTransferAlreadyVoided`, `PendingFlagRequiresPendingLayer`,
   `PendingFinalizationMustHaveNoEntries`,
-  `PendingFinalizationMustNotVoid`, `PendingLayerRequiresPendingFlag`.
+  `PendingFinalizationMustNotVoid`, `PendingLayerRequiresPendingFlag`,
+  `PendingTimeoutMustBeNonzero`, `TimeoutReservedForPendingTransfer`,
+  `PendingTransferExpired`.
 - **Consistency:** `AccountsMustHaveSameJournal`,
   `EntryLedgerMismatch`, `VoidEntriesMustMirror`,
   `VoidMustNotBeTwoPhase`.

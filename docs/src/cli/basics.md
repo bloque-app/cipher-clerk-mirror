@@ -43,14 +43,16 @@ cipherclerk -p ./mystate deposit alice 1000
 # Transfer alice → bob.
 cipherclerk -p ./mystate transfer alice bob 250
 
-# Two-phase: reserve, then post or void.
-cipherclerk -p ./mystate pending alice bob 250 --out reserve.id
-cipherclerk -p ./mystate post $(cat reserve.id)
+# Two-phase: reserve (it prints the id), then the payee posts or
+# voids it by an id prefix. After its timeout it can only be voided.
+cipherclerk -p ./mystate pending alice bob 250 --timeout-ms 86400000
+cipherclerk -p ./mystate post <id-prefix>
 # or
-cipherclerk -p ./mystate void $(cat reserve.id)
+cipherclerk -p ./mystate void <id-prefix>
 
-# Multi-currency exchange (4-entry, plus optional --fee).
-cipherclerk -p ./mystate exchange alice 100 USD bob 95 EUR --fee 5
+# Multi-currency exchange between alice's USD and EUR accounts
+# (4-entry, plus optional --fee in the source currency).
+cipherclerk -p ./mystate exchange alice alice-eur 100 95 --fee 5
 
 # Close an account (final transfer + sets CLOSED flag).
 cipherclerk -p ./mystate close alice carol 100

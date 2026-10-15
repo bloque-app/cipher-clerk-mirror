@@ -45,6 +45,11 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   (`ClosingRequiresNoPendingBalance`). Before, the payer could close
   its wallet under a live hold and strand the payee, and a mirror void
   could mark a reservation voided while it stayed postable.
+- **Reservations expire.** A `PENDING` transfer carries a required,
+  nonzero `timeout` and expires at its kernel timestamp plus it; other
+  transfers carry none. Before expiry the payee posts or voids; at or
+  after it a post is refused (`PendingTransferExpired`) and the payer,
+  the payee or the host marker may void.
 - **`conventions::Holder`:** a user cannot open a debit-normal
   account; `Account::open` takes a `Holder` and returns a `Result`.
 - **Statuses:** `InvalidOwner`, `Unauthorized`, `ImportedRequiresHost`,

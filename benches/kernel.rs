@@ -131,6 +131,7 @@ fn bench_apply_two_phase(c: &mut Criterion) {
                     .debit(&cash, Layer::Pending, Value(100))
                     .credit(&wallet, Layer::Pending, Value(100))
                     .flags(TransferFlags::PENDING | TransferFlags::LINKED)
+                    .timeout(1_000_000)
                     .build();
                 let post = Transfer::builder(journal)
                     .finalizing(pending_id)

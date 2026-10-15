@@ -67,6 +67,7 @@ let reserve = Transfer::builder(journal)
     .debit(&alice_wallet, Layer::Pending, Value(100))
     .credit(&merchant, Layer::Pending, Value(100))
     .flags(TransferFlags::PENDING)
+    .timeout(ONE_DAY) // in the units of the host's timestamps
     .build();
 let reserve_id = reserve.id;
 cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(reserve, Authority::of([alice]))], ts);
@@ -84,6 +85,11 @@ cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(post, Authority::of([me
 // OR the merchant releases it without settling:
 // .flags(TransferFlags::VOID_PENDING_TRANSFER)
 ```
+
+A reservation expires at its timestamp plus its timeout. After that it
+can no longer be posted, and Alice, the merchant or the host may void
+it, so a payee who never finalizes cannot hold the payer's funds for
+ever.
 
 Two-phase is built into the kernel; no need to compose it from
 primitives.

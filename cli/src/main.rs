@@ -238,15 +238,19 @@ enum Cmd {
         from: String,
         /// Account being credited.
         to: String,
-        /// Plaintext amount (committed on write).
+        /// Amount, in the currency's smallest unit.
         amount: u64,
     },
     /// Authorize a payment without settling it (two-phase first leg).
-    /// Source must have `--allow-negative` since Pending is a hold.
+    /// The reservation holds what a never-negative source may spend.
     Pending {
         from: String,
         to: String,
         amount: u64,
+        /// How long the reservation lives, in milliseconds. After it
+        /// expires it can only be voided, by either side.
+        #[arg(long, default_value_t = 86_400_000)]
+        timeout_ms: u64,
     },
     /// Finalize a prior `pending` (release hold; post to Settled).
     /// Pass any unique prefix of the pending transfer's id.
@@ -483,8 +487,13 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             transfer(state, &from, &to, amount)?;
             save(state)?;
         }
-        Cmd::Pending { from, to, amount } => {
-            pending(state, &from, &to, amount)?;
+        Cmd::Pending {
+            from,
+            to,
+            amount,
+            timeout_ms,
+        } => {
+            pending(state, &from, &to, amount, timeout_ms)?;
             save(state)?;
         }
         Cmd::Post { pending_id_prefix } => {
@@ -1425,7 +1434,7 @@ fn exchange(
     Ok(())
 }
 
-fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
+fn pending(state: &mut State, from: &str, to: &str, amount: u64, timeout_ms: u64) -> Result<()> {
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
@@ -1434,6 +1443,7 @@ fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
 
     let t = Transfer::builder(journal)
         .flags(TransferFlags::PENDING)
+        .timeout(timeout_ms)
         .debit(&from_acc, Layer::Pending, Value(amount))
         .credit(&to_acc, Layer::Pending, Value(amount))
         .build();

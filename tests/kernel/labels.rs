@@ -167,7 +167,8 @@ fn finalizing_a_mislabelled_pending_is_refused<V: Model>() {
             (USD, 100),
             Layer::Pending,
         )
-        .with_flags(TransferFlags::PENDING);
+        .with_flags(TransferFlags::PENDING)
+        .with_timeout(TIMEOUT);
         let pending_id = pending.id;
         inject(&mut book, pending);
         book.ledger

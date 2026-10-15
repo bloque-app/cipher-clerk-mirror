@@ -151,6 +151,7 @@ fn an_imported_finalization_needs_the_host<V: Model>() {
         .debit(&cash, Layer::Pending, V::amount(10))
         .credit(&wallet, Layer::Pending, V::amount(10))
         .flags(TransferFlags::PENDING)
+        .timeout(TIMEOUT)
         .build();
     let pending_id = pending.id;
     let post = |book: &mut Book<V>| Transfer {

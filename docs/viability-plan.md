@@ -151,6 +151,13 @@ flagged accounts that both receive and make reservations.
       reservation and the payer cannot claw it back. *A decision the
       owner may overturn* for the rule over the pending's entries,
       which would make the payer consent instead;
+    - reservations expire, as TigerBeetle's do: a `PENDING` transfer
+      carries a required, nonzero `timeout` and expires at its kernel
+      timestamp plus it. Before expiry, posting or voiding needs the
+      payee; at or after it, a post is refused and a void needs only
+      the payer, or the payee, or the host marker. *Also a decision
+      the owner may overturn;* without it a payee could hold a payer's
+      funds for ever;
     - every event needs at least one owner of an account it touches,
       so a zero credit under an empty authority is refused;
     - a void applies it to its own mirrored entries, so it needs the

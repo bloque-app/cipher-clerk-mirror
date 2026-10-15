@@ -103,6 +103,7 @@ fn a_pending_and_its_post_in_one_chain<V: Model>() {
         .debit(&cash, Layer::Pending, V::amount(100))
         .credit(&wallet, Layer::Pending, V::amount(100))
         .flags(TransferFlags::PENDING | TransferFlags::LINKED)
+        .timeout(TIMEOUT)
         .build();
     let post = book.finalize(pending.id, TransferFlags::POST_PENDING_TRANSFER);
     let pending_id = pending.id;
@@ -125,6 +126,7 @@ fn a_failing_post_rolls_back_the_pending_it_ends<V: Model>() {
         .debit(&cash, Layer::Pending, V::amount(100))
         .credit(&wallet, Layer::Pending, V::amount(100))
         .flags(TransferFlags::PENDING | TransferFlags::LINKED)
+        .timeout(TIMEOUT)
         .build();
     let post = book.finalize(pending.id, TransferFlags::POST_PENDING_TRANSFER);
     let pending_id = pending.id;
