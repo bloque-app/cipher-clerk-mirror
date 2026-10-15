@@ -4,17 +4,17 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-description = "CipherClerk CLI showcase — interact with a CSV-persisted double-entry ledger"
+description = "CipherClerk CLI showcase: a CSV-persisted double-entry ledger per space, with payments and settlement between spaces"
 repository = "https://github.com/virto-network/cipher-clerk"
-keywords = ["ledger", "cli", "double-entry", "privacy"]
-categories = ["command-line-utilities", "cryptography", "finance"]
+keywords = ["ledger", "cli", "double-entry", "settlement"]
+categories = ["command-line-utilities", "finance"]
 
 [[bin]]
 name = "cipherclerk"
 path = "src/main.rs"
 
 [dependencies]
-cipher-clerk = { path = "..", features = ["helpers", "viewing-keys", "settlement", "notes", "fmd-experimental", "stealth-experimental"] }
+cipher-clerk = { path = "..", features = ["helpers", "signatures", "settlement"] }
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 serde = { version = "1", features = ["derive"] }

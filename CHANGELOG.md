@@ -89,7 +89,31 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   once the kernel accepts the transfer.
 - `MemLedger<V>` is the reference store; `TransferBatch<V>` holds
   events. `merkle` is compiled only with `notes`.
-- The CLI acts as the host of the accounts whose keys it holds.
+- **The CLI is a showcase of the transparent ledger and of payments
+  between spaces (D8).** A ledger directory is one space with its id,
+  journal, registrar and operator; the CLI is its host, signing each
+  event for the owners who act (the rule's, or `--by`'s) and turning
+  the signatures into authorities through the `signatures` helper.
+  Accounts open through `Account::open` with their holder (`account
+  open`, `--operator`, `--owner-of`, `--refuse-pushes`); `pending`
+  takes a timeout, `post` and `void` act as the payee by default, and
+  `reverse` voids a settled transfer with its mirror; `check` answers
+  the predicates. Between spaces, `pay` and `receive --from` run
+  `payment::send` and `receive` with the message in a file, `anchor`
+  records a window's stand-in root and pseudo-account rows, `window`
+  states a space's net and `reconcile` checks two statements.
+  Exchanges go through the operator's `fx_position-*` accounts.
+  `cli/tests/showcase.rs` runs it, and `examples/demo.sh` end to end.
+- **Gone from the CLI:** `account ivk-pk`, `clerk-pubkey`, `audit
+  export`, `fmd clue-key` / `detection-key` and `stealth address`,
+  which nothing consumes since the voucher and scan commands went; and
+  `shielded seal` / `open` / `list`. Those ran, but the pool they kept
+  was not the pool `notes` builds: a reload dropped spent notes'
+  commitments, and with them the anchor history and the duplicate
+  check. One process held every key and every note's opening, so the
+  showcase hid nothing (F18) for a module that is postponed and not
+  for value (D7). The CLI now enables only `helpers`, `signatures` and
+  `settlement`.
 
 ### Added
 

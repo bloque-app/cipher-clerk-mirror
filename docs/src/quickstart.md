@@ -84,7 +84,7 @@ postponed in `docs/confidential-value.md`.
 cargo run -p cipherclerk-cli -- \
     -p /tmp/showcase init
 cargo run -p cipherclerk-cli -- \
-    -p /tmp/showcase account create alice
+    -p /tmp/showcase account open alice
 cargo run -p cipherclerk-cli -- \
     -p /tmp/showcase deposit alice 1000
 cargo run -p cipherclerk-cli -- \

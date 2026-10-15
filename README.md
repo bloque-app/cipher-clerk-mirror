@@ -57,22 +57,23 @@ cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(deposit, Authority::of(
 
 ## CLI
 
-A `cipherclerk` binary lives in `cli/` with the full library surface
-behind a CSV-backed state file. Top-level commands cover everyday
-transparent operations; advanced privacy / audit / diagnostics are
-grouped under named subcommand verbs (`shielded`, `audit`, `fmd`,
-`stealth`, `inspect`).
+A `cipherclerk` binary lives in `cli/`: one ledger directory per
+space, kept as CSV. It showcases the transparent ledger (accounts
+opened with their holders, transfers, two-phase payments with expiry,
+voids, predicates) and payments between two spaces with the window
+that settles them. It is each space's host: it holds every owner's
+key and signs for whoever acts, so the authority rule's refusals show.
 
 ```sh
-cargo run -p cipherclerk-cli -- -p ./mystate init
-cargo run -p cipherclerk-cli -- -p ./mystate account create alice
-cargo run -p cipherclerk-cli -- -p ./mystate deposit alice 1000
-cargo run -p cipherclerk-cli -- -p ./mystate transfer alice bob 250
-cargo run -p cipherclerk-cli -- -p ./mystate balance alice
+cargo run -p cipherclerk-cli -- -p ./a init
+cargo run -p cipherclerk-cli -- -p ./a account open alice
+cargo run -p cipherclerk-cli -- -p ./a deposit alice 1000
+cargo run -p cipherclerk-cli -- -p ./a pending alice bob 250
+cargo run -p cipherclerk-cli -- -p ./a check alice at-least 700
 ```
 
 → Full walkthrough: [book / CLI basics](docs/src/cli/basics.md) and
-[CLI privacy commands](docs/src/cli/privacy.md). End-to-end demo:
+[payments between spaces](docs/src/cli/spaces.md). End to end:
 `bash examples/demo.sh`.
 
 ## Crate layout

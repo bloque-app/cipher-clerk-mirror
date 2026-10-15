@@ -108,24 +108,26 @@ breaking release; v0.1.1's refusals below are soundness fixes.
 
 ## Solid — CLI showcase
 
-Workspace member `cipherclerk-cli` (binary `cipherclerk`), CSV-backed
-state under `--path`. Subcommands:
-
-Surface restructured into top-level (everyday transparent) and grouped
-subcommands (advanced privacy / audit / diagnostics):
+Workspace member `cipherclerk-cli` (binary `cipherclerk`). A ledger
+directory is one space, kept as CSV with each row's `Codec` encoding.
+The CLI is the space's host: it holds every owner's key and signs each
+event for the owners who act (the rule's, or `--by`'s), turning the
+signatures into authorities through the `signatures` helper.
 
 | Group | Commands |
 |---|---|
-| Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
-| Everyday | `deposit`, `transfer`, `pending` / `post` / `void`, `close`, `exchange [--fee]`, `balance`, `history` |
-| `shielded` | `seal`, `open`, `list` (local note pool) |
-| `audit` | `export` (fvk hex) |
-| `fmd` (experimental) | `clue-key`, `detection-key [--address <bech>]` (per-address compact form when set) |
-| `stealth` (experimental) | `address --index <i>` (Bech32m `cclerk1...` output) |
-| `inspect` | `accounts` |
-| Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
+| A space | `init`, `info`, `space` |
+| Accounts | `account open` (through `Account::open`, with `--operator`, `--owner-of`, `--allow-negative`, `--refuse-pushes`), `account id`, `accounts` |
+| Moving funds | `deposit`, `transfer [--by]`, `exchange [--fee]`, `close` |
+| Two-phase | `pending [--timeout-ms]`, `post`, `void` |
+| Voids | `reverse` (a settled transfer's mirror) |
+| Reading | `balance`, `history`, `check at-least / at-most / within` |
+| Between spaces | `pay`, `receive --from`, `anchor`, `window`, `reconcile` |
+| Interactive | `repl` |
 
-End-to-end demo: `bash examples/demo.sh`.
+The shielded, FMD, stealth and audit commands are gone with D8.
+`cli/tests/showcase.rs` runs the showcase command by command and
+`examples/demo.sh` end to end.
 
 ## Privacy modules (feature-gated, not for value)
 

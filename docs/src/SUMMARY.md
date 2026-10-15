@@ -14,7 +14,7 @@
 # Using the CLI
 
 - [Basics](cli/basics.md)
-- [Privacy commands](cli/privacy.md)
+- [Payments between spaces](cli/spaces.md)
 
 # Integration
 
