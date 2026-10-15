@@ -304,3 +304,32 @@ fn void_mirroring_a_mislabelled_original_is_refused() {
         .apply_batch_with_openings(&[void], &mut f.oracle, 2_000_000);
     assert_eq!(r[0].status, EventStatus::EntryLedgerMismatch);
 }
+
+#[test]
+fn void_whose_entries_differ_in_code_does_not_mirror() {
+    let mut f = fixture();
+    let amount = f.oracle.commit(10);
+    let original = Transfer::builder(f.journal)
+        .debit(&f.alice_usd, Layer::Settled, amount)
+        .credit(&f.vault_usd, Layer::Settled, amount)
+        .signed_with(&[(&f.alice_usd, &f.alice_usd_kp.secret)]);
+    let original_id = original.id;
+    let r = f
+        .ledger
+        .apply_batch_with_openings(&[original], &mut f.oracle, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+
+    let vault_usd_code = f.vault_usd.code;
+    let mut void = Transfer::builder(f.journal)
+        .debit(&f.vault_usd, Layer::Settled, amount)
+        .credit(&f.alice_usd, Layer::Settled, amount)
+        .voiding(original_id)
+        .build_unsigned();
+    for e in void.entries.iter_mut() {
+        e.code = vault_usd_code.wrapping_add(1);
+    }
+    let r = f
+        .ledger
+        .apply_batch_with_openings(&[void], &mut f.oracle, 2_000_000);
+    assert_eq!(r[0].status, EventStatus::VoidEntriesMustMirror);
+}

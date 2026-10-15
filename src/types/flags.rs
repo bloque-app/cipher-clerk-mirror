@@ -66,7 +66,7 @@ pub struct AccountFlags(pub u16);
 impl AccountFlags {
     pub const NONE: Self = Self(0);
     pub const BALANCE_MUST_NOT_BE_NEGATIVE: Self = Self(1 << 0);
-    pub const ISSUER: Self = Self(1 << 1);
+    // Bit 1 reserved.
     pub const CLOSED: Self = Self(1 << 2);
     // bits 3..16 reserved.
 

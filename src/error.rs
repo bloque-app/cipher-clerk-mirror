@@ -19,16 +19,17 @@ pub enum EventStatus {
     // ----- field validity -----
     IdMustNotBeZero = 1,
     JournalIdMustNotBeZero = 2,
+    /// An account is created with `ledger` 0.
     LedgerMustNotBeZero = 3,
     EntriesMustNotBeEmpty = 4,
-    AccountsMustBeDifferent = 5,
+    // 5 reserved.
     DuplicateEntryId = 6,
     SignatureCountMismatch = 7,
 
     // ----- existence -----
     AccountNotFound = 20,
     TransferNotFound = 21,
-    PendingTransferNotPending = 22,
+    // 22 reserved.
     JournalNotFound = 23,
     AccountIdAlreadyExists = 24,
     TransferIdAlreadyExists = 25,
@@ -46,7 +47,7 @@ pub enum EventStatus {
     AccountsMustHaveSameJournal = 40,
     /// An entry's `ledger` or `code` differs from the account it touches.
     EntryLedgerMismatch = 41,
-    LayerMismatchWithPending = 42,
+    // 42 reserved.
     VoidEntriesMustMirror = 43,
     /// An entry's `transfer_id` differs from its transfer's `id`.
     EntryTransferIdMismatch = 44,
@@ -62,7 +63,7 @@ pub enum EventStatus {
     // ----- balance / invariant -----
     UnbalancedTransfer = 80,
     BalanceMustNotBeNegative = 81,
-    OverflowsBalance = 82,
+    // 82 reserved.
     BalancesMustBeZeroOnCreate = 87,
     DebitAccountAlreadyClosed = 83,
     CreditAccountAlreadyClosed = 84,

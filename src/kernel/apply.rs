@@ -642,8 +642,8 @@ fn check_entries_match_accounts(
 }
 
 /// Verify that `void_entries` is a permutation of `original_entries`
-/// with all directions flipped. Account ids, ledger, layer, and the
-/// amount commitment must match exactly per pair.
+/// with all directions flipped. Account ids, ledger, code, layer, and
+/// the amount commitment must match exactly per pair.
 fn check_void_mirrors(
     void_entries: &[crate::types::Entry],
     original_entries: &[crate::types::Entry],
@@ -665,6 +665,7 @@ fn check_void_mirrors(
             }
             if o.account_id == v.account_id
                 && o.ledger == v.ledger
+                && o.code == v.code
                 && o.layer == v.layer
                 && o.amount == v.amount
                 && o.direction == want_dir

@@ -81,8 +81,8 @@ fn transfer_roundtrips() {
 
 #[test]
 fn flags_compose() {
-    let f = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE | AccountFlags::ISSUER;
+    let f = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE | AccountFlags::CLOSED;
     assert!(f.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
-    assert!(f.contains(AccountFlags::ISSUER));
-    assert!(!f.contains(AccountFlags::CLOSED));
+    assert!(f.contains(AccountFlags::CLOSED));
+    assert!(!AccountFlags::CLOSED.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
 }

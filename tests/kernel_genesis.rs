@@ -223,3 +223,20 @@ fn creation_in_unknown_journal_is_rejected() {
     let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
     assert_eq!(results[0].status, EventStatus::JournalNotFound);
 }
+
+#[test]
+fn zero_ledger_creation_is_rejected() {
+    let mut state = MemState::default();
+    let mut oracle = NoopOracle;
+    let journal_id = JournalId(rand_id_16());
+
+    let (registrar_sk, registrar_pk) = keypair();
+    state.put_journal(Journal::new(journal_id, registrar_pk, 0), &mut oracle);
+
+    let mut account = fresh_account(journal_id, Direction::Debit);
+    account.ledger = 0;
+    let create = signed_creation(account, &registrar_sk);
+
+    let results = cipher_clerk::apply_account_creations(&mut state, &[create], &mut oracle, 1);
+    assert_eq!(results[0].status, EventStatus::LedgerMustNotBeZero);
+}
