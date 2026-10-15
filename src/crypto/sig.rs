@@ -94,25 +94,41 @@ pub fn verify_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> bool
     lhs == rhs
 }
 
+/// Domain-separation tag for hedged Schnorr nonce derivation.
+#[cfg(feature = "signing")]
+const SCHNORR_NONCE_DOMAIN: &[u8] = b"cipher-clerk/schnorr-nonce/v1";
+
 /// Sign a message with a secret key. Off-VM helper, gated behind the
 /// `signing` feature; production transfers are signed off-chain by
 /// whichever wallet/keymanager owns the secret.
+///
+/// The nonce is hedged: `k = H(secret, entropy, msg)` with 32 bytes of
+/// `rng` output as `entropy`. A repeated or predictable `rng` then
+/// degrades to deterministic nonces, which never repeat across
+/// messages, instead of leaking the secret key.
 #[cfg(feature = "signing")]
 pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     sk: &SecretKey,
     msg: &[u8],
     rng: &mut R,
 ) -> Signature {
+    use zeroize::Zeroize;
+
     let sk = &sk.0;
-    let mut nonce_bytes = [0u8; 64];
-    rng.fill_bytes(&mut nonce_bytes);
+    let mut entropy = [0u8; 32];
+    rng.fill_bytes(&mut entropy);
+    let mut sk_bytes = sk.to_bytes();
+    let mut nonce_bytes = blake2b_512(SCHNORR_NONCE_DOMAIN, &[&sk_bytes, &entropy, msg]);
+    sk_bytes.zeroize();
+    entropy.zeroize();
     #[cfg(feature = "pvm-precompile")]
-    let k = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
+    let mut k = zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(
         zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&nonce_bytes),
     )
     .0;
     #[cfg(not(feature = "pvm-precompile"))]
-    let k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
+    let mut k = DalekScalar::from_bytes_mod_order_wide(&nonce_bytes);
+    nonce_bytes.zeroize();
     #[cfg(feature = "pvm-precompile")]
     let (big_r, pk) = {
         use zkpvm_precompiles::{RISTRETTO_BASEPOINT_TABLE as G, Scalar as ZScalar};
@@ -133,9 +149,9 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     .0;
     #[cfg(not(feature = "pvm-precompile"))]
     let e = DalekScalar::from_bytes_mod_order_wide(&e_wide);
-    // Step 18: Schnorr's `s = k + e * sk` routes through the shim's
-    // typed Scalar arithmetic on PVM (each op is one ECALL); off
-    // PVM, falls through to dalek's operator overloads directly.
+    // `s = k + e * sk` routes through the shim's typed Scalar
+    // arithmetic on PVM (each op is one ECALL); off PVM, through
+    // dalek's operators directly.
     #[cfg(feature = "pvm-precompile")]
     let s = {
         use zkpvm_precompiles::Scalar as ZScalar;
@@ -144,6 +160,7 @@ pub fn sign<R: rand_core::RngCore + rand_core::CryptoRng>(
     };
     #[cfg(not(feature = "pvm-precompile"))]
     let s = k + e * sk;
+    k.zeroize();
     Signature {
         r: big_r.to_bytes(),
         s: s.to_bytes(),
