@@ -530,18 +530,19 @@ impl ShieldedVoucher {
         Ok(())
     }
 
-    /// Strongest verification: signature + state-root anchoring +
-    /// asserts the binding between `note_commit` and the decrypted
-    /// envelope. Returns the decrypted note's value + blindings on
-    /// success so callers can immediately post the local credit and
-    /// insert the note into the pool.
+    /// Signature + state-root anchoring + the binding of both
+    /// commitments to the decrypted envelope: `note_commit` must be the
+    /// decrypted note's commitment, and `amount_commit` must open to the
+    /// note's value under the decrypted transfer blinding. Returns the
+    /// decrypted note's value + blindings on success so callers can
+    /// post the local credit and insert the note into the pool.
     ///
-    /// Without this binding check, a malicious sender could ship a
+    /// Without the note binding, a malicious sender could ship a
     /// voucher whose `note_commit` field was substituted to point at
     /// some other (presumably already-spent) note while the
-    /// signature verifies. The recipient's CLI also re-derives the
-    /// commitment from the decrypted note and bails on mismatch;
-    /// this helper packages the same check at the library boundary.
+    /// signature verifies. Without the amount binding, a sender could
+    /// commit one value and seal another, and the receiver's kernel
+    /// credit would fail after the voucher was already accepted.
     #[cfg(feature = "notes")]
     pub fn verify_with_envelope(
         &self,
@@ -572,6 +573,9 @@ impl ShieldedVoucher {
         if candidate_commit.0 != self.note_commit.0 {
             return Err(VoucherError::PublicInputMismatch);
         }
+        if Amount::commit(value, &transfer_blinding) != self.amount_commit {
+            return Err(VoucherError::PublicInputMismatch);
+        }
         Ok(DecryptedShieldedVoucher {
             note: candidate,
             transfer_blinding,
@@ -589,8 +593,9 @@ impl ShieldedVoucher {
     /// to ask "did this voucher belong to any of my accounts?" without
     /// revealing which one matched on the wire (the iteration is local).
     ///
-    /// First IVK that produces both a successful AEAD open and a
-    /// matching `note_commit` wins; later IVKs are not consulted.
+    /// First IVK that produces a successful AEAD open, a matching
+    /// `note_commit` and an `amount_commit` that opens to the note's
+    /// value wins; later IVKs are not consulted.
     /// AEAD failures are not distinguishable from `PublicInputMismatch`
     /// by callers, by design.
     #[cfg(feature = "notes")]
@@ -625,7 +630,9 @@ impl ShieldedVoucher {
             let Some(candidate_commit) = candidate.commitment() else {
                 continue;
             };
-            if candidate_commit.0 != self.note_commit.0 {
+            if candidate_commit.0 != self.note_commit.0
+                || Amount::commit(value, &transfer_blinding) != self.amount_commit
+            {
                 continue;
             }
             return Ok(DecryptedShieldedVoucher {
@@ -1104,6 +1111,60 @@ mod tests {
                 &issuer.secret,
             );
             (v, note, transfer_blinding)
+        }
+
+        /// A voucher whose envelope seals one transfer blinding while its
+        /// `amount_commit` uses another, so the commitment does not open
+        /// to the value the receiver would credit.
+        fn with_unopenable_amount(recipient_ivk_pk: &AuthKey, issuer: &Keypair) -> ShieldedVoucher {
+            let (v, _, _) = build_for_recipient(recipient_ivk_pk, issuer);
+            let other = Amount::commit(999, &Blinding::random(&mut rand_core::OsRng));
+            ShieldedVoucher::sign(
+                other,
+                v.note_commit,
+                v.envelope,
+                v.state_root_before,
+                v.state_root_after,
+                v.proof,
+                &issuer.secret,
+            )
+        }
+
+        #[test]
+        fn verify_with_envelope_refuses_an_amount_commit_that_does_not_open() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let ivk = target.incoming_viewing_key();
+            let v = with_unopenable_amount(&ivk.public(), &issuer);
+            assert!(matches!(
+                v.verify_with_envelope(&issuer.public, &ivk, None),
+                Err(VoucherError::PublicInputMismatch)
+            ));
+        }
+
+        #[test]
+        fn scan_refuses_an_amount_commit_that_does_not_open() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let ivk = target.incoming_viewing_key();
+            let v = with_unopenable_amount(&ivk.public(), &issuer);
+            assert!(matches!(
+                v.scan(&issuer.public, [&ivk], None),
+                Err(VoucherError::PublicInputMismatch)
+            ));
+        }
+
+        #[test]
+        fn verify_with_envelope_accepts_a_consistent_voucher() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let ivk = target.incoming_viewing_key();
+            let (v, note, tb) = build_for_recipient(&ivk.public(), &issuer);
+            let d = v
+                .verify_with_envelope(&issuer.public, &ivk, None)
+                .expect("consistent voucher verifies");
+            assert_eq!(d.value, note.value);
+            assert_eq!(d.transfer_blinding.0, tb.0);
         }
 
         #[test]
