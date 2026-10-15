@@ -96,7 +96,8 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   versioned message tagged `cipher-clerk/payment`; `payment::send`
   builds space A's transfer (payer → `outgoing_to(B)`) beside the
   message, and `payment::receive` space B's (`incoming_from(A)` →
-  recipient), refusing a payment for another space. Both carry
+  recipient), refusing a payment whose `from_space` is not the sender
+  the transport authenticated, or for another space. Both carry
   `Payment::external_id`, a hash of the spaces and the sequence, so the
   external-id set credits each sequence once. `ids::SpaceId`.
 - **Settlement windows (D5):** `settlement::window(space, anchor_i,

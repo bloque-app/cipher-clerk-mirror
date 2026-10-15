@@ -64,7 +64,7 @@ impl Pair {
     /// B's half of `message`.
     fn receive(&mut self, message: &Payment) -> Transfer<Value> {
         let id = self.b.fresh();
-        payment::receive(SPACE_B, message, &self.b_incoming, &self.bob, id).unwrap()
+        payment::receive(SPACE_B, SPACE_A, message, &self.b_incoming, &self.bob, id).unwrap()
     }
 }
 
@@ -164,6 +164,30 @@ fn a_replayed_transfer_and_a_reused_sequence_are_refused() {
 }
 
 #[test]
+fn a_payment_from_a_space_other_than_its_sender_is_refused() {
+    let mut p = pair();
+    // Space C delivers a message claiming to come from A: B would debit
+    // what A owes it and credit Bob on A's account.
+    let forged = Payment {
+        from_space: SPACE_A,
+        to_space: SPACE_B,
+        sequence: 1,
+        currency: USD,
+        amount: Value(100),
+        recipient: p.bob.id,
+    };
+    let id = p.b.fresh();
+
+    assert_eq!(
+        payment::receive(SPACE_B, SPACE_C, &forged, &p.b_incoming, &p.bob, id),
+        Err(PaymentError::NotFromSender)
+    );
+    let received = payment::receive(SPACE_B, SPACE_A, &forged, &p.b_incoming, &p.bob, id);
+    assert!(received.is_ok());
+    assert_eq!(p.b.account(p.b_incoming.id).net(Layer::Settled), 0);
+}
+
+#[test]
 fn a_payment_for_another_space_is_refused() {
     let mut p = pair();
     let (_, message) = p.send(1, 100);
@@ -173,7 +197,7 @@ fn a_payment_for_another_space_is_refused() {
     let id = c.fresh();
 
     assert_eq!(
-        payment::receive(SPACE_C, &message, &c_incoming, &carol, id),
+        payment::receive(SPACE_C, SPACE_A, &message, &c_incoming, &carol, id),
         Err(PaymentError::ForAnotherSpace)
     );
     let to_itself = Payment {
@@ -181,7 +205,7 @@ fn a_payment_for_another_space_is_refused() {
         ..message
     };
     assert_eq!(
-        payment::receive(SPACE_B, &to_itself, &p.b_incoming, &p.bob, id),
+        payment::receive(SPACE_B, SPACE_B, &to_itself, &p.b_incoming, &p.bob, id),
         Err(PaymentError::SameSpace)
     );
 }
@@ -196,7 +220,7 @@ fn each_half_names_the_pseudo_accounts_and_currency_it_moves_through() {
     let bob_eur = p.b.open(BOB, Direction::Credit, EUR);
     let id = p.b.fresh();
     let receive = |incoming: &Account<Value>, recipient: &Account<Value>, message: &Payment| {
-        payment::receive(SPACE_B, message, incoming, recipient, id)
+        payment::receive(SPACE_B, SPACE_A, message, incoming, recipient, id)
     };
 
     for incoming in [&b_outgoing, &b_incoming_eur, &b_incoming_from_c, &p.bob] {
@@ -270,7 +294,8 @@ proptest! {
         let delivered: Payment = codec::from_bytes(&codec::to_bytes(&message)).unwrap();
         prop_assert_eq!(delivered, message);
         let id = b.fresh();
-        let received = payment::receive(SPACE_B, &delivered, &incoming, &bob, id).unwrap();
+        let received =
+            payment::receive(SPACE_B, SPACE_A, &delivered, &incoming, &bob, id).unwrap();
 
         for e in sent.entries.iter().chain(&received.entries) {
             prop_assert_eq!(e.amount, Value(amount));

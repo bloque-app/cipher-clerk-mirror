@@ -90,7 +90,15 @@ impl Peers {
         let incoming = to.account(PseudoAccount::incoming_from(message.from_space, USD).id());
         let recipient = to.account(recipient.id);
         let id = to.fresh();
-        let received = payment::receive(to.id, message, &incoming, &recipient, id).unwrap();
+        let received = payment::receive(
+            to.id,
+            message.from_space,
+            message,
+            &incoming,
+            &recipient,
+            id,
+        )
+        .unwrap();
         assert_eq!(to.apply(received, &[OPERATOR]), EventStatus::Created);
     }
 

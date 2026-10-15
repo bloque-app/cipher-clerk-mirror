@@ -433,7 +433,7 @@ pub struct Payment {                        // version 1, tag cipher-clerk/payme
 }
 // Payment::external_id(): both halves' dedup key
 pub fn send(here, sequence, payer, outgoing, recipient, amount, id) -> Result<(Transfer, Payment), PaymentError>;
-pub fn receive(here, payment, incoming, recipient, id) -> Result<Transfer, PaymentError>;
+pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfer, PaymentError>;
 ```
 
 - **A pseudo-account is one space's running balance with a peer,** in
@@ -456,9 +456,11 @@ pub fn receive(here, payment, incoming, recipient, id) -> Result<Transfer, Payme
   `outgoing_to(B)`. The destination and the currency come from the
   outgoing row; the payer's authority is the only one the transfer
   needs, since crediting a credit-normal account is a push.
-- **Space B's half** (`receive`), on the message the agent-pair
-  transport authenticated as A's: debit `incoming_from(A)`, credit the
-  recipient, under the operator's authority. It refuses a payment
+- **Space B's half** (`receive`): debit `incoming_from(A)`, credit the
+  recipient, under the operator's authority. `sender` is the space the
+  agent-pair transport authenticated, and a message whose `from_space`
+  is any other is refused (`NotFromSender`): otherwise a third space
+  could make B debit what A owes it. It also refuses a payment
   addressed to another space (`ForAnotherSpace`), from B itself
   (`SameSpace`), through the wrong pseudo-account, to an account other
   than the one named, in another currency, or of nothing.

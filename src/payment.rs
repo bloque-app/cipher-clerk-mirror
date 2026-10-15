@@ -19,10 +19,11 @@
 //! namespace by deriving their own keys through
 //! `conventions::client_external_id`.
 //!
-//! **What B checks:** the payment is addressed to B, comes from another
-//! space, and credits the account it names in its currency, from the
-//! pseudo-account of the space that sent it. That the message is A's is
-//! the transport's to authenticate.
+//! **What B checks:** the payment comes from the space the transport
+//! authenticated as its sender, is addressed to B, and credits the
+//! account it names in its currency, from the sender's pseudo-account.
+//! A message whose `from_space` is not its sender is refused, so a third
+//! space cannot make B debit `incoming_from(A)`.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -105,6 +106,9 @@ impl Payment {
 /// Why a half of a payment could not be built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaymentError {
+    /// The payment names a source other than the space the transport
+    /// authenticated as its sender.
+    NotFromSender,
     /// The payment is addressed to another space.
     ForAnotherSpace,
     /// The payment's source and destination are the same space.
@@ -154,18 +158,22 @@ pub fn send(
     Ok((transfer, payment))
 }
 
-/// Space `here`'s half of a payment it received: the transfer that
-/// debits `incoming`, its `incoming_from` pseudo-account for the sender,
-/// and credits `recipient`. Applied under the operator's authority, it
-/// is refused as `ExternalIdAlreadyUsed` if the payment was credited
-/// before.
+/// Space `here`'s half of a payment it received from `sender`, the
+/// space the transport authenticated: the transfer that debits
+/// `incoming`, its `incoming_from(sender)` pseudo-account, and credits
+/// `recipient`. Applied under the operator's authority, it is refused
+/// as `ExternalIdAlreadyUsed` if the payment was credited before.
 pub fn receive(
     here: SpaceId,
+    sender: SpaceId,
     payment: &Payment,
     incoming: &Account<Value>,
     recipient: &Account<Value>,
     transfer_id: TransferId,
 ) -> Result<Transfer<Value>, PaymentError> {
+    if payment.from_space != sender {
+        return Err(PaymentError::NotFromSender);
+    }
     if payment.to_space != here {
         return Err(PaymentError::ForAnotherSpace);
     }
