@@ -124,7 +124,11 @@ policy:
   per-peer cap, or inbound credits held as reservations until the
   window reconciles.
 - **An undeliverable payment goes to suspense and bounces** (Clerk
-  agent), so both windows still match.
+  agent). A has already debited its payer, so B refusing is not
+  enough: B books into a suspense account every authentic payment
+  `receive` refuses because of its recipient (a pseudo-account, an
+  account that refuses pushes, another currency, a closed or missing
+  account), so both windows still match, and pays it back to the payer.
 - **The cut** at which windows close is VOS's protocol: the nets cancel
   only when every payment one space sent before its anchor the other
   credited before its own.

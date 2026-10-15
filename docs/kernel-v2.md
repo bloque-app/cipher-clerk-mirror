@@ -493,10 +493,15 @@ pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfe
   pseudo-account. A payer that is one would pay out of nothing; a
   recipient that is one, such as B's `outgoing_to(A)`, would move B's
   side of the pair while A's moves too, so the pair's windows would
-  never reconcile again.
+  never reconcile again. Refusing is not enough on its own: A has
+  already debited its payer into `outgoing_to(B)`. What keeps the
+  windows matching is the refusal and then the agent's booking of the
+  payment into suspense (below), which grows `incoming_from(A)` by the
+  same amount.
 - **The recipient takes a push** (`RecipientRefusesPushes`): B's half
   carries no authority of the recipient's owner, so it credits only a
-  credit-normal account that does not refuse pushes.
+  credit-normal account that does not refuse pushes. A payment refused
+  for that also goes to suspense.
 - **Deduplication is the external-id set.** Both halves carry
   `Payment::external_id()`, a BLAKE2b hash of `(from_space, to_space,
   sequence)` under `cipher-clerk/external-id/payment`. B refuses a
@@ -658,11 +663,17 @@ carry them:
   account first; the agent's design decides, and may feed one kernel
   rule back.
 - **An undeliverable payment goes to suspense and bounces** (Clerk
-  agent). A payment B cannot credit (its recipient closed or missing)
-  is received into a suspense account instead, so `incoming_from(A)`
-  still grows and the windows match, and is returned as a new payment
-  from B to the payer. A library `bounce` helper can follow once the
-  suspense account's convention is fixed.
+  agent). A has debited its payer before B sees the message, so B's
+  refusal alone leaves the windows apart for good. Every authentic
+  payment (from the transport's sender, for B, under a sequence not
+  yet credited) that `receive` refuses because of its recipient is
+  received into a suspense account instead: a recipient that is a
+  pseudo-account (`PseudoAccountAsParty`), refuses pushes
+  (`RecipientRefusesPushes`), holds another currency
+  (`CurrencyMismatch`), is closed, or is missing. `incoming_from(A)`
+  then still grows and the windows match, and the payment is returned
+  as a new payment from B to the payer. A library `bounce` helper can
+  follow once the suspense account's convention is fixed.
 
 ## Predicates over an account row (D6)
 
