@@ -241,7 +241,8 @@ impl State {
             // order; round-trip approximation).
             state
                 .note_pool
-                .insert_commitment(cipher_clerk::crypto::Amount(commit_bytes));
+                .insert_commitment(cipher_clerk::crypto::Amount(commit_bytes))
+                .map_err(|e| anyhow!("note commitment in notes.csv: {e:?}"))?;
             state.notes.insert(commit_bytes, note);
         }
 

@@ -144,7 +144,7 @@ fn notes_proof_signature_round_trip() {
 
     let in_commit = input.commitment().unwrap();
     let mut pool = NotePool::new();
-    pool.insert_commitment(in_commit);
+    pool.insert_commitment(in_commit).unwrap();
     let leaves: Vec<[u8; 32]> = pool.commitments.iter().map(|c| leaf_hash(&c.0)).collect();
     let witness = prove_inclusion(&leaves, 0).unwrap();
 

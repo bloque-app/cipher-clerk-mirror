@@ -21,8 +21,8 @@
 >
 > v0.1.1 fixes F2 in the kernel and adds interim fixes for F1 (the
 > owner check) and F3 (nullifiers over the note commitment, distinct
-> output `rho`); identical notes minted by separate transactions
-> still share a nullifier. F5 is not fixed. [STATUS](../STATUS.md)
+> output `rho`, and a pool that refuses a commitment it already
+> holds). F5 is not fixed. [STATUS](../STATUS.md)
 > lists the modules that are not for value. The findings below are
 > kept as they were recorded, with later fixes noted.
 

@@ -48,8 +48,8 @@ A `Note` carries:
 The commitment `C = Pedersen(asset, value, owner, blinding, rho)`
 gets inserted into the pool. The nullifier `N = blake2b(spend_key,
 C)` gets published on spend, so notes that differ in any field have
-different nullifiers. Nothing yet refuses a later transaction minting
-a note identical to an earlier one; the two would share a nullifier.
+different nullifiers. Two identical notes would share one, so the pool
+refuses a commitment it already holds.
 
 ## NotePool with anchor history
 

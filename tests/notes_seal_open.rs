@@ -379,6 +379,69 @@ fn seal_many_rejects_empty_input() {
 }
 
 #[test]
+fn seal_many_refuses_a_note_already_sealed_before_debiting() {
+    let mut ledger = MemLedger::new();
+    let mut oracle = MemOracle::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let usd = Iso4217::USD.as_ledger_id();
+    let (alice, alice_kp) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Liability,
+        usd,
+    );
+    let (shielded_pool, _) = open_account(
+        &mut ledger,
+        &mut oracle,
+        journal,
+        &registrar,
+        AccountKind::Asset,
+        usd,
+    );
+    let note = Note {
+        asset_tag: usd,
+        value: 10,
+        owner: Keypair::generate().public,
+        blinding: Blinding::random(&mut rand_core::OsRng),
+        rho: random_rho(),
+    };
+    let mut pool = NotePool::new();
+    let mut seal_notes = |notes: Vec<Note>, ts: u64| {
+        seal_many(
+            &mut ledger,
+            &mut pool,
+            &mut oracle,
+            journal,
+            &alice,
+            &alice_kp.secret,
+            &shielded_pool,
+            notes,
+            ts,
+        )
+    };
+    assert_eq!(
+        seal_notes(vec![note.clone(), note.clone()], 700_000).unwrap_err(),
+        NotePoolError::DuplicateCommitment
+    );
+    seal_notes(vec![note.clone()], 800_000).expect("first copy seals");
+    assert_eq!(
+        seal_notes(vec![note], 900_000).unwrap_err(),
+        NotePoolError::DuplicateCommitment
+    );
+    // Only the one accepted seal debited Alice.
+    assert_eq!(pool.commitments.len(), 1);
+    let debits = ledger
+        .transfers
+        .values()
+        .filter(|t| t.entries.iter().any(|e| e.account_id == alice.id))
+        .count();
+    assert_eq!(debits, 1);
+}
+
+#[test]
 fn seal_many_rejects_mixed_assets() {
     let mut ledger = MemLedger::new();
     let mut oracle = MemOracle::new();

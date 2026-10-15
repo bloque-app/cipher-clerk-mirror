@@ -1,10 +1,9 @@
 //! Notes & nullifiers — L2 graph privacy.
 //!
 //! **Not for value.** The owner and nullifier rules are interim checks
-//! with no spend proof, and identical notes minted by separate
-//! transactions still share a nullifier. Inside one clerk the pool
-//! hides nothing from the operator, who holds the pool key and sees
-//! every seal and open, and the pool rebuilds its tree on every insert.
+//! with no spend proof. Inside one clerk the pool hides nothing from
+//! the operator, who holds the pool key and sees every seal and open,
+//! and the pool rebuilds its tree on every insert.
 //!
 //! L2 is meant to hide not just amounts but *the graph itself*: the
 //! clerk would learn that some notes were spent and others created, but
@@ -18,8 +17,10 @@
 //!   the spend key and the note's commitment. Unlinkable to the
 //!   commitment without the spend key; notes that differ in any field
 //!   get distinct nullifiers, whatever their `rho`.
-//! - [`NotePool`] — append-only Merkle tree of note commitments + a
-//!   nullifier set with O(log n) insert and double-spend detection.
+//! - [`NotePool`] — append-only Merkle tree of note commitments that
+//!   refuses a commitment it already holds, plus a nullifier set with
+//!   double-spend detection. Each insert scans the commitments and
+//!   rebuilds the whole tree, O(n); nullifier lookups are O(log n).
 //!
 //! ## What's stubbed
 //!
@@ -145,10 +146,10 @@ impl Note {
     /// Deriving over the commitment rather than `rho` alone means two
     /// notes that share a `rho` but differ in any other field cannot
     /// share a nullifier, so a sender cannot pay twice with notes of
-    /// which only one is spendable. Two identical notes still share
-    /// one; [`proof::check`] refuses duplicate `rho` among a
-    /// transaction's outputs, and nothing yet refuses the same note
-    /// minted again by a later transaction.
+    /// which only one is spendable. Two identical notes would share
+    /// one: [`proof::check`] refuses repeated `rho` among a
+    /// transaction's outputs, and [`NotePool::insert_commitment`]
+    /// refuses a commitment the pool already holds.
     ///
     /// Returns `None` if the note has no commitment (non-canonical
     /// blinding).
@@ -187,8 +188,10 @@ pub struct ShieldedTransfer {
     pub proof: crate::proof::Proof,
 }
 
-/// In-memory note pool: append-only Merkle tree of commitments + a
-/// nullifier set with O(log n) insert and double-spend detection.
+/// In-memory note pool: append-only Merkle tree of distinct
+/// commitments + a nullifier set with double-spend detection. Each
+/// commitment insert scans the commitments and rebuilds the whole
+/// tree, O(n); nullifier inserts and lookups are O(log n).
 ///
 /// Maintains an **anchor history**: every `insert_commitment` records
 /// the resulting Merkle root. Callers can produce inclusion proofs
@@ -218,10 +221,17 @@ impl NotePool {
         Self::default()
     }
 
-    /// Insert a fresh note commitment. Caller is responsible for
-    /// having authorized the create (via the spend's zk proof in v0.2).
-    /// Records the resulting anchor in the version history.
-    pub fn insert_commitment(&mut self, commit: Amount) {
+    /// Insert a fresh note commitment and record the resulting anchor
+    /// in the version history. Caller is responsible for having
+    /// authorized the create.
+    ///
+    /// Refuses a commitment the pool already holds with
+    /// [`NotePoolError::DuplicateCommitment`]: two identical notes share
+    /// one nullifier, so only one of them could ever be spent.
+    pub fn insert_commitment(&mut self, commit: Amount) -> Result<(), NotePoolError> {
+        if self.contains_commitment(&commit) {
+            return Err(NotePoolError::DuplicateCommitment);
+        }
         self.commitments.push(commit);
         let leaves: Vec<[u8; 32]> = self
             .commitments
@@ -229,6 +239,7 @@ impl NotePool {
             .map(|c| crate::merkle::leaf_hash(&c.0))
             .collect();
         self.anchors.push(crate::merkle::merkle_root(&leaves));
+        Ok(())
     }
 
     /// Mark a nullifier as spent. Returns `Err(NotePoolError::DoubleSpend)`
@@ -300,6 +311,8 @@ pub enum NotePoolError {
     NoteNotInTree,
     InvalidProof,
     UnbalancedShieldedTransfer,
+    /// The commitment is already in the pool, or repeated in one seal.
+    DuplicateCommitment,
 }
 
 /// Move value from a transparent account into the note pool.
@@ -396,7 +409,11 @@ pub fn seal_many(
     let mut commitments: alloc::vec::Vec<Amount> = alloc::vec::Vec::with_capacity(notes.len());
     let mut total_value: u64 = 0;
     for n in &notes {
-        commitments.push(n.commitment().ok_or(NotePoolError::InvalidProof)?);
+        let c = n.commitment().ok_or(NotePoolError::InvalidProof)?;
+        if pool.contains_commitment(&c) || commitments.contains(&c) {
+            return Err(NotePoolError::DuplicateCommitment);
+        }
+        commitments.push(c);
         total_value = total_value
             .checked_add(n.value)
             .ok_or(NotePoolError::UnbalancedShieldedTransfer)?;
@@ -414,7 +431,7 @@ pub fn seal_many(
     }
 
     for c in &commitments {
-        pool.insert_commitment(*c);
+        pool.insert_commitment(*c)?;
     }
 
     Ok(ShieldedTransfer {
@@ -635,11 +652,11 @@ mod tests {
         );
     }
 
-    /// Records a known gap: nothing refuses a note identical to one an
-    /// earlier transaction minted. Both copies enter the pool and share
-    /// one nullifier, so spending one burns the other.
+    /// A later transaction minting a note identical to an earlier one
+    /// would give both copies one nullifier, so spending one would burn
+    /// the other. The pool refuses the second copy.
     #[test]
-    fn faerie_gold_across_transactions_remains_open() {
+    fn faerie_gold_across_transactions_is_refused_by_the_pool() {
         let mut pool = NotePool::new();
         let owner = Keypair::generate();
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
@@ -652,12 +669,15 @@ mod tests {
         };
         let first = note.clone();
         let again = note;
-        pool.insert_commitment(first.commitment().unwrap());
-        pool.insert_commitment(again.commitment().unwrap());
-        assert_eq!(pool.commitments.len(), 2);
-
-        pool.spend(first.nullifier(&spend).unwrap()).unwrap();
-        assert!(pool.is_spent(&again.nullifier(&spend).unwrap()));
+        assert_eq!(first.nullifier(&spend), again.nullifier(&spend));
+        pool.insert_commitment(first.commitment().unwrap()).unwrap();
+        let anchor = pool.anchor();
+        assert_eq!(
+            pool.insert_commitment(again.commitment().unwrap()),
+            Err(NotePoolError::DuplicateCommitment)
+        );
+        assert_eq!(pool.commitments.len(), 1);
+        assert_eq!(pool.anchor(), anchor);
     }
 
     #[test]
@@ -672,7 +692,7 @@ mod tests {
             blinding: random_blinding(),
             rho: random_rho(),
         };
-        pool.insert_commitment(note.commitment().unwrap());
+        pool.insert_commitment(note.commitment().unwrap()).unwrap();
         let nf = note.nullifier(&spend).unwrap();
         assert!(!pool.is_spent(&nf));
         pool.spend(nf).unwrap();
@@ -692,7 +712,7 @@ mod tests {
             blinding: random_blinding(),
             rho: random_rho(),
         };
-        pool.insert_commitment(note.commitment().unwrap());
+        pool.insert_commitment(note.commitment().unwrap()).unwrap();
         let r1 = pool.anchor();
         assert_ne!(r0, r1);
     }
@@ -710,7 +730,7 @@ mod tests {
         };
         let c = note.commitment().unwrap();
         assert!(!pool.contains_commitment(&c));
-        pool.insert_commitment(c);
+        pool.insert_commitment(c).unwrap();
         assert!(pool.contains_commitment(&c));
     }
 
@@ -735,18 +755,18 @@ mod tests {
         let n1 = make_note(2);
         let n2 = make_note(3);
 
-        pool.insert_commitment(n0.commitment().unwrap());
+        pool.insert_commitment(n0.commitment().unwrap()).unwrap();
         let a0 = pool.anchor();
         assert_eq!(pool.anchor_at(0), Some(a0));
         assert_eq!(pool.version_count(), 1);
 
-        pool.insert_commitment(n1.commitment().unwrap());
+        pool.insert_commitment(n1.commitment().unwrap()).unwrap();
         let a1 = pool.anchor();
         assert_ne!(a0, a1);
         assert_eq!(pool.anchor_at(0), Some(a0)); // historical anchor preserved
         assert_eq!(pool.anchor_at(1), Some(a1));
 
-        pool.insert_commitment(n2.commitment().unwrap());
+        pool.insert_commitment(n2.commitment().unwrap()).unwrap();
         let a2 = pool.anchor();
         assert_ne!(a1, a2);
         assert_eq!(pool.anchor_at(0), Some(a0));
@@ -759,7 +779,7 @@ mod tests {
         let mut pool = NotePool::new();
         assert_eq!(pool.anchor_at(0), None);
         let n0 = make_note(1);
-        pool.insert_commitment(n0.commitment().unwrap());
+        pool.insert_commitment(n0.commitment().unwrap()).unwrap();
         assert!(pool.anchor_at(0).is_some());
         assert_eq!(pool.anchor_at(1), None);
         assert_eq!(pool.anchor_at(99), None);
@@ -774,10 +794,10 @@ mod tests {
         let n1 = make_note(2);
         let n2 = make_note(3);
         let c0 = n0.commitment().unwrap();
-        pool.insert_commitment(c0);
+        pool.insert_commitment(c0).unwrap();
         let anchor_v0 = pool.anchor_at(0).unwrap();
-        pool.insert_commitment(n1.commitment().unwrap());
-        pool.insert_commitment(n2.commitment().unwrap());
+        pool.insert_commitment(n1.commitment().unwrap()).unwrap();
+        pool.insert_commitment(n2.commitment().unwrap()).unwrap();
 
         let witness = pool.prove_inclusion_at(0, 0).unwrap();
         let leaf = crate::merkle::leaf_hash(&c0.0);
@@ -793,9 +813,9 @@ mod tests {
         let n1 = make_note(2);
         let n2 = make_note(3);
         let c0 = n0.commitment().unwrap();
-        pool.insert_commitment(c0);
-        pool.insert_commitment(n1.commitment().unwrap());
-        pool.insert_commitment(n2.commitment().unwrap());
+        pool.insert_commitment(c0).unwrap();
+        pool.insert_commitment(n1.commitment().unwrap()).unwrap();
+        pool.insert_commitment(n2.commitment().unwrap()).unwrap();
         let anchor_v2 = pool.anchor_at(2).unwrap();
 
         let witness = pool.prove_inclusion_at(0, 2).unwrap();
@@ -810,8 +830,8 @@ mod tests {
         let mut pool = NotePool::new();
         let n0 = make_note(1);
         let n1 = make_note(2);
-        pool.insert_commitment(n0.commitment().unwrap());
-        pool.insert_commitment(n1.commitment().unwrap());
+        pool.insert_commitment(n0.commitment().unwrap()).unwrap();
+        pool.insert_commitment(n1.commitment().unwrap()).unwrap();
         // n1 (idx 1) was not in version 0.
         assert!(pool.prove_inclusion_at(1, 0).is_none());
     }
@@ -820,7 +840,7 @@ mod tests {
     fn prove_inclusion_at_rejects_out_of_range_anchor() {
         let mut pool = NotePool::new();
         let n0 = make_note(1);
-        pool.insert_commitment(n0.commitment().unwrap());
+        pool.insert_commitment(n0.commitment().unwrap()).unwrap();
         assert!(pool.prove_inclusion_at(0, 99).is_none());
     }
 }

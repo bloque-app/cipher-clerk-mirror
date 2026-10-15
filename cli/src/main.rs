@@ -2389,6 +2389,12 @@ fn shielded_receive(
         }
     }
 
+    // An identical note would share a nullifier with the one already
+    // held; refuse it before crediting anything.
+    if state.note_pool.contains_commitment(&voucher.note_commit) {
+        bail!("note commitment already in the local pool");
+    }
+
     // Per-currency-pool credit + incoming-from-peer debit.
     let pool = ensure_pool(state, note.asset_tag)?;
     let incoming = ensure_peer_account(
@@ -2429,7 +2435,10 @@ fn shielded_receive(
     }
 
     // Insert the note in the local pool + side index.
-    state.note_pool.insert_commitment(voucher.note_commit);
+    state
+        .note_pool
+        .insert_commitment(voucher.note_commit)
+        .map_err(|e| anyhow!("note pool refused the commitment: {e:?}"))?;
     state.notes.insert(voucher.note_commit.0, note.clone());
 
     let cur_label = currency_display(note.asset_tag);

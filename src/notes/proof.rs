@@ -39,9 +39,10 @@
 //!   the cleartext key and `check` runs the derivations. One key signs,
 //!   derives nullifiers and seeds the viewing keys, so proving cannot
 //!   be delegated without spend authority.
-//! - **`rho` freshness across transactions**: a later transaction may
-//!   mint a note identical to an earlier one; both share a nullifier
-//!   and only one can be spent.
+//! - **Outputs already in the pool**: `check` does not see the pool,
+//!   so an output identical to a note an earlier transaction minted is
+//!   refused only when [`super::NotePool::insert_commitment`] inserts
+//!   it.
 //!
 //! ## Anchor membership
 //!
@@ -227,8 +228,8 @@ mod tests {
         let in1_commit = in1.commitment().unwrap();
         let in2_commit = in2.commitment().unwrap();
         let mut pool = crate::notes::NotePool::new();
-        pool.insert_commitment(in1_commit);
-        pool.insert_commitment(in2_commit);
+        pool.insert_commitment(in1_commit).unwrap();
+        pool.insert_commitment(in2_commit).unwrap();
 
         let leaves: alloc::vec::Vec<[u8; 32]> = pool
             .commitments
@@ -379,8 +380,8 @@ mod tests {
         let in_usd_commit = in_usd.commitment().unwrap();
         let in_eur_commit = in_eur.commitment().unwrap();
         let mut pool = crate::notes::NotePool::new();
-        pool.insert_commitment(in_usd_commit);
-        pool.insert_commitment(in_eur_commit);
+        pool.insert_commitment(in_usd_commit).unwrap();
+        pool.insert_commitment(in_eur_commit).unwrap();
         let leaves: alloc::vec::Vec<[u8; 32]> = pool
             .commitments
             .iter()
