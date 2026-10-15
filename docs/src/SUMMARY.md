@@ -14,19 +14,16 @@
 # Using the CLI
 
 - [Basics](cli/basics.md)
-- [Privacy commands](cli/privacy.md)
+- [Payments between spaces](cli/spaces.md)
 
 # Integration
 
 - [Embedding cipher-clerk](integration/embedding.md)
-- [Proofs and external runtimes](integration/proofs.md)
-- [VOS actor pattern](integration/vos-actor.md)
+- [Running inside VOS](integration/vos.md)
 
 # Reference
 
 - [Module index](reference/modules.md)
 - [Glossary](reference/glossary.md)
-- [Proof envelope spec](reference/proofs.md)
 - [FMD construction](reference/fmd.md)
 - [Stealth-address construction](reference/stealth.md)
-- [VOS integration spec](reference/vos-integration.md)

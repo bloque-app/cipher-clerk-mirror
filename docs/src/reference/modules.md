@@ -7,56 +7,43 @@ Quick map for contributors. For detailed API docs, run
 
 | Module | Purpose |
 |---|---|
-| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`, `apply_batch_refine`. |
-| `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`. |
-| `crypto` | Pedersen commits (`Amount`), Schnorr-on-Ristretto (`Signature`, `verify_signature`), blake2b helpers. |
-| `merkle` | Flat `merkle_root` over sorted leaves; depth-128 `SparseMerkleTree` with inclusion + non-inclusion proofs. |
-| `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.). |
+| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`, `Authority`, the `ValueModel` seam and `Value`. |
+| `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`, generic over the value model. |
+| `codec` | The canonical `Codec` encoding of values and records: a record leads with its version byte (`Record`), and what is hashed or signed is its domain tag, then the record (`Tagged`). |
+| `crypto` | Schnorr-on-Ristretto (`Signature`, `verify_signature`), Pedersen commits (`Amount`) for the note pool, blake2b helpers. |
+| `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.) and `Owner`. |
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
-| `state` | `LedgerState` and `Oracle` traits + `SnapshotLedger` adapter. |
-| `refine` | Refine-phase apply (`apply_batch_refine`, `StateDelta`). |
-| `proof` | `Proof { mode, bytes }` envelope + signature-mode baseline. |
+| `state` | The `LedgerState` trait, and its bookkeeping rows `PendingStatus` and `Marker`. |
 | `batch` | `TransferBatch` collector. |
-| `conventions` | `AccountKind`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
+| `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`; `PseudoAccount`, the accounts payments between spaces move through; `client_external_id`. |
+| `predicates` | `balance_at_least`, `balance_at_most`, `balance_within`: statements about one account row over its available balance. |
+| `payment` | Payments between spaces: the `Payment` message, `send` and `receive` for both halves' transfers, deduplicated by `Payment::external_id`. |
 
 ## Helpers (`helpers` feature)
 
 | Module | Purpose |
 |---|---|
-| `helpers` | `MemLedger`, `MemOracle`, `bootstrap_journal`, `apply_batch_with_openings`, `account_history`. In-memory backend; real deployments implement `LedgerState`/`Oracle` against their own storage. |
+| `helpers` | `MemLedger`, the reference store, with `bootstrap_journal` and `account_history`. Real deployments implement `LedgerState` against their own storage. |
 
-## Privacy modules (feature-gated)
+## Feature-gated modules
 
-| Feature | Module | Layer |
+| Feature | Module | What |
 |---|---|---|
-| `viewing-keys` | `viewing_keys` | L1 — key hierarchy + ECDH-sealed envelopes |
-| `voucher` | `voucher` | L1 cross-clerk |
-| `notes` | `notes` | L2 graph privacy |
-| `disclosure` | `disclosure` | Selective-disclosure proofs |
-| `settlement` | `settlement` | Bilateral net-flow reconciliation |
+| `signatures` | `signatures` | Signed events → `Authority`, for standalone hosts |
+| `viewing-keys` | `viewing_keys` | Key hierarchy + ECDH-sealed envelopes |
+| `notes` | `notes`, `merkle` | L2 graph privacy (prototype) |
+| `settlement` | `settlement` | Window statements over a space's pseudo-accounts (`window`, `Reads`, `NetFlow`) and the bilateral check (`reconcile`) |
 | `fmd-experimental` | `fmd` | L3 metadata privacy |
 | `stealth-experimental` | `stealth` | L3 payee privacy |
 
-## Per-circuit `proof` submodules
-
-Every privacy module ships a `proof` submodule with the
-`Public` / `Secret` / `check` / `public_bytes` shape:
-
-- `voucher::proof`
-- `notes::proof`
-- `disclosure::proof::balance_at_least`, `::transfer_existed`,
-  `::transfer_amount_equals`, `::aggregate_in_window`
-- `settlement::proof`
-- `kernel::proof`
-
 ## Where the action is
 
-- Reading the kernel? Start in `src/kernel/apply.rs`. Then
-  `src/kernel/verify.rs` for crypto checks and
-  `src/kernel/invariants.rs` for accounting checks.
-- Adding a privacy module? Use `src/voucher/` as a template — it
-  has a `mod.rs` (wire format + sign/verify helpers) and a
-  `proof.rs` (typed Public/Secret/check shape).
+- Reading the kernel? Start with `docs/kernel-v2.md`, then
+  `src/kernel/apply.rs`, `src/kernel/authority.rs` for the rule and
+  `src/kernel/invariants.rs` for the accounting checks and holds.
+- Adding a privacy module? Use `src/notes/` as a template — it
+  has a `mod.rs` (records and helpers) and a `proof.rs` (typed
+  Public/Secret/check shape).
 - Working on one of the experimental features? The chapters
   [FMD construction](fmd.md) and
   [Stealth-address construction](stealth.md) have the line-by-line
@@ -64,7 +51,5 @@ Every privacy module ships a `proof` submodule with the
 
 ## Deep-dive references
 
-- [Proof envelope spec](proofs.md)
 - [FMD construction](fmd.md)
 - [Stealth-address construction](stealth.md)
-- [VOS integration spec](vos-integration.md)

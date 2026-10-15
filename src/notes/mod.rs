@@ -25,8 +25,8 @@
 //! ## What's stubbed
 //!
 //! [`seal`] / [`open`] — the kernel-level account-↔-note bridges and
-//! [`ShieldedTransfer`]'s zk proof body. Without the proof, a v0.1
-//! note pool is *data-structurally* correct but not *privacy-preserving*:
+//! [`ShieldedTransfer`]'s zk proof body. Without the proof, the note
+//! pool is *data-structurally* correct but not *privacy-preserving*:
 //! anyone watching the chain can link spends to creates by amount and
 //! timing. The zk proof is what hides the graph.
 //!
@@ -62,9 +62,19 @@ use alloc::vec::Vec;
 
 #[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+#[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::scalar::Scalar;
 
-use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512, pedersen_h};
+#[cfg(not(feature = "pvm-precompile"))]
+use crate::crypto::pedersen_h;
+use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512};
+use crate::error::EventStatus;
+#[cfg(feature = "signing")]
+use crate::kernel::{Authority, Authorized, Value};
+#[cfg(feature = "signing")]
+use crate::state::LedgerState;
+#[cfg(feature = "signing")]
+use crate::types::{Account, Layer, Transfer};
 use crate::viewing_keys::SpendKey;
 
 pub mod proof;
@@ -128,7 +138,7 @@ impl Note {
             let b: ZScalar = ZScalar::from_canonical_bytes_unchecked(self.blinding.0);
             let h = ZRP::from_bytes(super::crypto::commit::PEDERSEN_H_COMPRESSED.to_bytes());
             let p = &v * &G + &b * &h;
-            return Some(Amount(p.to_bytes()));
+            Some(Amount(p.to_bytes()))
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {
@@ -184,9 +194,10 @@ pub struct ShieldedTransfer {
     pub created: Vec<Amount>,
     /// Merkle root the membership proofs reference.
     pub anchor: [u8; 32],
-    /// zk proof binding the above (membership + nullifier-derivation
-    /// + spend-key knowledge + value balance). Stubbed in v0.1.
-    pub proof: crate::proof::Proof,
+    /// Proof bytes binding the above (membership, nullifier derivation,
+    /// spend-key knowledge, value balance). This module builds no
+    /// proof, so [`seal`] and [`open`] leave it empty.
+    pub proof: Vec<u8>,
 }
 
 /// In-memory note pool: append-only Merkle tree of distinct
@@ -257,8 +268,7 @@ impl NotePool {
         self.nullifiers.contains(&nf.0)
     }
 
-    /// Whether a commitment is in the tree (linear scan; v0.2 swaps
-    /// for an indexed lookup).
+    /// Whether a commitment is in the tree: a linear scan.
     pub fn contains_commitment(&self, commit: &Amount) -> bool {
         self.commitments.iter().any(|c| c.0 == commit.0)
     }
@@ -314,88 +324,64 @@ pub enum NotePoolError {
     UnbalancedShieldedTransfer,
     /// The commitment is already in the pool, or repeated in one seal.
     DuplicateCommitment,
+    /// The kernel refused the transparent leg.
+    Refused(EventStatus),
 }
 
 /// Move value from a transparent account into the note pool.
 ///
-/// Compound operation:
-/// 1. Debit `source` by `note.value` (signed by `source_secret`).
-/// 2. Credit the `shielded_pool` pseudo-account (a single asset
-///    account that mirrors the note pool's total balance).
-/// 3. Insert `note.commitment()` into the pool.
+/// One kernel transfer debits `source` by `note.value` and credits
+/// `shielded_pool`, a pseudo-account whose balance mirrors the pool's
+/// unspent notes; then the note's commitment joins the pool. The
+/// transfer runs under `authority`, which the rule makes hold
+/// `source`'s owner, and the pool's when the pool is debit-normal.
 ///
-/// The kernel transfer's amount uses a fresh blinding tracked in the
-/// oracle; the note's commitment uses its own blinding (binding to
-/// the note's full attribute set). The `shielded_pool` balance grows
-/// by the same value as the note represents — so the pool's balance
-/// always equals the sum of unspent note values.
-///
-/// **No zk proof yet** — this is the v0.1 data-structural version.
-/// An on-chain observer can link `seal` to its later `open` by
-/// matching the kernel transfer's amount; the v0.2 zk proof closes
-/// that channel.
-//
-// The 9-arg signature reflects the kernel-bridge plumbing this
-// helper has to do (ledger, pool, oracle, journal, source-account,
-// secret, asset, value, blinding). Wrapping in a builder would hide
-// the failure modes; for a showcase helper, an explicit signature is
-// clearer than a fluent one.
-#[cfg(feature = "helpers")]
+/// No zk proof yet: an observer can link a seal to its later open by
+/// the transparent amount.
+#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
-pub fn seal(
-    ledger: &mut crate::helpers::MemLedger,
+pub fn seal<S: LedgerState<Value = Value>>(
+    ledger: &mut S,
     pool: &mut NotePool,
-    oracle: &mut crate::helpers::MemOracle,
     journal: crate::ids::JournalId,
-    source: &crate::types::Account,
-    source_secret: &crate::crypto::SecretKey,
-    shielded_pool: &crate::types::Account,
+    source: &Account<Value>,
+    shielded_pool: &Account<Value>,
+    authority: Authority,
     note: Note,
     timestamp: u64,
 ) -> Result<ShieldedTransfer, NotePoolError> {
     seal_many(
         ledger,
         pool,
-        oracle,
         journal,
         source,
-        source_secret,
         shielded_pool,
+        authority,
         alloc::vec![note],
         timestamp,
     )
 }
 
-/// Multi-output [`seal`]: mint N notes from a single transparent debit.
+/// Multi-output [`seal`]: mint N notes from one transparent debit of
+/// their total.
 ///
-/// All output notes must share `asset_tag` (the kernel debit is one
-/// commitment per ledger; mixing assets in one seal would break per-
-/// (ledger, layer) zero-sum).
+/// All notes share `asset_tag`, since the debit is in one currency.
+/// Every commitment is checked, canonical and new to the pool, before
+/// anything moves; the commitments then join the pool in order, and
+/// [`ShieldedTransfer::created`] lists them in the same order.
 ///
-/// Steps:
-/// 1. Compute the per-note commitments and verify each note's
-///    blinding is canonical.
-/// 2. Debit `source` by `Σ note.value` against the shielded-pool
-///    pseudo-account. One kernel transfer, one Pedersen commitment to
-///    the total.
-/// 3. Insert every commitment into the pool tree (in order).
-///
-/// Returns a [`ShieldedTransfer`] whose `created` field carries each
-/// commitment in the same order as `notes`.
-///
-/// Returns `Err(NotePoolError::UnbalancedShieldedTransfer)` on empty
-/// input or asset-tag disagreement; `Err(NotePoolError::InvalidProof)`
-/// if any note has a non-canonical blinding.
-#[cfg(feature = "helpers")]
+/// `UnbalancedShieldedTransfer` on empty input, mixed assets or a total
+/// past `u64::MAX`; `InvalidProof` for a non-canonical blinding;
+/// `Refused` when the kernel refuses the debit.
+#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
-pub fn seal_many(
-    ledger: &mut crate::helpers::MemLedger,
+pub fn seal_many<S: LedgerState<Value = Value>>(
+    ledger: &mut S,
     pool: &mut NotePool,
-    oracle: &mut crate::helpers::MemOracle,
     journal: crate::ids::JournalId,
-    source: &crate::types::Account,
-    source_secret: &crate::crypto::SecretKey,
-    shielded_pool: &crate::types::Account,
+    source: &Account<Value>,
+    shielded_pool: &Account<Value>,
+    authority: Authority,
     notes: alloc::vec::Vec<Note>,
     timestamp: u64,
 ) -> Result<ShieldedTransfer, NotePoolError> {
@@ -420,16 +406,11 @@ pub fn seal_many(
             .ok_or(NotePoolError::UnbalancedShieldedTransfer)?;
     }
 
-    let amt = oracle.commit(total_value);
-    let t = crate::types::Transfer::builder(journal)
-        .debit(source, crate::types::Layer::Settled, amt)
-        .credit(shielded_pool, crate::types::Layer::Settled, amt)
-        .signed_with(&[(source, source_secret)]);
-
-    let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
-    if results[0].status != crate::error::EventStatus::Created {
-        return Err(NotePoolError::InvalidProof);
-    }
+    let t = Transfer::builder(journal)
+        .debit(source, Layer::Settled, Value(total_value))
+        .credit(shielded_pool, Layer::Settled, Value(total_value))
+        .build();
+    apply(ledger, t, authority, timestamp)?;
 
     for c in &commitments {
         pool.insert_commitment(*c)?;
@@ -439,71 +420,77 @@ pub fn seal_many(
         spent: alloc::vec::Vec::new(),
         created: commitments,
         anchor: pool.anchor(),
-        proof: crate::proof::Proof::default(),
+        proof: Vec::new(),
     })
 }
 
 /// Move value from the note pool back to a transparent account.
 ///
-/// Compound operation:
-/// 1. Verify the note's commitment is in the pool.
-/// 2. Derive its nullifier and publish it in the pool (rejects on
-///    double-spend).
-/// 3. Debit `shielded_pool` by `note.value` (signed by
-///    `pool_secret`); credit `dest`.
+/// The note must be in the pool, `spend_key` must own it, and its
+/// nullifier must be unspent. One kernel transfer then debits
+/// `shielded_pool` by `note.value` and credits `dest`, under
+/// `authority`, which the rule makes hold the pool's owner; only once
+/// the kernel accepts it is the nullifier published, so a refused open
+/// leaves the note spendable.
 ///
-/// `spend_key` authorizes the nullifier derivation; in v0.2 a zk
-/// proof would prove knowledge of the spend key without revealing
-/// it. Today's signature on the kernel-transfer side is from the
-/// pool's clerk-managed secret.
-#[cfg(feature = "helpers")]
+/// `spend_key` authorizes the nullifier; a zk proof would show
+/// knowledge of it without revealing it.
+#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
-pub fn open(
-    ledger: &mut crate::helpers::MemLedger,
+pub fn open<S: LedgerState<Value = Value>>(
+    ledger: &mut S,
     pool: &mut NotePool,
-    oracle: &mut crate::helpers::MemOracle,
     journal: crate::ids::JournalId,
     note: &Note,
     spend_key: &SpendKey,
-    shielded_pool: &crate::types::Account,
-    pool_secret: &crate::crypto::SecretKey,
-    dest: &crate::types::Account,
+    shielded_pool: &Account<Value>,
+    dest: &Account<Value>,
+    authority: Authority,
     timestamp: u64,
 ) -> Result<ShieldedTransfer, NotePoolError> {
     let commitment = note.commitment().ok_or(NotePoolError::InvalidProof)?;
     if !pool.contains_commitment(&commitment) {
         return Err(NotePoolError::NoteNotInTree);
     }
-    // Defense-in-depth: refuse to derive a nullifier from a spend
-    // key whose public form doesn't match the note's owner. Without
-    // this check a caller (CLI or host) could pass a mismatched
-    // spend_key and the pool would accept the resulting nullifier
-    // (different from the legit one) — first-claimant-wins, even
-    // though the kernel-side balance check would catch a subsequent
-    // legitimate spend, the attacker would already have stolen the
-    // value. The library now refuses at the source.
+    // Refuse a spend key that does not own the note: the nullifier it
+    // derives would differ from the owner's, and the pool would accept
+    // it, first claimant wins.
     if spend_key.public() != note.owner {
         return Err(NotePoolError::InvalidProof);
     }
     let nf = Nullifier::derive(spend_key, &commitment);
-    pool.spend(nf)?;
-
-    let amt = oracle.commit(note.value);
-    let t = crate::types::Transfer::builder(journal)
-        .debit(shielded_pool, crate::types::Layer::Settled, amt)
-        .credit(dest, crate::types::Layer::Settled, amt)
-        .signed_with(&[(shielded_pool, pool_secret)]);
-    let results = ledger.apply_batch_with_openings(&[t], oracle, timestamp);
-    if results[0].status != crate::error::EventStatus::Created {
-        return Err(NotePoolError::InvalidProof);
+    if pool.is_spent(&nf) {
+        return Err(NotePoolError::DoubleSpend);
     }
+
+    let t = Transfer::builder(journal)
+        .debit(shielded_pool, Layer::Settled, Value(note.value))
+        .credit(dest, Layer::Settled, Value(note.value))
+        .build();
+    apply(ledger, t, authority, timestamp)?;
+    pool.spend(nf)?;
 
     Ok(ShieldedTransfer {
         spent: alloc::vec![nf],
         created: alloc::vec::Vec::new(),
         anchor: pool.anchor(),
-        proof: crate::proof::Proof::default(),
+        proof: Vec::new(),
     })
+}
+
+/// Applies one transfer of a seal or open.
+#[cfg(feature = "signing")]
+fn apply<S: LedgerState<Value = Value>>(
+    ledger: &mut S,
+    transfer: Transfer<Value>,
+    authority: Authority,
+    timestamp: u64,
+) -> Result<(), NotePoolError> {
+    let event = Authorized::new(transfer, authority);
+    match crate::kernel::apply_batch(ledger, &[event], timestamp)[0].status {
+        EventStatus::Created => Ok(()),
+        status => Err(NotePoolError::Refused(status)),
+    }
 }
 
 #[cfg(all(test, feature = "signing"))]

@@ -1,5 +1,4 @@
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
-use rkyv::{Archive, Deserialize, Serialize};
 
 /// A confidential amount: 32 bytes on the wire that hide the underlying
 /// integer value. Two amounts can be added or subtracted as a single
@@ -10,8 +9,12 @@ use rkyv::{Archive, Deserialize, Serialize};
 /// need to know that to use the library — construct one with
 /// `Amount::new` or `Amount::commit`, store/transfer it as bytes, and
 /// the kernel handles the rest.)
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct Amount(pub [u8; 32]);
 
@@ -52,7 +55,7 @@ impl Amount {
             // trigger.  Output stays in compressed bytes too.
             let h = RistrettoPoint::from_bytes(PEDERSEN_H_COMPRESSED.to_bytes());
             let p = &v * &RISTRETTO_BASEPOINT_TABLE + &b * &h;
-            return Self(p.to_bytes());
+            Self(p.to_bytes())
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {
@@ -85,7 +88,7 @@ impl Amount {
 /// The fixed second Pedersen generator `H`, derived deterministically
 /// from a domain-separated hash so it's a nothing-up-my-sleeve point.
 /// Most users won't need this directly — use `Amount::commit` instead —
-/// but it's exposed for users implementing custom oracles or tooling.
+/// but it's exposed for interop tooling.
 ///
 /// Under `pvm-precompile`, returns from a precomputed compressed-byte
 /// constant so the on-PVM trace doesn't run Elligator2 + the post-
@@ -96,9 +99,9 @@ impl Amount {
 pub fn pedersen_h() -> RistrettoPoint {
     #[cfg(feature = "pvm-precompile")]
     {
-        return PEDERSEN_H_COMPRESSED
+        PEDERSEN_H_COMPRESSED
             .decompress()
-            .expect("PEDERSEN_H_COMPRESSED is a valid Ristretto encoding");
+            .expect("PEDERSEN_H_COMPRESSED is a valid Ristretto encoding")
     }
     #[cfg(not(feature = "pvm-precompile"))]
     {
@@ -130,5 +133,19 @@ mod pedersen_h_const_pin {
             PEDERSEN_H_COMPRESSED.to_bytes(),
             "PEDERSEN_H_COMPRESSED const drifted from dynamic derivation"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::Blinding;
+    use crate::crypto::scalar::tests::non_canonical_with_bit_255_clear;
+
+    #[test]
+    #[should_panic(expected = "Blinding must be canonical")]
+    fn commit_refuses_a_blinding_above_the_group_order() {
+        let [_, above, _] = non_canonical_with_bit_255_clear();
+        Amount::commit(5, &Blinding(above));
     }
 }

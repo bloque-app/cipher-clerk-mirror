@@ -1,88 +1,76 @@
-//! Smoke tests that the value types archive and round-trip via rkyv.
+//! With the `transport` feature, the records archive and round-trip
+//! through rkyv for transports that speak it, as well as through their
+//! canonical `Codec` rows.
 
-use cipher_clerk::crypto::{Amount, AuthKey, Signature};
-use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-use cipher_clerk::types::{
-    Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
-};
+#![cfg(feature = "transport")]
 
-fn sample_account() -> Account {
-    Account {
-        id: AccountId([1u8; 16]),
-        journal_id: JournalId([2u8; 16]),
-        auth_key: AuthKey([3u8; 32]),
-        ledger: 840,
-        code: 100,
-        flags: AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE,
-        normal_balance: Direction::Debit,
-        balances: [BalancePair::ZERO; Layer::COUNT],
-        timestamp: 0,
-        user_data: [0u8; 32],
-    }
+use cipher_clerk::codec;
+use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel::Value;
+use cipher_clerk::types::{Account, AccountFlags, Direction, Entry, Layer, Transfer};
+use cipher_clerk::{EventResult, EventStatus};
+
+fn sample_account() -> Account<Value> {
+    Account::new(
+        AccountId([1u8; 16]),
+        JournalId([2u8; 16]),
+        [3u8; 32],
+        840u32,
+        100u16,
+        Direction::Debit,
+    )
+    .with_flags(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
 }
 
-fn sample_entry() -> Entry {
-    Entry {
-        id: EntryId([4u8; 16]),
-        transfer_id: TransferId([5u8; 16]),
-        journal_id: JournalId([2u8; 16]),
-        account_id: AccountId([1u8; 16]),
-        direction: Direction::Debit,
-        layer: Layer::Settled,
-        amount: Amount([7u8; 32]),
-        ledger: 840,
-        code: 100,
-        timestamp: 0,
-    }
+fn sample_entry() -> Entry<Value> {
+    Entry::debit(AccountId([1u8; 16]), Layer::Settled, Value(7), 840, 100)
 }
 
-fn sample_transfer() -> Transfer {
-    Transfer {
-        id: TransferId([5u8; 16]),
-        journal_id: JournalId([2u8; 16]),
-        tx_template_id: TxTemplateId([6u8; 16]),
-        external_id: Some(ExternalId([8u8; 32])),
-        correlation_id: TransferId([5u8; 16]),
-        void_of: None,
-        pending_id: None,
-        flags: TransferFlags::NONE,
-        timestamp: 0,
-        entries: alloc::vec![sample_entry()],
-        signatures: alloc::vec![Signature::ZERO],
-        user_data: [0u8; 32],
-    }
+fn sample_transfer() -> Transfer<Value> {
+    Transfer::new(
+        TransferId([5u8; 16]),
+        JournalId([2u8; 16]),
+        TxTemplateId([6u8; 16]),
+        vec![sample_entry()],
+    )
+    .with_external_id(ExternalId([8u8; 32]))
 }
-
-extern crate alloc;
 
 #[test]
 fn account_roundtrips() {
     let a = sample_account();
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&a).unwrap();
-    let back: Account = rkyv::from_bytes::<Account, rkyv::rancor::Error>(&bytes).unwrap();
+    let back = rkyv::from_bytes::<Account<Value>, rkyv::rancor::Error>(&bytes).unwrap();
     assert_eq!(a, back);
+    assert_eq!(codec::from_bytes(&codec::to_bytes(&a)), Some(a));
 }
 
 #[test]
 fn entry_roundtrips() {
     let e = sample_entry();
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&e).unwrap();
-    let back: Entry = rkyv::from_bytes::<Entry, rkyv::rancor::Error>(&bytes).unwrap();
+    let back = rkyv::from_bytes::<Entry<Value>, rkyv::rancor::Error>(&bytes).unwrap();
     assert_eq!(e, back);
+    assert_eq!(codec::from_bytes(&codec::to_bytes(&e)), Some(e));
 }
 
 #[test]
 fn transfer_roundtrips() {
     let t = sample_transfer();
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&t).unwrap();
-    let back: Transfer = rkyv::from_bytes::<Transfer, rkyv::rancor::Error>(&bytes).unwrap();
+    let back = rkyv::from_bytes::<Transfer<Value>, rkyv::rancor::Error>(&bytes).unwrap();
     assert_eq!(t, back);
+    assert_eq!(codec::from_bytes(&codec::to_bytes(&t)), Some(t));
 }
 
 #[test]
-fn flags_compose() {
-    let f = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE | AccountFlags::CLOSED;
-    assert!(f.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
-    assert!(f.contains(AccountFlags::CLOSED));
-    assert!(!AccountFlags::CLOSED.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
+fn event_result_roundtrips() {
+    let r = EventResult {
+        timestamp: 9,
+        status: EventStatus::Unauthorized,
+    };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&r).unwrap();
+    let back = rkyv::from_bytes::<EventResult, rkyv::rancor::Error>(&bytes).unwrap();
+    assert_eq!(r, back);
+    assert_eq!(codec::from_bytes(&codec::to_bytes(&r)), Some(r));
 }

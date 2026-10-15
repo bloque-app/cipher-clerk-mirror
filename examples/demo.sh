@@ -1,114 +1,141 @@
 #!/usr/bin/env bash
 #
-# End-to-end demo of the cipherclerk CLI surface.
+# The cipherclerk CLI end to end: one space's ledger, then payments
+# between two spaces and the windows that settle them. Every refusal
+# shown is checked: the script fails if one is accepted, or refused
+# for another reason than the one it names.
 #
-# Walks two clerks through every feature today:
-#   - init / account create / deposit / transfer / list / history / balance
-#   - solvency: BALANCE_MUST_NOT_BE_NEGATIVE rejection on overdraft
-#   - pending / post / void (two-phase transfers)
-#   - exchange (4-entry cross-currency, per-(ledger, layer) zero-sum)
-#   - cross send / receive (sealed voucher between clerks)
-#   - settle file / settle reconcile (bilateral net flow)
-#   - prove balance-at-least + verify (signed disclosure proof)
-#   - shielded seal / shielded open / shielded list (L2 note pool)
-#
-# Run from the repo root; uses /tmp/cipherclerk-demo as scratch.
+# Run from the repository root. Scratch goes to $DEMO_DIR
+# (/tmp/cipherclerk-demo by default). Set CC to a built cipherclerk
+# binary to skip cargo.
 
 set -euo pipefail
 
-CC="${CC:-cargo run -q -p cipherclerk-cli --}"
+if [[ -z "${CC:-}" ]]; then
+  cargo build -q -p cipherclerk-cli
+  CC="cargo run -q -p cipherclerk-cli --"
+fi
 DEMO_DIR="${DEMO_DIR:-/tmp/cipherclerk-demo}"
-
-C1="$DEMO_DIR/clerk1"
-C2="$DEMO_DIR/clerk2"
+A="$DEMO_DIR/space-a"
+B="$DEMO_DIR/space-b"
 
 bold() { printf "\n\033[1;34m=== %s ===\033[0m\n" "$*"; }
 note() { printf "\033[2m  %s\033[0m\n" "$*"; }
+# `refused STATUS command...`: the command must fail, saying STATUS.
+refused() {
+  local expected="$1" err
+  shift
+  if err=$("$@" 2>&1 >/dev/null); then
+    echo "expected a refusal: $*" >&2
+    exit 1
+  fi
+  echo "$err"
+  if [[ "$err" != *"$expected"* ]]; then
+    echo "expected $expected: $*" >&2
+    exit 1
+  fi
+  note "refused, as expected"
+}
+id_in() { grep -oE "$1 [0-9a-f]{32}" | head -1 | awk '{print $2}'; }
 
 rm -rf "$DEMO_DIR"
 mkdir -p "$DEMO_DIR"
 
-bold "0. Build cipherclerk if needed"
-cargo build -q -p cipherclerk-cli
+bold "1. Two spaces, each with a journal, a registrar and an operator"
+$CC -p "$A" init
+$CC -p "$B" init
+SA=$($CC -p "$A" space)
+SB=$($CC -p "$B" space)
 
-bold "1. init two clerks (each gets a journal + USD vault)"
-$CC -p "$C1" init
-$CC -p "$C2" init
+bold "2. Accounts through Account::open: users hold credit-normal accounts"
+$CC -p "$A" account open alice
+$CC -p "$A" account open chuck --allow-negative
+$CC -p "$A" account open alice-eur --currency EUR --owner-of alice
+$CC -p "$B" account open bob
+note "a user may not hold an asset: its owner would vouch for assets arriving"
+refused "may not hold a debit-normal account" $CC -p "$A" account open hoard --kind asset
 
-bold "2. Open accounts on each clerk"
-$CC -p "$C1" account create alice
-$CC -p "$C1" account create alice-eur --currency 978
-$CC -p "$C1" account create chuck --allow-negative
-$CC -p "$C2" account create bob
+bold "3. Deposits from the vault, on the operator's authority"
+$CC -p "$A" deposit alice 1000
+$CC -p "$B" deposit bob 500
 
-bold "3. Deposit funds via the standing vault (debit vault, credit alice)"
-$CC -p "$C1" deposit alice 1000
+bold "4. Transfers: the payer's authority, never a stranger's"
+$CC -p "$A" transfer alice chuck 50
+note "alice's balance may not go below zero"
+refused BalanceMustNotBeNegative $CC -p "$A" transfer alice chuck 5000
+note "chuck cannot move alice's funds"
+refused Unauthorized $CC -p "$A" transfer alice chuck 5 --by chuck
 
-bold "4. Same-currency transfer alice → chuck"
-$CC -p "$C1" transfer alice chuck 50
+bold "5. Two-phase payments: the reservation holds alice's funds"
+OUT=$($CC -p "$A" pending alice chuck 20) && echo "$OUT"
+P1=$(id_in id <<<"$OUT")
+$CC -p "$A" balance alice
+note "the payer cannot capture it; the payee does"
+refused Unauthorized $CC -p "$A" post "$P1" --by alice
+$CC -p "$A" post "$P1"
 
-bold "5. Solvency check — alice has only 950 left, transferring 5000 should reject"
-note "(default accounts carry BALANCE_MUST_NOT_BE_NEGATIVE)"
-$CC -p "$C1" transfer alice chuck 5000 || note "rejected as expected"
+bold "6. A reservation that expires: never posted, and the payer may void it"
+OUT=$($CC -p "$A" pending alice chuck 30 --timeout-ms 1) && echo "$OUT"
+P2=$(id_in id <<<"$OUT")
+refused PendingTransferExpired $CC -p "$A" post "$P2"
+$CC -p "$A" void "$P2" --by alice
 
-bold "6. List all accounts on clerk1"
-$CC -p "$C1" inspect accounts
+bold "7. Voiding a settled transfer with its mirror: the payee gives it back"
+OUT=$($CC -p "$A" transfer alice chuck 7) && echo "$OUT"
+T1=$(id_in transfer <<<"$OUT")
+refused Unauthorized $CC -p "$A" reverse "$T1" --by alice
+$CC -p "$A" reverse "$T1"
 
-bold "7. Two-phase transfer: pending → post"
-note "(chuck is --allow-negative so the pending hold is allowed)"
-PENDING_OUT=$($CC -p "$C1" pending chuck alice 20)
-echo "$PENDING_OUT"
-PID=$(echo "$PENDING_OUT" | grep -oE 'id [0-9a-f]{32}' | head -1 | awk '{print $2}')
-$CC -p "$C1" post "$PID"
+bold "8. Predicates over an account's available balance"
+$CC -p "$A" check alice at-least 900
+$CC -p "$A" check alice within 900 1000
 
-bold "8. Multi-currency exchange (4-entry, per-(ledger, layer) balanced)"
-$CC -p "$C1" exchange alice alice-eur 100 90
-$CC -p "$C1" inspect accounts
+bold "9. An exchange, each currency balanced on its own, and a close"
+$CC -p "$A" exchange alice alice-eur 100 90 --fee 2
+$CC -p "$A" account open dave
+$CC -p "$A" deposit dave 10
+$CC -p "$A" close dave alice 10
+refused CreditAccountAlreadyClosed $CC -p "$A" deposit dave 1
 
-bold "9. Cross-clerk: alice@clerk1 → bob@clerk2 via sealed voucher"
-CLERK1_PK=$($CC -p "$C1" clerk-pubkey)
-CLERK2_PK=$($CC -p "$C2" clerk-pubkey)
-BOB_IVK=$($CC -p "$C2" account ivk-pk bob)
-note "clerk1 pubkey: $CLERK1_PK"
-note "clerk2 pubkey: $CLERK2_PK"
-note "bob ivk_pk:    $BOB_IVK"
-$CC -p "$C1" cross send alice 200 \
-    --to-clerk "$CLERK2_PK" --to-ivk-pk "$BOB_IVK" -o "$DEMO_DIR/voucher.bin"
-$CC -p "$C2" cross receive bob \
-    --voucher "$DEMO_DIR/voucher.bin" --from-clerk "$CLERK1_PK"
-note "voucher size: $(wc -c < "$DEMO_DIR/voucher.bin") bytes"
+bold "10. Payments between the spaces, from the shared anchor 1"
+$CC -p "$A" anchor 1
+$CC -p "$B" anchor 1
+BOB=$($CC -p "$B" account id bob)
+ALICE=$($CC -p "$A" account id alice)
+$CC -p "$A" pay alice --to "$SB" --recipient "$BOB" 100 -o "$DEMO_DIR/pay-1.hex"
+$CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SA"
+note "a second delivery of the same sequence"
+refused ExternalIdAlreadyUsed $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SA"
+note "a message whose source is not the authenticated sender"
+refused NotFromSender $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SB"
+$CC -p "$B" pay bob --to "$SA" --recipient "$ALICE" 30 -o "$DEMO_DIR/pay-2.hex"
+$CC -p "$A" receive "$DEMO_DIR/pay-2.hex" --from "$SB"
 
-bold "10. Bilateral settlement claims & reconcile"
-$CC -p "$C1" settle file --peer "$CLERK2_PK" -o "$DEMO_DIR/c1-claim.bin"
-$CC -p "$C2" settle file --peer "$CLERK1_PK" -o "$DEMO_DIR/c2-claim.bin"
-$CC -p "$C1" settle reconcile "$DEMO_DIR/c1-claim.bin" "$DEMO_DIR/c2-claim.bin"
-note "sum-of-commits is identity → claims cancel as expected"
+bold "11. Window 1..2: each space states its net, and the two settle"
+$CC -p "$A" anchor 2
+$CC -p "$B" anchor 2
+$CC -p "$A" window "$SB" 1 2 -o "$DEMO_DIR/a-1-2.hex"
+$CC -p "$B" window "$SA" 1 2 -o "$DEMO_DIR/b-1-2.hex"
+$CC reconcile "$DEMO_DIR/a-1-2.hex" "$DEMO_DIR/b-1-2.hex"
 
-bold "11. Disclosure proof: alice's USD balance ≥ 100"
-$CC -p "$C1" prove balance-at-least alice 100 -o "$DEMO_DIR/bal-proof.bin"
-$CC -p "$C2" verify "$DEMO_DIR/bal-proof.bin" --clerk "$CLERK1_PK"
-note "verifier (clerk2) only learns the threshold check passes; not the actual balance"
+bold "12. A payment in flight at anchor 3 settles in the wider window"
+$CC -p "$A" pay alice --to "$SB" --recipient "$BOB" 5 -o "$DEMO_DIR/pay-3.hex"
+$CC -p "$A" anchor 3
+$CC -p "$B" anchor 3
+$CC -p "$A" window "$SB" 2 3 -o "$DEMO_DIR/a-2-3.hex"
+$CC -p "$B" window "$SA" 2 3 -o "$DEMO_DIR/b-2-3.hex"
+refused NetsDoNotCancel $CC reconcile "$DEMO_DIR/a-2-3.hex" "$DEMO_DIR/b-2-3.hex"
+$CC -p "$B" receive "$DEMO_DIR/pay-3.hex" --from "$SA"
+$CC -p "$A" anchor 4
+$CC -p "$B" anchor 4
+$CC -p "$A" window "$SB" 2 4 -o "$DEMO_DIR/a-2-4.hex"
+$CC -p "$B" window "$SA" 2 4 -o "$DEMO_DIR/b-2-4.hex"
+$CC reconcile "$DEMO_DIR/a-2-4.hex" "$DEMO_DIR/b-2-4.hex"
 
-bold "12. Refuse to over-attest"
-$CC -p "$C1" prove balance-at-least alice 999999 -o "$DEMO_DIR/bad-proof.bin" \
-    || note "proof refused — local balance is below threshold"
+bold "13. Both spaces' books"
+echo "--- space a ---"
+$CC -p "$A" accounts
+echo "--- space b ---"
+$CC -p "$B" accounts
 
-bold "13. L2 notes: seal alice's USD into a note for bob"
-note "(both alice and bob are on clerk1 here for simplicity; cross-clerk note flows are a v0.2 piece)"
-$CC -p "$C1" account create internal-bob
-$CC -p "$C1" deposit internal-bob 0 >/dev/null   # ensure account exists
-$CC -p "$C1" shielded seal alice internal-bob 75
-$CC -p "$C1" shielded list
-
-bold "14. Open the note → internal-bob"
-COMMIT_PREFIX=$($CC -p "$C1" shielded list | awk 'NR==2 {print $1}')
-note "opening note prefix: $COMMIT_PREFIX"
-$CC -p "$C1" shielded open "$COMMIT_PREFIX" internal-bob
-
-bold "15. Final state"
-echo "--- clerk1 ---"
-$CC -p "$C1" inspect accounts
-echo "--- clerk2 ---"
-$CC -p "$C2" inspect accounts
-
-bold "Done. All artifacts under $DEMO_DIR"
+bold "Done. Everything is under $DEMO_DIR"

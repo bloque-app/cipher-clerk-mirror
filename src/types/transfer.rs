@@ -1,67 +1,54 @@
-//! Transfer record: the kernel's unit of work. A `Transfer` carries
-//! 2..N [`super::Entry`]s plus signatures; the kernel verifies, applies,
-//! and emits an `EventResult` per transfer.
+//! Transfer record, the kernel's unit of work, and its builder.
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize, rancor};
 
-use crate::crypto::Signature;
+use crate::codec::{self, Codec, Record, Tagged};
 use crate::ids::{ExternalId, JournalId, TransferId, TxTemplateId};
-use crate::types::entry::Entry;
-use crate::types::flags::TransferFlags;
+use crate::types::flags::{Direction, Layer, TransferFlags};
 
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
-pub struct Transfer {
+use super::account::Account;
+use super::entry::Entry;
+
+/// A set of entries applied atomically. Its authority travels beside it
+/// (`Authorized`), never inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
+)]
+pub struct Transfer<V> {
     pub id: TransferId,
     pub journal_id: JournalId,
-    /// Stable identifier for the higher-level operation that produced this
-    /// transfer. The core kernel does not interpret this — templates / actor
-    /// composition live above the kernel — but every transfer carries one
-    /// for audit and idempotency.
+    /// The higher-level operation that produced this transfer. The
+    /// kernel does not interpret it.
     pub tx_template_id: TxTemplateId,
-    /// Optional client-supplied uniqueness key; `None` opts out of
-    /// idempotency, `Some(_)` must not collide with prior accepted transfers
-    /// in the same journal.
+    /// Optional client idempotency key; `Some` must not repeat one the
+    /// ledger accepted before.
     pub external_id: Option<ExternalId>,
-    /// Defaults to `id` when constructed; carried so a chain of related
-    /// transfers (a multi-step business operation) can be linked for audit
-    /// without requiring kernel-level grouping.
+    /// Groups related transfers for audit; `id` unless set.
     pub correlation_id: TransferId,
-    /// If `Some`, this transfer is a void of the referenced one and its
-    /// entries must mirror the original's (debits become credits, etc.).
+    /// Voids the referenced transfer: the entries must mirror its
+    /// entries with directions flipped.
     pub void_of: Option<TransferId>,
-    /// If `Some` (and either POST_PENDING_TRANSFER or
-    /// VOID_PENDING_TRANSFER is set), references the pending transfer
-    /// being finalized. The kernel auto-derives the deltas from the
-    /// referenced transfer's entries.
+    /// With `POST_PENDING_TRANSFER` or `VOID_PENDING_TRANSFER`, the
+    /// pending transfer being finalized.
     pub pending_id: Option<TransferId>,
+    /// With `PENDING`, how long the reservation lives, in the units of
+    /// the kernel's timestamps: it expires at its own timestamp plus
+    /// this. Nonzero then, and zero on every other transfer.
+    pub timeout: u64,
     pub flags: TransferFlags,
+    /// Zero when submitted, unless `IMPORTED`; the kernel stamps the
+    /// transfer and its entries with it.
     pub timestamp: u64,
-    pub entries: Vec<Entry>,
-    /// One signature per *distinct* debited account, in
-    /// first-appearance order: walk `entries` left-to-right; the i-th
-    /// distinct account that appears in a debit entry must be matched
-    /// by `signatures[i]`. An account that appears in multiple debit
-    /// entries still contributes one signature (the first occurrence
-    /// dictates position).
-    ///
-    /// Each signature is over the rkyv-archived signing payload
-    /// returned by `kernel::apply::signing_message_for(&self)`. The
-    /// payload covers everything except the signatures and the
-    /// (kernel-stamped) timestamps.
-    pub signatures: Vec<Signature>,
-    /// Application-side opaque data the kernel does not interpret.
-    /// Mirrors TigerBeetle's `user_data_128`. Useful for correlation
-    /// tags, business-event references, etc.
+    pub entries: Vec<Entry<V>>,
+    /// Application data the kernel does not interpret.
     pub user_data: [u8; 32],
 }
 
-/// Zeroed default — useful as a builder seed
-/// (`Transfer { id: ..., ..Transfer::default() }`) but the kernel
-/// will reject this directly with `IdMustNotBeZero`. Use
-/// [`Transfer::builder`] for valid construction.
-impl Default for Transfer {
+/// All-zero fields, which the kernel refuses (`IdMustNotBeZero`): a
+/// seed for struct-update syntax, not a transfer.
+impl<V> Default for Transfer<V> {
     fn default() -> Self {
         Self {
             id: TransferId::ZERO,
@@ -71,41 +58,35 @@ impl Default for Transfer {
             correlation_id: TransferId::ZERO,
             void_of: None,
             pending_id: None,
+            timeout: 0,
             flags: TransferFlags::NONE,
             timestamp: 0,
             entries: Vec::new(),
-            signatures: Vec::new(),
-            user_data: [0u8; 32],
+            user_data: [0; 32],
         }
     }
 }
 
-impl Transfer {
-    /// Start a new transfer with default-empty optional fields. Pass
-    /// `entries` and `signatures` separately; populate signatures with
-    /// `Signature::ZERO` placeholders and use `signed_by` later, or
-    /// pass real signatures directly.
+impl<V> Transfer<V> {
     pub fn new(
         id: TransferId,
         journal_id: JournalId,
         tx_template_id: TxTemplateId,
-        entries: Vec<Entry>,
-        signatures: Vec<Signature>,
+        entries: Vec<Entry<V>>,
     ) -> Self {
         Self {
             id,
             journal_id,
             tx_template_id,
-            external_id: None,
             correlation_id: id,
-            void_of: None,
-            pending_id: None,
-            flags: TransferFlags::NONE,
-            timestamp: 0,
             entries,
-            signatures,
-            user_data: [0u8; 32],
+            ..Self::default()
         }
+    }
+
+    /// `new` with a zero template id.
+    pub fn draft(id: TransferId, journal_id: JournalId, entries: Vec<Entry<V>>) -> Self {
+        Self::new(id, journal_id, TxTemplateId::ZERO, entries)
     }
 
     pub fn finalizing(mut self, pending: TransferId) -> Self {
@@ -113,16 +94,14 @@ impl Transfer {
         self
     }
 
-    pub fn with_user_data(mut self, user_data: [u8; 32]) -> Self {
-        self.user_data = user_data;
+    pub fn voiding(mut self, original: TransferId) -> Self {
+        self.void_of = Some(original);
         self
     }
 
-    /// Minimal-args alternative to `new`: 3 args, defaults
-    /// `tx_template_id` to ZERO and `signatures` to empty (use
-    /// `signed_by` to fill them). Builder setters cover the rest.
-    pub fn draft(id: TransferId, journal_id: JournalId, entries: Vec<Entry>) -> Self {
-        Self::new(id, journal_id, TxTemplateId::ZERO, entries, Vec::new())
+    pub fn with_user_data(mut self, user_data: [u8; 32]) -> Self {
+        self.user_data = user_data;
+        self
     }
 
     pub fn with_tx_template_id(mut self, id: TxTemplateId) -> Self {
@@ -140,279 +119,170 @@ impl Transfer {
         self
     }
 
-    pub fn voiding(mut self, original: TransferId) -> Self {
-        self.void_of = Some(original);
+    pub fn with_timeout(mut self, timeout: u64) -> Self {
+        self.timeout = timeout;
         self
     }
 
-    /// Start a `TransferBuilder`. The simplest way to construct a
-    /// transfer: pulls journal/ledger/code from the accounts you debit
-    /// and credit, generates IDs as needed, and auto-orders signatures
-    /// by first-appearance of debited account.
+    /// A builder for a transfer with a random id.
     #[cfg(feature = "signing")]
-    pub fn builder(journal_id: JournalId) -> TransferBuilder {
-        TransferBuilder::new(journal_id)
+    pub fn builder(journal_id: JournalId) -> TransferBuilder<V> {
+        TransferBuilder::new(TransferId::random(), journal_id)
     }
 
-    /// Bytes covered by each spend signature: the rkyv archive of the
-    /// transfer's structural fields, with `signatures` and the
-    /// kernel-stamped timestamps deliberately excluded. This is what
-    /// signers must sign over.
-    ///
-    /// Infallible in practice — rkyv archive of a `Transfer` is a pure
-    /// memory copy of fixed-size POD fields plus the entries `Vec`.
-    /// The only failure mode is allocator OOM, on which we panic
-    /// (consistent with `Voucher::signing_payload`,
-    /// `SettlementClaim::signing_payload`, etc).
-    pub fn signing_payload(&self) -> alloc::vec::Vec<u8> {
-        let stripped = TransferSigningView {
-            id: self.id,
-            journal_id: self.journal_id,
-            tx_template_id: self.tx_template_id,
-            external_id: self.external_id,
-            correlation_id: self.correlation_id,
-            void_of: self.void_of,
-            pending_id: self.pending_id,
-            flags: self.flags,
-            entries: self.entries.clone(),
-            user_data: self.user_data,
-        };
-        rkyv::to_bytes::<rancor::Error>(&stripped)
-            .expect("Transfer rkyv archive must succeed (allocator OOM otherwise)")
-            .to_vec()
-    }
-
-    /// Compute the signing payload, sign it once per provided
-    /// `SecretKey` (in order, one per distinct debited account), and
-    /// attach the signatures. Uses `OsRng` for nonces.
-    #[cfg(feature = "signing")]
-    pub fn signed_by(self, keys: &[&crate::crypto::SecretKey]) -> Self {
-        self.signed_by_with(keys, &mut rand_core::OsRng)
-    }
-
-    /// `signed_by` with a caller-supplied RNG. Useful in tests or for
-    /// deterministic signing schemes layered on top.
-    #[cfg(feature = "signing")]
-    pub fn signed_by_with<R: rand_core::RngCore + rand_core::CryptoRng>(
-        mut self,
-        keys: &[&crate::crypto::SecretKey],
-        rng: &mut R,
-    ) -> Self {
-        let msg = self.signing_payload();
-        self.signatures = keys.iter().map(|sk| sk.sign(&msg, rng)).collect();
-        self
+    /// The transfer that voids this one: the same entries with their
+    /// directions flipped.
+    pub fn mirrored(&self, id: TransferId) -> Self
+    where
+        V: Clone,
+    {
+        let entries = self
+            .entries
+            .iter()
+            .map(|e| Entry {
+                direction: match e.direction {
+                    Direction::Debit => Direction::Credit,
+                    Direction::Credit => Direction::Debit,
+                },
+                ..e.clone()
+            })
+            .collect();
+        Transfer::draft(id, self.journal_id, entries).voiding(self.id)
     }
 }
 
-#[derive(Archive, Serialize, Deserialize)]
-struct TransferSigningView {
-    id: TransferId,
-    journal_id: JournalId,
-    tx_template_id: TxTemplateId,
-    external_id: Option<ExternalId>,
-    correlation_id: TransferId,
-    void_of: Option<TransferId>,
-    pending_id: Option<TransferId>,
-    flags: TransferFlags,
-    entries: alloc::vec::Vec<Entry>,
-    user_data: [u8; 32],
+/// A row of the transfers table, and the payload its owners sign
+/// standalone.
+impl<V: Codec> Record for Transfer<V> {
+    const VERSION: u8 = 1;
 }
 
-/// Fluent builder for `Transfer` that minimizes per-entry boilerplate.
+impl<V: Codec> Tagged for Transfer<V> {
+    const DOMAIN: &'static [u8] = b"cipher-clerk/transfer";
+}
+
+/// The version, then the fields in declaration order, the entries as a
+/// `u32` count and each entry.
+impl<V: Codec> Codec for Transfer<V> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        codec::put_version::<Self>(out);
+        self.id.encode(out);
+        self.journal_id.encode(out);
+        self.tx_template_id.encode(out);
+        self.external_id.encode(out);
+        self.correlation_id.encode(out);
+        self.void_of.encode(out);
+        self.pending_id.encode(out);
+        self.timeout.encode(out);
+        self.flags.encode(out);
+        self.timestamp.encode(out);
+        self.entries.encode(out);
+        self.user_data.encode(out);
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        codec::version::<Self>(input)?;
+        Some(Transfer {
+            id: Codec::decode(input)?,
+            journal_id: Codec::decode(input)?,
+            tx_template_id: Codec::decode(input)?,
+            external_id: Codec::decode(input)?,
+            correlation_id: Codec::decode(input)?,
+            void_of: Codec::decode(input)?,
+            pending_id: Codec::decode(input)?,
+            timeout: Codec::decode(input)?,
+            flags: Codec::decode(input)?,
+            timestamp: Codec::decode(input)?,
+            entries: Codec::decode(input)?,
+            user_data: Codec::decode(input)?,
+        })
+    }
+}
+
+/// Builds a transfer whose entries take their ledger and code from the
+/// accounts they touch.
 ///
-/// Usage:
-/// ```ignore
-/// let t = Transfer::builder(journal_id)
-///     .debit(&alice, Layer::Settled, amount)
-///     .credit(&bob,  Layer::Settled, amount)
-///     .signed_by(&[&alice_kp.secret]);
 /// ```
+/// use cipher_clerk::prelude::*;
 ///
-/// Per-entry boilerplate (`transfer_id`, `journal_id`, `ledger`,
-/// `code`, `EntryId`) is pulled from the builder and the touched
-/// `Account`. The transfer's `id` defaults to a random
-/// `TransferId::random()`; override with `.id(...)`.
-#[cfg(feature = "signing")]
-#[must_use = "TransferBuilder is incomplete until .signed_with(...) or .try_signed_with(...) is called"]
-pub struct TransferBuilder {
-    id: TransferId,
-    journal_id: JournalId,
-    tx_template_id: TxTemplateId,
-    external_id: Option<ExternalId>,
-    void_of: Option<TransferId>,
-    pending_id: Option<TransferId>,
-    flags: TransferFlags,
-    entries: alloc::vec::Vec<Entry>,
-    user_data: [u8; 32],
+/// let journal = JournalId([1; 16]);
+/// let cash = Account::<Value>::new(AccountId([2; 16]), journal, [0xB0; 32], 840u32, 1u16, Direction::Debit);
+/// let wallet = Account::new(AccountId([3; 16]), journal, [0xA1; 32], 840u32, 1u16, Direction::Credit);
+/// let t = TransferBuilder::new(TransferId([4; 16]), journal)
+///     .debit(&cash, Layer::Settled, Value(100))
+///     .credit(&wallet, Layer::Settled, Value(100))
+///     .build();
+/// assert_eq!(t.entries[1].ledger, wallet.ledger);
+/// ```
+#[must_use = "a builder does nothing until `build`"]
+pub struct TransferBuilder<V> {
+    transfer: Transfer<V>,
 }
 
-#[cfg(feature = "signing")]
-impl TransferBuilder {
-    pub fn new(journal_id: JournalId) -> Self {
+impl<V> TransferBuilder<V> {
+    pub fn new(id: TransferId, journal_id: JournalId) -> Self {
         Self {
-            id: TransferId::random(),
-            journal_id,
-            tx_template_id: TxTemplateId::ZERO,
-            external_id: None,
-            void_of: None,
-            pending_id: None,
-            flags: TransferFlags::NONE,
-            entries: alloc::vec::Vec::new(),
-            user_data: [0u8; 32],
+            transfer: Transfer::draft(id, journal_id, Vec::new()),
         }
     }
 
     pub fn id(mut self, id: TransferId) -> Self {
-        self.id = id;
+        self.transfer.id = id;
+        self.transfer.correlation_id = id;
         self
     }
+
     pub fn tx_template_id(mut self, id: TxTemplateId) -> Self {
-        self.tx_template_id = id;
+        self.transfer.tx_template_id = id;
         self
     }
+
     pub fn external_id(mut self, eid: ExternalId) -> Self {
-        self.external_id = Some(eid);
+        self.transfer.external_id = Some(eid);
         self
     }
+
     pub fn voiding(mut self, original: TransferId) -> Self {
-        self.void_of = Some(original);
+        self.transfer.void_of = Some(original);
         self
     }
+
     pub fn finalizing(mut self, pending: TransferId) -> Self {
-        self.pending_id = Some(pending);
-        self
-    }
-    pub fn flags(mut self, f: TransferFlags) -> Self {
-        self.flags = f;
-        self
-    }
-    pub fn user_data(mut self, ud: [u8; 32]) -> Self {
-        self.user_data = ud;
+        self.transfer.pending_id = Some(pending);
         self
     }
 
-    /// Append a debit entry on `account` for `amount` in the given
-    /// `layer`. Inherits `account.ledger` and `account.code`.
-    pub fn debit(
-        mut self,
-        account: &crate::types::Account,
-        layer: crate::types::Layer,
-        amount: crate::crypto::Amount,
-    ) -> Self {
-        self.entries.push(Entry::debit(
-            crate::ids::EntryId::random(),
-            self.id,
-            self.journal_id,
-            account.id,
-            layer,
-            amount,
-            account.ledger,
-            account.code,
-        ));
+    /// How long a `PENDING` reservation lives.
+    pub fn timeout(mut self, timeout: u64) -> Self {
+        self.transfer.timeout = timeout;
         self
     }
 
-    /// Append a credit entry. Symmetric to `debit`.
-    pub fn credit(
-        mut self,
-        account: &crate::types::Account,
-        layer: crate::types::Layer,
-        amount: crate::crypto::Amount,
-    ) -> Self {
-        self.entries.push(Entry::credit(
-            crate::ids::EntryId::random(),
-            self.id,
-            self.journal_id,
-            account.id,
-            layer,
-            amount,
-            account.ledger,
-            account.code,
-        ));
+    pub fn flags(mut self, flags: TransferFlags) -> Self {
+        self.transfer.flags = flags;
         self
     }
 
-    /// Append an entry built externally (e.g. for void transfers that
-    /// must mirror an original's exact entries).
-    pub fn entry(mut self, e: Entry) -> Self {
-        self.entries.push(e);
+    pub fn user_data(mut self, user_data: [u8; 32]) -> Self {
+        self.transfer.user_data = user_data;
         self
     }
 
-    /// Finalize as an unsigned `Transfer`. Use `.signed_by(...)`
-    /// instead unless you're constructing test fixtures.
-    pub fn build_unsigned(self) -> Transfer {
-        Transfer {
-            id: self.id,
-            journal_id: self.journal_id,
-            tx_template_id: self.tx_template_id,
-            external_id: self.external_id,
-            correlation_id: self.id,
-            void_of: self.void_of,
-            pending_id: self.pending_id,
-            flags: self.flags,
-            timestamp: 0,
-            entries: self.entries,
-            signatures: alloc::vec::Vec::new(),
-            user_data: self.user_data,
-        }
+    pub fn debit(self, account: &Account<V>, layer: Layer, amount: V) -> Self {
+        self.entry(Entry::on(account, Direction::Debit, layer, amount))
     }
 
-    /// Finalize and sign. `keys` must be in the order matching
-    /// first-appearance of distinct debited accounts in the entries
-    /// (the same convention the kernel uses on verification).
-    pub fn signed_by(self, keys: &[&crate::crypto::SecretKey]) -> Transfer {
-        self.build_unsigned().signed_by(keys)
+    pub fn credit(self, account: &Account<V>, layer: Layer, amount: V) -> Self {
+        self.entry(Entry::on(account, Direction::Credit, layer, amount))
     }
 
-    /// Convenience: pass `(account, secret_key)` pairs. The builder
-    /// looks up the right key for each debited account by id, so
-    /// callers don't have to remember the first-appearance ordering.
-    ///
-    /// # Panics
-    ///
-    /// Panics if any debited account in the entries has no matching
-    /// `(account, secret)` pair in `signers`. For untrusted /
-    /// fallible signing flows, prefer [`Self::try_signed_with`] which
-    /// returns a `Result`.
-    pub fn signed_with(
-        self,
-        signers: &[(&crate::types::Account, &crate::crypto::SecretKey)],
-    ) -> Transfer {
-        self.try_signed_with(signers)
-            .expect("no SecretKey provided for a debited account")
+    /// An entry built elsewhere, such as one with its own labels.
+    pub fn entry(mut self, entry: Entry<V>) -> Self {
+        self.transfer.entries.push(entry);
+        self
     }
 
-    /// Like [`Self::signed_with`] but returns
-    /// `Err(missing_account_id)` instead of panicking when a debited
-    /// account has no matching key on hand. Useful at FFI / CLI
-    /// boundaries where the caller may not have audited the signer
-    /// set.
-    pub fn try_signed_with(
-        self,
-        signers: &[(&crate::types::Account, &crate::crypto::SecretKey)],
-    ) -> Result<Transfer, crate::ids::AccountId> {
-        let t = self.build_unsigned();
-        // Find distinct debited account ids in first-appearance order,
-        // then look up each in `signers`.
-        let mut debited_ids: alloc::vec::Vec<crate::ids::AccountId> = alloc::vec::Vec::new();
-        for e in &t.entries {
-            if matches!(e.direction, crate::types::Direction::Debit)
-                && !debited_ids.contains(&e.account_id)
-            {
-                debited_ids.push(e.account_id);
-            }
-        }
-        let mut keys: alloc::vec::Vec<&crate::crypto::SecretKey> =
-            alloc::vec::Vec::with_capacity(debited_ids.len());
-        for id in &debited_ids {
-            let sk = signers
-                .iter()
-                .find(|(a, _)| a.id == *id)
-                .map(|(_, sk)| *sk)
-                .ok_or(*id)?;
-            keys.push(sk);
-        }
-        Ok(t.signed_by(&keys))
+    pub fn build(self) -> Transfer<V> {
+        self.transfer
     }
 }

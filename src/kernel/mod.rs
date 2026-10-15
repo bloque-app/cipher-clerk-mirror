@@ -1,21 +1,32 @@
 //! The state-transition kernel.
 //!
-//! `apply_batch` consumes a slice of `Transfer`s, verifies each one's
-//! crypto + invariants against the current `LedgerState` (with private
-//! inputs supplied by the `Oracle`), applies state updates, and returns
-//! a parallel slice of `EventResult`s.
+//! [`apply_batch`] takes transfers, each with the [`Authority`] the host
+//! proved it acts under and the witness its value model needs, checks
+//! every rule against a [`LedgerState`], applies what passes, and
+//! returns one [`EventResult`] per event. [`apply_account_creations`]
+//! does the same for accounts under a journal's registrar.
 //!
-//! The kernel is the unit of program that runs in BOTH the main VM and
-//! the zkVM prover — its purity (no I/O, no clock, no allocation beyond
-//! `alloc::vec::Vec`, no float, no nondeterminism) is what makes
-//! re-execution proofs sound.
+//! The kernel is a pure function of its state, its events and the
+//! host's timestamp: no I/O, clock, randomness, signature checks, curve
+//! arithmetic or hashing, and only point reads and writes. Amounts are
+//! touched only through the [`ValueModel`] seam; the model shipped is
+//! the plain [`Value`].
 
-pub mod apply;
-pub mod create_account;
-pub mod invariants;
-pub mod proof;
-pub(crate) mod staged;
-pub mod verify;
+mod apply;
+mod authority;
+mod create_account;
+mod invariants;
+mod staged;
+mod value;
 
 pub use apply::apply_batch;
-pub use create_account::{CreateAccount, apply_account_creations};
+pub use authority::{Authority, Authorized, TransferEvent, needs_owner};
+pub use create_account::apply_account_creations;
+pub use value::{Net, Value, ValueModel};
+
+pub use crate::error::{EventResult, EventStatus};
+pub use crate::state::{LedgerState, PendingStatus};
+pub use crate::types::{
+    Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer,
+    TransferBuilder, TransferFlags,
+};

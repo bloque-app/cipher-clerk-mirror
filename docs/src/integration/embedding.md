@@ -4,120 +4,95 @@ The library is `no_std + alloc` with no I/O, no clock, and no
 global state. Embedding it means providing three things:
 
 1. A **storage layer** that implements `LedgerState`.
-2. An **oracle** that supplies private inputs (commitment openings,
-   merkle witnesses) when the kernel asks for them.
-3. A **driver** that calls `apply_batch` with batches of transfers
-   and a timestamp.
+2. An **authority** per event: the owners the caller proved it holds,
+   and whether the event is a system input.
+3. A **driver** that calls `apply_batch` with batches of events and a
+   timestamp.
 
-The driver can be a single-process binary, a host running a zkVM,
-or an actor inside a larger system.
+The driver can be a single-process binary or an agent inside a
+larger system, such as a VOS agent.
 
 ## Storage: `LedgerState`
 
 ```rust,ignore
 pub trait LedgerState {
-    fn get_account(&self, id: &AccountId) -> Option<&Account>;
-    fn put_account(&mut self, account: Account);
-    // ... rest of the kernel's read/write surface ...
+    type Value: ValueModel;
+    fn get_account(&self, id: &AccountId) -> Option<Account<Self::Value>>;
+    fn put_account(&mut self, account: Account<Self::Value>);
+    fn get_transfer(&self, id: &TransferId) -> Option<Transfer<Self::Value>>;
+    fn put_transfer(&mut self, transfer: Transfer<Self::Value>);
+    fn get_journal(&self, id: &JournalId) -> Option<Journal>;
+    // ... the bookkeeping sets: external ids, voided transfers,
+    // pending statuses ...
 }
 ```
 
-The `helpers` feature provides `MemLedger`, an in-memory backend
-for tests and the CLI showcase. Real deployments implement
-`LedgerState` against their preferred KV store.
+The `helpers` feature provides `MemLedger`, the in-memory reference
+store. Real deployments implement `LedgerState` against their own
+maps, storing each record as its canonical `Codec` row, which leads
+with its version byte, and a `Marker` row for a member of a set.
+Every access is a point read or write on one key, so a host can
+witness what a batch touched; roots and proofs over the state are the host's. A read
+the host cannot serve must abort the step, never answer `None`.
 
-A read-only adapter `SnapshotLedger` wraps any `LedgerState` and
-panics on writes — defense-in-depth for refine-phase sub-actors
-that should not mutate shared state.
-
-## Oracle: private inputs
+## Authority
 
 ```rust,ignore
-pub trait Oracle {
-    fn reveal_amount(&self, commit: Amount) -> (u64, Blinding);
-    fn merkle_path(&self, account: AccountId, layer: Layer) -> Vec<[u8; 32]>;
-    // ...
-}
+let authority = Authority::of([caller_identity, role_id]);   // the ids the caller holds
+let system = Authority::of([operator]).with_host();          // a host-only input, such as IMPORTED
+let app = Authority::of([owner]).limited_to([wallet.id]);    // a grant naming one account
+let event = Authorized::new(transfer, authority);
 ```
 
-The kernel asks the oracle for openings when it needs to verify
-range or balance constraints. In a host-VM deployment the oracle is
-just a `BTreeMap<Amount, (u64, Blinding)>` populated before calling
-`apply_batch`. In a zkVM deployment the oracle is the proof's
-secret witness.
-
-`MemOracle` is the in-memory implementation. Its `strict()` mode
-panics on unknown commitments; the default returns a synthetic
-non-matching opening so the kernel rejects cleanly.
+Under VOS the host builds it from the logged origin and its roles or
+grants. A standalone host can build it from Schnorr signatures with
+the `signatures` feature: `Signed::sign(transfer, &[&key]).authorize()`.
+The kernel checks it against the rule: every entry needs its
+account's owner, except a credit to a credit-normal account.
 
 ## Driver
 
 The two entry points are:
 
 ```rust,ignore
-pub fn apply_batch<S: LedgerState, O: Oracle>(
+pub fn apply_batch<S: LedgerState>(
     state: &mut S,
-    events: &[Transfer],
-    oracle: &mut O,
-    batch_seed_timestamp: u64,
+    events: &[TransferEvent<S::Value>],
+    batch_timestamp: u64,
 ) -> Vec<EventResult>;
 
 pub fn apply_account_creations<S: LedgerState>(
     state: &mut S,
-    accounts: &[CreateAccount],
+    events: &[Authorized<Account<S::Value>>],
+    batch_timestamp: u64,
 ) -> Vec<EventResult>;
 ```
 
-Both are pure: no I/O, no allocation beyond `alloc::vec::Vec`, no
-nondeterminism. Same inputs produce the same outputs byte-for-byte
-— the property that makes re-execution proofs sound.
-
-## Refine and accumulate
-
-For host-actor integration there is a third entry:
-
-```rust,ignore
-pub fn apply_batch_refine<S: LedgerState, O: Oracle>(
-    snapshot: &S,
-    events: &[Transfer],
-    oracle: &O,
-    batch_seed_timestamp: u64,
-) -> RefinedBatch;
-```
-
-This runs the kernel against an immutable borrow, captures the
-proposed mutations into a `StateDelta`, and returns
-`RefinedBatch { results, delta, root_before, root_after }`. The
-parent then calls `delta.apply(&mut state, &mut oracle)` to fold
-the changes into shared state.
-
-→ [VOS actor pattern](vos-actor.md) covers the full lifecycle.
+Both are pure: no I/O, no clock, no randomness, no signature checks,
+no curve arithmetic. Same inputs produce the same outputs byte for
+byte, so every replica that applies a batch reaches the same state.
 
 ## Feature flags recap
 
 | Feature | What it adds | Use when |
 |---|---|---|
-| `helpers` | `MemLedger`, `MemOracle` | Tests, showcase, CLI |
+| `helpers` | `MemLedger` | Tests, showcase, CLI |
+| `signatures` | `Signed` → `Authority` | Standalone hosts with keys |
 | `signing` | `Keypair`, `SecretKey`, `sign()` | Off-kernel signers |
-| `viewing-keys` | Key hierarchy, ECDH envelopes | L1 amount privacy |
-| `voucher` | Cross-clerk shielded transfer | L1 cross-clerk |
-| `notes` | Shielded pool, nullifiers | L2 graph privacy |
+| `viewing-keys` | Key hierarchy, ECDH envelopes | Note delivery |
+| `notes` | Shielded pool, nullifiers | L2 graph privacy (prototype) |
 | `fmd-experimental` | Fuzzy Message Detection | L3 metadata |
 | `stealth-experimental` | Diversifier-based addresses | L3 payee |
-| `disclosure` | Selective-disclosure proofs | Audit / regulator handoff |
-| `settlement` | Bilateral net-flow reconciliation | Inter-clerk settlement |
+| `settlement` | `window`, `reconcile` | Settlement statements between spaces |
+| `transport` | rkyv derives on the records | Transports that speak rkyv |
 
 ## Constraints
 
-- **No clock reads.** The kernel takes a `batch_seed_timestamp`
-  from the driver and derives strictly-monotonic per-event
-  timestamps. Source the seed from a trusted external clock (block
-  timestamp, host-attested system time).
-- **No fresh randomness inside the kernel.** All randomness flows
-  through the oracle or pre-computed witness data.
+- **No clock reads.** The kernel takes a `batch_timestamp` from the
+  driver and derives strictly-monotonic per-event timestamps. Source
+  it from a trusted clock (block timestamp, host-attested system
+  time).
+- **No randomness inside the kernel.** Ids and keys are drawn
+  outside it.
 - **No async inside `apply_batch`.** The kernel is synchronous and
   pure. If storage is async, load and decode outside the call.
-- **No cross-actor messages mid-refine.** `apply_batch_refine`
-  runs to completion against an immutable snapshot; state
-  reconciliation across actors happens during the parent's
-  accumulate phase.

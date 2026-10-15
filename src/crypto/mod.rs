@@ -1,10 +1,11 @@
 //! Cryptographic primitives.
 //!
-//! Most users only need `Amount`, `Blinding`, `AuthKey`, `Signature`,
-//! `verify_signature`, and (for off-chain helpers) `sign`. The
-//! lower-level primitives (`pedersen_h`, `blake2b_512`,
-//! `SCHNORR_DOMAIN`) are exposed for users building custom oracles
-//! or interop helpers but rarely needed in application code.
+//! The kernel uses none of this. `AuthKey`, `Signature`,
+//! `verify_signature` and (for off-chain tooling) `sign` serve the
+//! `signatures` helper; `Amount` and `Blinding` serve the private
+//! tier's Pedersen commitments. The lower-level primitives
+//! (`pedersen_h`, `blake2b_512`, `SCHNORR_DOMAIN`) are exposed for
+//! interop tooling.
 
 pub mod commit;
 pub mod hash;

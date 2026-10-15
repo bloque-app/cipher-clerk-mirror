@@ -1,21 +1,19 @@
-use rkyv::{Archive, Deserialize, Serialize};
+/// Who owns an account or registers a journal's accounts: an identity
+/// id under VOS, or a public key standalone. Never zero.
+pub type Owner = [u8; 32];
+
+/// A space's id: what a payment names as its source and destination,
+/// and what a pseudo-account names as its peer.
+pub type SpaceId = [u8; 32];
 
 macro_rules! id_newtype {
     ($name:ident, $size:expr) => {
-        #[derive(
-            Archive,
-            Serialize,
-            Deserialize,
-            Clone,
-            Copy,
-            Debug,
-            PartialEq,
-            Eq,
-            Hash,
-            PartialOrd,
-            Ord,
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[cfg_attr(
+            feature = "transport",
+            derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+            rkyv(derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord))
         )]
-        #[rkyv(derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord))]
         #[repr(transparent)]
         pub struct $name(pub [u8; $size]);
 
@@ -52,6 +50,5 @@ macro_rules! id_newtype {
 id_newtype!(AccountId, 16);
 id_newtype!(TransferId, 16);
 id_newtype!(JournalId, 16);
-id_newtype!(EntryId, 16);
 id_newtype!(TxTemplateId, 16);
 id_newtype!(ExternalId, 32);

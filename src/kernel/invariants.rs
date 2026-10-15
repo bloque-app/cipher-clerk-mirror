@@ -1,122 +1,227 @@
-//! Domain invariants: per-`(ledger, layer)` zero-sum, rolling balance
-//! update, account-flag constraints.
+//! The accounts an event touches, the checks on them, and the deltas
+//! the kernel applies to them.
 
+use alloc::vec;
 use alloc::vec::Vec;
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::traits::Identity;
 
-use crate::crypto::Amount;
 use crate::error::EventStatus;
+use crate::ids::JournalId;
+use crate::state::LedgerState;
 use crate::types::{Account, AccountFlags, BalancePair, Direction, Entry, Layer};
 
-/// For a non-issuance transfer, every `(ledger, layer)` group of entries
-/// must satisfy `Σ debit_amount == Σ credit_amount` as Ristretto points.
-///
-/// Pedersen is additively homomorphic, so this group equation
-/// simultaneously asserts that values balance AND that the blindings
-/// were chosen to match (the signer's obligation when constructing the
-/// transfer).
-pub fn check_zero_sum(entries: &[Entry]) -> Result<(), EventStatus> {
-    let mut groups: Vec<((u32, Layer), RistrettoPoint, RistrettoPoint)> = Vec::new();
-    for e in entries {
-        let key = (e.ledger, e.layer);
-        let p = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
-        let slot = match groups.iter_mut().find(|g| g.0 == key) {
-            Some(s) => s,
-            None => {
-                groups.push((key, RistrettoPoint::identity(), RistrettoPoint::identity()));
-                groups.last_mut().unwrap()
-            }
-        };
-        match e.direction {
-            Direction::Debit => slot.1 += p,
-            Direction::Credit => slot.2 += p,
+use super::value::{Net, ValueModel};
+
+pub(crate) fn require(holds: bool, otherwise: EventStatus) -> Result<(), EventStatus> {
+    if holds { Ok(()) } else { Err(otherwise) }
+}
+
+/// How an event moved an account's available balance.
+#[derive(Clone, Copy, Default)]
+struct Moved {
+    touched: bool,
+    reduced: bool,
+}
+
+/// Each distinct account an event's entries name, read once, in order
+/// of first appearance.
+pub(crate) struct Touched<V> {
+    pub(crate) accounts: Vec<Account<V>>,
+    /// The index into `accounts` of each entry's account.
+    pub(crate) slots: Vec<usize>,
+    /// Per account, how the event moved its available balance.
+    moved: Vec<Moved>,
+}
+
+impl<V: ValueModel> Touched<V> {
+    pub(crate) fn load<S: LedgerState<Value = V>>(
+        state: &S,
+        entries: &[Entry<V>],
+    ) -> Result<Self, EventStatus> {
+        let mut accounts: Vec<Account<V>> = Vec::new();
+        let mut slots = Vec::with_capacity(entries.len());
+        for e in entries {
+            let slot = match accounts.iter().position(|a| a.id == e.account_id) {
+                Some(slot) => slot,
+                None => {
+                    let account = state
+                        .get_account(&e.account_id)
+                        .ok_or(EventStatus::AccountNotFound)?;
+                    accounts.push(account);
+                    accounts.len() - 1
+                }
+            };
+            slots.push(slot);
+        }
+        let moved = vec![Moved::default(); accounts.len()];
+        Ok(Self {
+            accounts,
+            slots,
+            moved,
+        })
+    }
+
+    /// Each entry with its account.
+    pub(crate) fn pairs<'a>(
+        &'a self,
+        entries: &'a [Entry<V>],
+    ) -> impl Iterator<Item = (&'a Entry<V>, &'a Account<V>)> {
+        entries
+            .iter()
+            .zip(&self.slots)
+            .map(|(e, &slot)| (e, &self.accounts[slot]))
+    }
+
+    pub(crate) fn check_journal(&self, journal_id: JournalId) -> Result<(), EventStatus> {
+        require(
+            self.accounts.iter().all(|a| a.journal_id == journal_id),
+            EventStatus::AccountsMustHaveSameJournal,
+        )
+    }
+
+    /// Every entry's `ledger` and `code` equal its account's. Zero-sum
+    /// groups by the entries' own labels, so without this a debtor
+    /// could debit one currency and credit another under one label and
+    /// convert between them.
+    pub(crate) fn check_labels(&self, entries: &[Entry<V>]) -> Result<(), EventStatus> {
+        require(
+            self.pairs(entries)
+                .all(|(e, a)| e.ledger == a.ledger && e.code == a.code),
+            EventStatus::EntryLedgerMismatch,
+        )
+    }
+
+    /// No entry touches a closed account; the status names the first
+    /// offending entry's side.
+    pub(crate) fn check_open(&self, entries: &[Entry<V>]) -> Result<(), EventStatus> {
+        match self
+            .pairs(entries)
+            .find(|(_, a)| a.flags.contains(AccountFlags::CLOSED))
+        {
+            None => Ok(()),
+            Some((e, _)) => Err(closed(e.direction)),
         }
     }
-    for (_, dr, cr) in &groups {
-        if dr != cr {
-            return Err(EventStatus::UnbalancedTransfer);
+
+    /// Applies entry `entry`'s deltas: `amount` onto (`add`) or off its
+    /// `side` of each listed layer. Each delta raises or lowers the
+    /// account's available balance, or leaves it; it is reduced when the
+    /// entry's deltas sum to a fall, so a post, which releases a hold and
+    /// settles the same amount, leaves it unreduced.
+    pub(crate) fn apply(
+        &mut self,
+        entry: usize,
+        side: Direction,
+        amount: &V,
+        deltas: &[(Layer, bool)],
+    ) -> Result<(), EventStatus> {
+        let slot = self.slots[entry];
+        let account = &mut self.accounts[slot];
+        let normal_side = side == account.normal_balance;
+        let mut effect = 0i8;
+        for &(layer, add) in deltas {
+            let pair = &mut account.balances[layer.as_index()];
+            let value = match side {
+                Direction::Debit => &mut pair.dr,
+                Direction::Credit => &mut pair.cr,
+            };
+            *value = if add {
+                value.add(amount)
+            } else {
+                value.sub(amount)
+            }
+            .ok_or(EventStatus::OverflowsBalance)?;
+            // Adding to the normal side, or taking from the other,
+            // raises a layer's net.
+            let raises = if add == normal_side { 1 } else { -1 };
+            effect += match layer {
+                Layer::Settled => raises,
+                // Only holds on the reducing side count against what
+                // the account can spend.
+                Layer::Pending if normal_side => 0,
+                Layer::Pending => raises,
+            };
+        }
+        let moved = &mut self.moved[slot];
+        moved.touched |= !deltas.is_empty();
+        moved.reduced |= effect < 0;
+        Ok(())
+    }
+
+    /// Closes entry `entry`'s account. A closed account takes no post
+    /// or void, so one holding reservations would strand their payees.
+    pub(crate) fn close(&mut self, entry: usize) -> Result<(), EventStatus> {
+        let account = &mut self.accounts[self.slots[entry]];
+        require(
+            *account.balance(Layer::Pending) == BalancePair::zero(),
+            EventStatus::ClosingRequiresNoPendingBalance,
+        )?;
+        account.flags = account.flags | AccountFlags::CLOSED;
+        Ok(())
+    }
+
+    /// The available balance of every flagged account the event moved,
+    /// after the deltas.
+    pub(crate) fn flagged_nets(&self) -> Vec<Net<'_, V>> {
+        self.accounts
+            .iter()
+            .zip(&self.moved)
+            .filter(|(account, moved)| {
+                moved.touched
+                    && account
+                        .flags
+                        .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
+            })
+            .map(|(account, moved)| Net {
+                account: account.id,
+                normal: account.normal_balance,
+                balances: &account.balances,
+                reduced: moved.reduced,
+            })
+            .collect()
+    }
+
+    /// Stamps every touched account and hands it back for writing.
+    pub(crate) fn stamped(self, timestamp: u64) -> impl Iterator<Item = Account<V>> {
+        self.accounts.into_iter().map(move |mut a| {
+            a.timestamp = timestamp;
+            a
+        })
+    }
+}
+
+pub(crate) fn closed(side: Direction) -> EventStatus {
+    match side {
+        Direction::Debit => EventStatus::DebitAccountAlreadyClosed,
+        Direction::Credit => EventStatus::CreditAccountAlreadyClosed,
+    }
+}
+
+/// `void` is a permutation of `original` with every direction flipped:
+/// the same account, ledger, code, layer and amount per pair.
+pub(crate) fn check_void_mirrors<V: PartialEq>(
+    void: &[Entry<V>],
+    original: &[Entry<V>],
+) -> Result<(), EventStatus> {
+    require(
+        void.len() == original.len(),
+        EventStatus::VoidEntriesMustMirror,
+    )?;
+    let mut consumed = vec![false; original.len()];
+    for v in void {
+        let mirror = (0..original.len()).find(|&i| {
+            let o = &original[i];
+            !consumed[i]
+                && o.account_id == v.account_id
+                && o.ledger == v.ledger
+                && o.code == v.code
+                && o.layer == v.layer
+                && o.amount == v.amount
+                && o.direction != v.direction
+        });
+        match mirror {
+            Some(i) => consumed[i] = true,
+            None => return Err(EventStatus::VoidEntriesMustMirror),
         }
     }
     Ok(())
-}
-
-/// Apply a transfer's deltas to one account's rolling balance commitments
-/// and return the set of layers that were touched (for downstream
-/// negativity checks).
-pub fn apply_deltas_to_account(
-    account: &mut Account,
-    entries_for_account: &[&Entry],
-) -> Result<[bool; Layer::COUNT], EventStatus> {
-    let mut touched = [false; Layer::COUNT];
-    for e in entries_for_account {
-        let layer_idx = e.layer.as_index();
-        touched[layer_idx] = true;
-        let bp: &mut BalancePair = &mut account.balances[layer_idx];
-        let delta = e.amount.to_point().ok_or(EventStatus::InvalidAmount)?;
-        match e.direction {
-            Direction::Debit => {
-                let old = bp.dr.to_point().ok_or(EventStatus::InvalidAmount)?;
-                bp.dr = Amount::from_point(&(old + delta));
-            }
-            Direction::Credit => {
-                let old = bp.cr.to_point().ok_or(EventStatus::InvalidAmount)?;
-                bp.cr = Amount::from_point(&(old + delta));
-            }
-        }
-    }
-    Ok(touched)
-}
-
-/// For an account flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, compute the
-/// net balance commitment for each touched layer and return them so the
-/// caller can range-check via the witness.
-///
-/// The net commitment direction is dictated by `normal_balance`:
-/// debit-normal (assets) → `dr - cr`; credit-normal (liabilities,
-/// equity) → `cr - dr`.
-pub fn net_balance_points(
-    account: &Account,
-    touched: &[bool; Layer::COUNT],
-) -> Result<Vec<(Layer, Amount)>, EventStatus> {
-    let mut out = Vec::new();
-    if !account
-        .flags
-        .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
-    {
-        return Ok(out);
-    }
-    for (i, hit) in touched.iter().enumerate() {
-        if !hit {
-            continue;
-        }
-        let bp = &account.balances[i];
-        let dr = bp.dr.to_point().ok_or(EventStatus::InvalidAmount)?;
-        let cr = bp.cr.to_point().ok_or(EventStatus::InvalidAmount)?;
-        let net = match account.normal_balance {
-            Direction::Debit => dr - cr,
-            Direction::Credit => cr - dr,
-        };
-        let layer = match i {
-            0 => Layer::Settled,
-            1 => Layer::Pending,
-            2 => Layer::Encumbrance,
-            _ => return Err(EventStatus::RangeCheckFailed),
-        };
-        out.push((layer, Amount::from_point(&net)));
-    }
-    Ok(out)
-}
-
-/// Reject if the account is CLOSED. (Once closed, an account cannot
-/// transact again. The TransferFlags::CLOSING_* path goes the other way:
-/// it _sets_ CLOSED at the end of a successful transfer.)
-pub fn check_not_closed(account: &Account, side: Direction) -> Result<(), EventStatus> {
-    if !account.flags.contains(AccountFlags::CLOSED) {
-        return Ok(());
-    }
-    Err(match side {
-        Direction::Debit => EventStatus::DebitAccountAlreadyClosed,
-        Direction::Credit => EventStatus::CreditAccountAlreadyClosed,
-    })
 }

@@ -1,0 +1,33 @@
+# The fit check's PVM guest: the scenario as a refine-style VOS
+# program. Its own workspace, built with the guest toolchain
+# (`rust-toolchain.toml`) for `riscv64em-vos.json`.
+[workspace]
+
+[package]
+name = "cipher-clerk-fit-guest"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[[bin]]
+name = "fit-guest"
+path = "src/main.rs"
+
+[dependencies]
+cipher-clerk-fit-scenario = { path = "../scenario" }
+
+# As VOS builds its PVM programs: size-optimized, one codegen unit,
+# fat LTO, abort on panic.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# No inlining, so every function the program can reach keeps its
+# symbol: the build the fit check reads for what the kernel links.
+[profile.audit]
+inherits = "release"
+opt-level = 0
+lto = false

@@ -1,8 +1,9 @@
-//! Value types: `Account`, `Transfer`, `Entry`, plus their flag enums.
+//! The ledger's records, generic over the value model: `Account`,
+//! `Transfer`, `Entry`, `Journal`, and the flag types they carry.
 //!
-//! All types derive `Archive` so the wire/Merkle/canonical-bytes form is
-//! the rkyv-archived layout. The kernel reads `&Archived<T>` views; only
-//! constructors and host-side code touch the unarchived form directly.
+//! Each has one canonical encoding, its `Codec`; a record that stands
+//! alone leads with its version byte (`codec`). The rkyv derives, with
+//! the `transport` feature, serve transports that already speak rkyv.
 
 pub mod account;
 pub mod entry;
@@ -14,4 +15,4 @@ pub use account::{Account, BalancePair};
 pub use entry::Entry;
 pub use flags::{AccountFlags, Direction, Layer, TransferFlags};
 pub use journal::Journal;
-pub use transfer::Transfer;
+pub use transfer::{Transfer, TransferBuilder};

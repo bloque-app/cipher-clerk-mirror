@@ -1,74 +1,85 @@
-//! Ergonomic batching of transfers for a single `apply_batch` call.
+//! Ergonomic batching of transfer events for one `apply_batch` call.
 //!
-//! `apply_batch` already takes a slice — this is sugar so callers can
-//! collect transfers fluently and apply in one chained call:
+//! ```
+//! use cipher_clerk::prelude::*;
 //!
-//! ```rust,ignore
-//! TransferBatch::new()
-//!     .push(payroll_transfer)
-//!     .push(rent_transfer)
-//!     .extend(refunds.into_iter())
-//!     .apply(&mut ledger, &mut oracle, ts);
+//! let journal = JournalId([1; 16]);
+//! let cash = Account::<Value>::new(AccountId([2; 16]), journal, [7; 32], 840u32, 1u16, Direction::Debit);
+//! let wallet = Account::new(AccountId([3; 16]), journal, [8; 32], 840u32, 1u16, Direction::Credit);
+//! let pay = |id: u8| {
+//!     let t = TransferBuilder::new(TransferId([id; 16]), journal)
+//!         .debit(&cash, Layer::Settled, Value(10))
+//!         .credit(&wallet, Layer::Settled, Value(10))
+//!         .build();
+//!     Authorized::new(t, Authority::of([cash.owner]))
+//! };
+//! let batch = TransferBatch::new().push(pay(1)).push(pay(2));
+//! assert_eq!(batch.len(), 2);
+//! // batch.apply(&mut ledger, timestamp) runs both through the kernel.
 //! ```
 //!
-//! The kernel still validates the whole batch atomically and fails any
-//! event whose state-mutation would produce an invalid post-state; the
-//! batch wrapper adds no policy of its own.
+//! The kernel still checks every event; the batch adds no policy of
+//! its own.
 
 use alloc::vec::Vec;
 
 use crate::error::EventResult;
-use crate::state::{LedgerState, Oracle};
-use crate::types::Transfer;
+use crate::kernel::{TransferEvent, Value, ValueModel};
+use crate::state::LedgerState;
 
-/// Collected transfers awaiting application.
-#[derive(Default, Clone)]
-pub struct TransferBatch {
-    transfers: Vec<Transfer>,
+/// Transfer events awaiting application.
+pub struct TransferBatch<V: ValueModel = Value> {
+    events: Vec<TransferEvent<V>>,
 }
 
-impl TransferBatch {
+impl<V: ValueModel> Default for TransferBatch<V> {
+    fn default() -> Self {
+        Self { events: Vec::new() }
+    }
+}
+
+impl<V: ValueModel> TransferBatch<V> {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Reserve space for `cap` transfers up-front. Useful when the
-    /// batch size is known.
+    /// Reserve space for `cap` events up front.
     pub fn with_capacity(cap: usize) -> Self {
         Self {
-            transfers: Vec::with_capacity(cap),
+            events: Vec::with_capacity(cap),
         }
     }
 
-    pub fn push(mut self, t: Transfer) -> Self {
-        self.transfers.push(t);
+    pub fn push(mut self, event: TransferEvent<V>) -> Self {
+        self.events.push(event);
         self
     }
 
-    pub fn extend<I: IntoIterator<Item = Transfer>>(mut self, iter: I) -> Self {
-        self.transfers.extend(iter);
+    pub fn extend<I: IntoIterator<Item = TransferEvent<V>>>(mut self, iter: I) -> Self {
+        self.events.extend(iter);
         self
     }
 
     pub fn len(&self) -> usize {
-        self.transfers.len()
+        self.events.len()
     }
+
     pub fn is_empty(&self) -> bool {
-        self.transfers.is_empty()
+        self.events.is_empty()
     }
-    pub fn transfers(&self) -> &[Transfer] {
-        &self.transfers
+
+    pub fn events(&self) -> &[TransferEvent<V>] {
+        &self.events
     }
 
     /// Apply the batch through the kernel. `timestamp` is the
-    /// host-stamped batch seed; per-event timestamps are derived from
-    /// it deterministically inside the kernel.
-    pub fn apply<L: LedgerState, O: Oracle>(
+    /// host-stamped batch timestamp; the kernel derives each event's
+    /// from it.
+    pub fn apply<L: LedgerState<Value = V>>(
         self,
         ledger: &mut L,
-        oracle: &mut O,
         timestamp: u64,
     ) -> Vec<EventResult> {
-        crate::kernel::apply_batch(ledger, &self.transfers, oracle, timestamp)
+        crate::kernel::apply_batch(ledger, &self.events, timestamp)
     }
 }

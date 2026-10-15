@@ -1,0 +1,5 @@
+# The guest nightly VOS pins for its PVM guests
+# (pvm/guest/rust-toolchain.toml in the VOS repository).
+[toolchain]
+channel = "nightly-2026-03-20"
+components = ["rust-src"]

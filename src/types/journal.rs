@@ -1,36 +1,63 @@
-//! Journal record — accounting scope.
+//! Journal record: the scope accounts live and transact in.
 
-use rkyv::{Archive, Deserialize, Serialize};
+use alloc::vec::Vec;
 
-use crate::crypto::AuthKey;
-use crate::ids::JournalId;
+use crate::codec::{self, Codec, Record};
+use crate::ids::{JournalId, Owner};
 
-/// A journal: a named scope inside which accounts live and transfer to
-/// each other. Journals never transact with each other directly.
+/// A journal: a scope inside which accounts transfer to each other.
+/// Journals never transact with each other directly.
 ///
-/// `registrar_auth_key` is the authority that may create new accounts
-/// in this journal. Bootstrapped off-kernel: the host writes the first
-/// journal of a chain directly into `LedgerState`, then everything
-/// downstream (including new accounts in this journal) is kernel-proven.
-///
-/// `code` is a user-defined journal type tag (e.g. "general-ledger",
-/// "settlement", etc.) — opaque to the kernel.
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+/// The host writes journals; the kernel only reads them. `registrar` is
+/// who creates accounts in this journal: a role or grant under VOS, a
+/// public key standalone. `code` is an application tag the kernel does
+/// not interpret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 pub struct Journal {
     pub id: JournalId,
-    pub registrar_auth_key: AuthKey,
+    pub registrar: Owner,
     pub code: u16,
     pub reserved: [u8; 32],
 }
 
 impl Journal {
-    pub fn new(id: JournalId, registrar: AuthKey, code: u16) -> Self {
+    pub fn new(id: JournalId, registrar: impl Into<Owner>, code: u16) -> Self {
         Self {
             id,
-            registrar_auth_key: registrar,
+            registrar: registrar.into(),
             code,
-            reserved: [0u8; 32],
+            reserved: [0; 32],
         }
+    }
+}
+
+/// A row of the journals table, which the host writes.
+impl Record for Journal {
+    const VERSION: u8 = 1;
+}
+
+/// The version, then the fields in declaration order.
+impl Codec for Journal {
+    fn encode(&self, out: &mut Vec<u8>) {
+        codec::put_version::<Self>(out);
+        self.id.encode(out);
+        self.registrar.encode(out);
+        self.code.encode(out);
+        self.reserved.encode(out);
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        codec::version::<Self>(input)?;
+        Some(Journal {
+            id: Codec::decode(input)?,
+            registrar: Codec::decode(input)?,
+            code: Codec::decode(input)?,
+            reserved: Codec::decode(input)?,
+        })
     }
 }

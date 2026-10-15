@@ -1,20 +1,23 @@
-# L1 — Hidden amounts
+# L1 — Hidden amounts (postponed)
 
-**Adds:** value privacy. An observer sees that alice paid bob but
-not how much.
+**Would add:** value privacy from the operator. An observer, the
+operator included, sees that alice paid bob but not how much.
 
-**Features:** `viewing-keys` (key hierarchy and ECDH-sealed
-envelopes) and `voucher` (cross-clerk shielded value transfer).
+**Status:** postponed. The kernel's amounts are plain `Value`s, and
+the operator reads them. A confidential value model, written up in
+`docs/confidential-value.md`, would put Pedersen commitments behind
+the same `ValueModel` seam with client range proofs. Its building
+blocks below, viewing keys and sealed envelopes, ship under the
+`viewing-keys` feature; the model itself does not.
 
 ## The cryptographic move
 
-Every `Amount` on the wire is already a Pedersen commitment
+Under the confidential model every amount is a Pedersen commitment
 `C = value · G + blinding · H` over Ristretto255. The openings
-`(value, blinding)` are never persisted on the ledger; at L0 the
-host's oracle holds them so the kernel can verify ranges.
-
-What L1 changes is who holds the openings. Instead of the host's
-oracle, **only the recipient** holds them — via their viewing key.
+`(value, blinding)` never reach the ledger: each account's owner
+tracks the blindings behind its balances, proves with them that what
+it spends stays non-negative, and learns an incoming credit's
+opening from an envelope sealed to its viewing key.
 
 ## Viewing keys
 
@@ -32,10 +35,9 @@ regulator, and keep `SpendKey` private.
 
 ## Sealed envelopes
 
-A sender prepares a transfer by:
+A sender would prepare a transfer by:
 
-1. Committing the amount as before
-   (`Amount::commit(value, &blinding)`).
+1. Committing the amount (`Amount::commit(value, &blinding)`).
 2. Sealing `(value, blinding)` into an `EncryptedEnvelope` under
    the recipient's `ivk` public form (ECDH +
    ChaCha20-Poly1305).
@@ -45,19 +47,6 @@ The recipient scans incoming transfers, trial-decrypts envelopes
 with their `ivk`, and recovers `(value, blinding)` on a match. They
 can then re-derive `Amount::commit(value, &blinding)` and confirm
 it matches the on-ledger commitment.
-
-## Vouchers — cross-clerk shielded value
-
-The above works inside one clerk. To send shielded value from clerk
-A to clerk B, the bundle is a `Voucher` (or `ShieldedVoucher` for
-envelope-attached form): a signed package binding the issuing
-clerk's commitment to the proof envelope, plus the encrypted
-envelope with the openings for the recipient.
-
-The wire format carries a `Proof` envelope with a `Mode` tag
-(`Signature` for the built-in signing baseline; `External` for a
-privacy-preserving runtime). See [Proofs and external
-runtimes](../integration/proofs.md) for the pattern.
 
 ## Code path
 
@@ -89,13 +78,13 @@ let (amount, blinding) = envelope.open(&bob_ivk, &on_ledger_commit.0)?;
 assert_eq!(Amount::commit(amount, &blinding), on_ledger_commit);
 ```
 
-## What L1 protects
+## What L1 would protect
 
 - The value `amount` is hidden from any observer without `ivk`.
 - The opening `(value, blinding)` is bound to the on-ledger
   commitment without being recoverable from it.
 
-## What L1 does not protect
+## What L1 would not protect
 
 - The fact of a transfer between alice and bob is still public; a
   graph observer can count traffic between accounts.

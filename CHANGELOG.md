@@ -7,6 +7,242 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
+## v0.2.0
+
+Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
+`docs/viability-plan.md`. It supersedes the 0.1 line's v0.1.1 and
+v0.1.2 fixes: holds replace v0.1.2's check on a post (F26), and the
+authority rule closes F25.
+
+### Changed
+
+- **The kernel is v2 (D1, D2).** Amounts go through the `ValueModel`
+  seam; `Value(u64)` is the only model, with `Witness = ()`, `i128`
+  nets and `OverflowsBalance` emitted. `LedgerState` is point reads
+  and writes over its value model, with no oracle. Records are generic
+  over the model: `Account.owner` and `Journal.registrar` are
+  `Owner = [u8; 32]`, `Transfer` loses `signatures`, and `Entry` is
+  `{ account_id, direction, layer, amount, ledger, code }`.
+  `LedgerState::put_journal` goes: the host writes journals, and the
+  kernel only reads them (`MemLedger::put_journal` stays).
+- **Explicit encodings (D3).** Every record a host stores, logs, hashes
+  or signs has one `Codec` layout that leads with its version byte
+  (`codec::Record`): `Account`, `Transfer`, `Journal`, `EventResult`,
+  the `PendingStatus` and `Marker` bookkeeping rows, and `Authorized`;
+  the values nested in them (`Entry`, `BalancePair`, `Authority`)
+  carry none. What is hashed or signed is a domain tag, then the record
+  (`codec::Tagged`): the `signatures` payloads are now
+  `cipher-clerk/transfer` and `cipher-clerk/account` followed by the
+  versioned encoding, replacing `…/transfer/v2` and `…/account/v2`, and
+  a logged transfer and a logged account creation hash under
+  `cipher-clerk/input/transfer` and `…/input/account`.
+  `EventStatus` gains `ALL`, `code` and `from_code`, and encodes as its
+  `u32` number. `tests/encodings.rs` pins every layout and status
+  number.
+- **rkyv behind `transport` (D3, F17).** The rkyv derives on records,
+  ids, flags, statuses and keys need the new `transport` feature, off
+  by default; nothing hashed, signed or stored goes through rkyv. The
+  CLI stores `Codec` rows.
+- **Two balance layers (D3).** The Encumbrance layer goes: zero-sum per
+  layer meant nothing could move Settled funds into it, so it was a
+  parallel book that no consumer used. `Layer` is `Settled` or
+  `Pending` (byte 2 reserved), `Account.balances` holds two pairs, and
+  `NetKind` goes: `Net` is a flagged account's available balance.
+  `Account::available` reads it.
+- **Authority comes from the host, per event (D2).** `apply_batch`
+  takes `Authorized<Transfer<V>, V::Witness>` events and
+  `apply_account_creations` takes `Authorized<Account<V>>`; both return
+  `Vec<EventResult>`. Every entry needs its owner except a credit to a
+  credit-normal account, which closes F25; posting or voiding a
+  pending needs the owners its credit entries name; `IMPORTED` needs
+  the host marker (F15); creation needs the journal's registrar; every
+  event needs one owner of an account it touches.
+- **Holds (F26).** On a flagged account a pending entry on the
+  reducing side holds its amount, a pending credit counts once posted,
+  and the available balance stays non-negative, checked on creation,
+  post and void. v0.1.1 skipped the check on finalization, so a
+  reservation could fund a spend that never arrived; v0.1.2 checked a
+  post, which holds make unnecessary.
+- **The Pending layer is the two-phase lifecycle's:** only a `PENDING`
+  transfer writes it (`PendingLayerRequiresPendingFlag`); a void never
+  names a two-phase transfer and a reservation voids nothing
+  (`VoidMustNotBeTwoPhase`); an account holding reservations does not
+  close, and a reservation closes nothing
+  (`ClosingRequiresNoPendingBalance`). Before, the payer could close
+  its wallet under a live hold and strand the payee, and a mirror void
+  could mark a reservation voided while it stayed postable.
+- **Reservations expire.** A `PENDING` transfer carries a required,
+  nonzero `timeout` and expires at its kernel timestamp plus it; other
+  transfers carry none. Before expiry the payee posts or voids; at or
+  after it a post is refused (`PendingTransferExpired`) and the payer,
+  the payee or the host marker may void.
+- **`conventions::Holder`:** a user cannot open a debit-normal
+  account; `Account::open` takes a `Holder` and returns a `Result`, and
+  is the one convention-keeping constructor: `Account::asset` and
+  `Account::liability` go, and `Account::new` stays as the raw one.
+- **Statuses:** `InvalidOwner`, `Unauthorized`, `ImportedRequiresHost`,
+  `InvalidWitness` and `OverflowsBalance` (82) are new or back;
+  `InvalidSignature`, `SignatureCountMismatch`, `InvalidAmount`,
+  `RangeCheckFailed`, `BlindingMismatch`, `DuplicateEntryId`,
+  `EntryTransferIdMismatch` and `InvalidAuthKey` go, their numbers
+  reserved.
+- **`notes`:** `seal`, `seal_many` and `open` run their transparent
+  legs as kernel transfers under a caller-supplied `Authority`, on any
+  `LedgerState<Value = Value>`, and report a refusal as
+  `NotePoolError::Refused(status)`. `open` publishes the nullifier only
+  once the kernel accepts the transfer.
+- `MemLedger<V>` is the reference store; `TransferBatch<V>` holds
+  events. `merkle` is compiled only with `notes`.
+- **The CLI is a showcase of the transparent ledger and of payments
+  between spaces (D8).** A ledger directory is one space with its id,
+  journal, registrar and operator; the CLI is its host, signing each
+  event for the owners who act (the rule's, or `--by`'s) and turning
+  the signatures into authorities through the `signatures` helper.
+  Accounts open through `Account::open` with their holder (`account
+  open`, `--operator`, `--owner-of`, `--refuse-pushes`); `pending`
+  takes a timeout, `post` and `void` act as the payee by default, and
+  `reverse` voids a settled transfer with its mirror; `check` answers
+  the predicates. Between spaces, `pay` and `receive --from` run
+  `payment::send` and `receive` with the message in a file, `anchor`
+  records a window's stand-in root and pseudo-account rows, `window`
+  states a space's net and `reconcile` checks two statements.
+  Exchanges go through the operator's `fx_position-*` accounts. Only
+  `pay` and `receive` move a pseudo-account, and they sign as the agent
+  does: the operator acting only for the accounts the payment moves.
+  `pay` refuses a payer the operator owns, such as a vault. The CLI
+  books no suspense, so a payment B refuses leaves the windows apart.
+  `account create` is now `account open`, and `inspect accounts` is
+  `accounts`. A space saves each file whole, the external-id set before
+  the balances, and a payment saves before its message is written.
+  0.1 ledger directories no longer load.
+  `cli/tests/showcase.rs` runs it, and `examples/demo.sh` end to end.
+- **Gone from the CLI:** `account ivk-pk`, `clerk-pubkey`, `audit
+  export`, `fmd clue-key` / `detection-key` and `stealth address`,
+  which nothing consumes since the voucher and scan commands went; and
+  `shielded seal` / `open` / `list`. Those ran, but the pool they kept
+  was not the pool `notes` builds: a reload dropped spent notes'
+  commitments, and with them the anchor history and the duplicate
+  check. One process held every key and every note's opening, so the
+  showcase hid nothing (F18) for a module that is postponed and not
+  for value (D7). The CLI now enables only `helpers`, `signatures` and
+  `settlement`.
+
+### Added
+
+- **Payments between spaces (D5):** `payment::Payment
+  { from_space, to_space, sequence, currency, amount, recipient }`, a
+  versioned message tagged `cipher-clerk/payment`; `payment::send`
+  builds space A's transfer (payer → `outgoing_to(B)`) beside the
+  message, and `payment::receive` space B's (`incoming_from(A)` →
+  recipient), refusing a payment whose `from_space` is not the sender
+  the transport authenticated, or for another space. Neither half takes
+  a pseudo-account as payer or recipient (`PseudoAccountAsParty`), and
+  B credits only a recipient that takes a push
+  (`RecipientRefusesPushes`): both halves run under the operator's
+  authority, which owns every pseudo-account. Both carry
+  `Payment::external_id`, a hash of the spaces and the sequence, so the
+  external-id set credits each sequence once. `ids::SpaceId`.
+- **Settlement windows (D5):** `settlement::window(space, anchor_i,
+  anchor_j, reads)` derives what a space owes a peer over two anchors
+  from its pseudo-account rows at each (`Reads { at_i, at_j }`),
+  summed over its journals, taking only the space and the anchors from
+  the host and refusing rows that disagree. An account the host proved
+  absent at `anchor_i` (`at_i: None`) counts from zero, so a pair
+  created inside a window nets in it, and a lone half counts without
+  its twin. Its public output is `NetFlow { from_space, to_space,
+  currency, anchor_i, anchor_j, net: i128 }`, version 1, tagged
+  `cipher-clerk/net-flow`. `Anchor { window, root }`.
+  `settlement::reconcile(a, b)` pairs two spaces' statements: the
+  spaces pair, the currency and windows agree, the nets cancel.
+- **Predicates (D6):** `predicates::{balance_at_least,
+  balance_at_most, balance_within}`, pure functions of an account row
+  over `Account::available`, the Settled net less the holds against
+  it.
+- **`conventions::PseudoAccount`:** the pseudo-accounts `outgoing_to`
+  and `incoming_from` a peer in a currency, in a journal (codes
+  `OUTGOING` = 500 and `INCOMING` = 501, the peer in `user_data`, the
+  id derived from flow, journal, peer and currency, so every journal
+  can hold a pair), owned by the space's operator; `PseudoAccount::of` reads a
+  row back and refuses a decoy. `conventions::client_external_id` gives
+  client idempotency keys a namespace apart from payments'.
+- **`AccountFlags::CREDITS_NEED_OWNER`** (bit 3): every credit to the
+  account needs its owner, so it takes no unsolicited push. `needs_owner`
+  takes the account row to honour it. Pseudo-accounts carry it, so a
+  user cannot credit `outgoing_to` outside a payment and wedge the
+  pair's window; a payment's sending half needs the operator too.
+- **`Authority::limited_to`:** an optional account set, so an
+  authority acts for an account only when it holds the owner and names
+  the account; narrowing never widens, and account creation under a
+  narrowed registrar names the new account. `Authority` and
+  `Authorized` encode, for the host's log of inputs.
+- **`signatures`** (feature): `Signed<T>` turns Schnorr signatures over
+  a domain-tagged canonical payload into an `Authority`, refusing the
+  identity key (F13). The kernel never calls it.
+- **`docs/confidential-value.md`:** the Zether-style `ValueModel`
+  instance on paper, postponed with its requirements.
+- **The VOS fit check (`fit/`),** its own workspace, run with
+  `cargo test --manifest-path fit/Cargo.toml`. It depends only on the
+  PVM interpreter and linker VOS master pins, and builds a guest for
+  `riscv64em-vos` with VOS's guest toolchain. Host and PVM agree byte
+  for byte on every status and row; every key the kernel touches is a
+  point key its event names; the kernel links no hash and no curve
+  arithmetic; its heap per event peaks near 5 KB against a handler's
+  64 KiB; and fuzzing under `panic = "abort"`, natively and on the
+  PVM, finds no panic. The book's "Running inside VOS" has the
+  numbers and what each check does not show.
+- **The book's "Running inside VOS":** the host's job (ingress into an
+  `Authority`, committed maps as `LedgerState`, the window statement
+  as an attestable method over witnessed rows, anchors) and the rules
+  the Clerk and JAM agents enforce.
+
+### Removed
+
+- **The oracle-opened Pedersen model (D1):** `Oracle`, `Reveal`,
+  `Opening`, `MemOracle`, `apply_batch_with_openings`,
+  `precompute_negativity_openings`, `kernel::verify`, `CreateAccount`,
+  `Transfer::signing_payload`, `Account::signing_payload`, `EntryId`,
+  the unused `Error` and the `shadow` feature. `crypto::Amount` stays
+  for the note pool.
+- **`voucher`** (feature removed), with `fmd::voucher`
+  (`FlaggedShieldedVoucher`) and `FullViewingKey::scan_voucher`. A
+  voucher named no recipient and no sequence (F4, F6, F10); cross-space
+  payments return as D5's `Payment` message. The CLI loses
+  `cross send` / `cross receive`, `shielded send` / `shielded receive`,
+  `audit scan`, `fmd flag` / `fmd prefilter` and `inspect voucher`;
+  the `audit_handoff` and `cross_clerk_payment` examples and the
+  v0.1 VOS integration and privacy-flow pages go with them.
+  `settlement` no longer depends on it, and so no longer enables
+  `viewing-keys`.
+- **`disclosure`** (feature removed). Its statements compared values
+  the prover supplied and read no ledger state (F5), and its signed
+  claims are a credential format that belongs to VOS's attestation
+  primitive; D6 brings back plain predicates over account rows. The
+  CLI loses `prove` and `verify`.
+- **`SettlementClaim`**, with its signing payload
+  (`cipher-clerk/settlement/v2`), `SettlementError`,
+  `reconcile_multi_peer` and `AggregatedNetFlow`, in favour of the
+  window statement: a claim was a number its clerk chose (F5), with no
+  sequence (F10). `settlement` leaves the not-for-value list. The CLI
+  loses `settle file`, `settle verify` and `settle reconcile`, which
+  D8 replaces with a settled window.
+- **`settlement::proof`.** It only opened the claim's own commitment
+  (F5).
+- **Roots and witnesses (D4):** `state_root`, the depth-128
+  `SparseMerkleTree` and `BatchProof` in `merkle`, `succinct`,
+  `snapshot` (`VecLedger`, `OpeningsOracle`, `TransitionWitness`),
+  `kernel::proof`, `refine` (`apply_batch_refine`, `StateDelta`),
+  `SnapshotLedger`, `LedgerState::root`, `MerklePath` and
+  `Oracle::merkle_path`. The host owns roots, proofs and witnessed
+  reads; the kernel keeps point reads and writes. `merkle` keeps the
+  note pool's flat tree. `MemLedger` drops its SMTs and
+  `rebuild_smt_indexes`, and the CLI loses `inspect state-root`.
+- **`proof`**, the `Proof { mode, bytes }` envelope with its
+  `Mode::Signature` baseline: a second signature by the issuer's own
+  key (F11). Proofs that leave a space are the host's (VOS attestable
+  methods). `ShieldedTransfer.proof` is now plain bytes, and
+  `Error::InvalidStateProof` goes with the roots it checked. The book
+  loses the proof-envelope pages.
+
 ## v0.1.2
 
 ### Soundness fixes — kernel

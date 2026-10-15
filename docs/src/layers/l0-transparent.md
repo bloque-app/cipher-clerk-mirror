@@ -6,74 +6,88 @@ data types every higher layer is built on.
 ## What L0 hides
 
 Nothing. Account identifiers, transfer entries, and balances are
-all public — anyone reading the `LedgerState` can reconstruct who
-paid whom, when, and how much.
+all plain: anyone who reads the `LedgerState` (under VOS, the space's
+operators) can reconstruct who paid whom, when, and how much.
 
-What L0 protects is **integrity**: every state transition is signed
-and verified, every double-entry sums to zero per `(ledger, layer)`,
-the registrar gates account creation, and the kernel reports a
-typed `EventResult` for every transfer.
+What L0 protects is **integrity**: every state transition is
+authorized by the owners it touches, every double-entry sums to zero
+per `(ledger, layer)`, the registrar gates account creation, and the
+kernel reports a typed `EventResult` for every transfer.
 
 ## The data model
 
-Three primary record types in `cipher_clerk::types`:
+Three primary record types in `cipher_clerk::types`, generic over the
+value model (`Value` for plain amounts):
 
 **`Journal`** — the unit of accounting scope. One journal holds one
 set of accounts and one registrar. Journals do not transact with
-each other directly; cross-journal flows go through cross-clerk
-vouchers (covered later).
+each other directly.
 
-**`Account`** — identity (`AccountId`), authority (`AuthKey`),
-accounting metadata (`ledger`, `code`, `normal_balance`),
-kernel-honored flags (`AccountFlags`), and a running `BalancePair`
-per balance `Layer`.
+**`Account`** — identity (`AccountId`), its `owner`, accounting
+metadata (`ledger`, `code`, `normal_balance`), kernel-honored flags
+(`AccountFlags`), and a running `BalancePair` per balance `Layer`.
 
 **`Transfer`** — the kernel's unit of work. Carries two or more
-`Entry`s, each pointing at one account on one `(direction, layer)`.
-Plus signatures, `external_id` for idempotency, an optional
-`correlation_id` for chaining, and `TransferFlags` controlling
-kernel behavior.
+`Entry`s, each pointing at one account on one `(direction, layer)`,
+plus `external_id` for idempotency, an optional `correlation_id` for
+chaining, and `TransferFlags` controlling kernel behavior. Its
+authority travels beside it, as `Authorized<Transfer<V>>`.
 
-## The three balance layers
+## Who must agree
 
-Every account holds three independent `BalancePair`s, one per
-`Layer`:
+Every entry needs its account owner's authority, except a credit to
+a credit-normal account, a push payment its owner need not accept.
+So issuance needs the bank, a payment between wallets needs only the
+payer, and a withdrawal needs the user and the bank. The host builds
+an `Authority` per event; the kernel never checks a signature.
 
-- **Settled** — finalized, spendable balance. The default.
-- **Pending** — reserved for a two-phase transfer; not spendable
-  until `POST_PENDING_TRANSFER` lands.
-- **Encumbrance** — collateral or hold; reserved by application
-  logic, never auto-released.
+## The two balance layers
 
-The kernel enforces zero-sum per `(ledger, layer)` independently.
-A two-phase transfer on `Pending` does not have to balance against
-the `Settled` layer.
+Every account holds two independent `BalancePair`s, one per `Layer`:
+
+- **Settled** — finalized balance. The default.
+- **Pending** — reservations of two-phase transfers, until posted or
+  voided. Only a `PENDING` transfer writes it.
+
+The kernel enforces zero-sum per `(ledger, layer)` independently. On
+an account flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, a reservation on
+its reducing side **holds** its amount: what the account can spend is
+its Settled net less those holds, and that never falls below zero.
+Collateral is an account of its own, or a reservation; a parallel
+book is another `ledger`.
 
 ## A two-phase example
 
 ```rust,ignore
-// Reserve $100 of alice's settled balance under Pending.
+// Alice reserves $100 for a merchant: a debit of her wallet and a
+// credit of the merchant's, both on Pending, under Alice's authority.
 let reserve = Transfer::builder(journal)
-    .debit(&alice, Layer::Settled, amt)
-    .credit(&alice, Layer::Pending, amt)
-    .with_flags(TransferFlags::PENDING)
-    .signed_with(&[(&alice, &alice_secret)]);
+    .debit(&alice_wallet, Layer::Pending, Value(100))
+    .credit(&merchant, Layer::Pending, Value(100))
+    .flags(TransferFlags::PENDING)
+    .timeout(ONE_DAY) // in the units of the host's timestamps
+    .build();
+let reserve_id = reserve.id;
+cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(reserve, Authority::of([alice]))], ts);
 
 // ... time passes ...
 
-// Promote: cancel the reservation, apply the originally-intended
-// debit/credit on Settled.
-let promote = Transfer::builder(journal)
-    .pending_id(reserve.id)
-    .with_flags(TransferFlags::POST_PENDING_TRANSFER)
-    .signed_with(&[]); // entries auto-derived
+// The merchant captures it: the reservation moves to Settled. Posting
+// or voiding needs the payee, so the payer cannot claw it back.
+let post = Transfer::builder(journal)
+    .finalizing(reserve_id)
+    .flags(TransferFlags::POST_PENDING_TRANSFER)
+    .build(); // no entries: the kernel derives them
+cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(post, Authority::of([merchant_owner]))], ts2);
 
-// OR void: cancel without applying.
-let void = Transfer::builder(journal)
-    .pending_id(reserve.id)
-    .with_flags(TransferFlags::VOID_PENDING_TRANSFER)
-    .signed_with(&[]);
+// OR the merchant releases it without settling:
+// .flags(TransferFlags::VOID_PENDING_TRANSFER)
 ```
+
+A reservation expires at its timestamp plus its timeout. After that it
+can no longer be posted, and Alice, the merchant or the host may void
+it, so a payee who never finalizes cannot hold the payer's funds for
+ever.
 
 Two-phase is built into the kernel; no need to compose it from
 primitives.
@@ -85,12 +99,23 @@ transfers in one batch is atomic: if any one fails, the kernel
 rolls back the whole chain and reports each event with
 `EventStatus::LinkedEventFailed`.
 
+## Between spaces
+
+A space pays another through its pseudo-accounts: the payer's
+transfer credits `outgoing_to(B)` beside a `Payment` message, and B
+credits the recipient from `incoming_from(A)` on receipt, once per
+sequence. Each space's window statement (`settlement::window`) nets
+what it owes the peer between two anchors, and the JAM agent's
+`settlement::reconcile` pairs the two statements. The CLI's
+[payments between spaces](../cli/spaces.md) runs it end to end, and
+[Running inside VOS](../integration/vos.md) says what the host does
+around it.
+
 ## What's next
 
 L0 is a complete double-entry ledger with integrity guarantees, but
-everyone sees everything. The next layer hides amount values
-without changing this data model — balances are still a
-`BalancePair`, but the inner `Amount` is a Pedersen commitment
-instead of a plaintext integer.
+everyone sees everything. Hiding amounts from the operator needs a
+confidential value model behind the same seam; it is written up and
+postponed.
 
 → [L1: Hidden amounts](l1-amounts.md)

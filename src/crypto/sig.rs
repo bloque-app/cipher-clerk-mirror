@@ -3,14 +3,17 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar as DalekScalar;
 use curve25519_dalek::traits::IsIdentity;
-use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::crypto::hash::blake2b_512;
 
 /// An authorization key. Used to verify that a transfer was approved
 /// by the holder of the matching secret. 32 bytes on the wire.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct AuthKey(pub [u8; 32]);
 
@@ -24,10 +27,21 @@ impl AuthKey {
     }
 }
 
-/// A 64-byte signature authorizing a transfer. The kernel checks one
-/// of these per debited account on every transfer.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+/// A public key owns accounts by its bytes when used standalone.
+impl From<AuthKey> for crate::ids::Owner {
+    fn from(key: AuthKey) -> Self {
+        key.0
+    }
+}
+
+/// A 64-byte Schnorr signature. The kernel checks none; the
+/// `signatures` helper turns verified ones into an authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 pub struct Signature {
     pub r: [u8; 32],
     pub s: [u8; 32],
