@@ -355,6 +355,19 @@ fn two_spaces_pay_and_settle_their_windows() {
         );
     }
 
+    // A pays only from a client's account: the operator's authority the
+    // payment carries would cover the vault.
+    let vault = [
+        "pay",
+        "vault-USD",
+        "--to",
+        &space_b,
+        "--recipient",
+        &bob,
+        "7",
+    ];
+    assert!(a.refused(&vault).contains("operator's"));
+
     // B credits neither its own pseudo-accounts nor an account that
     // refuses pushes.
     let own = b.line(&[

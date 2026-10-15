@@ -27,7 +27,8 @@ const ANCHOR_ROOT_DOMAIN: &[u8] = b"cipherclerk/anchor-root";
 
 /// Space A's half: debit the payer into `outgoing_to(peer)`, signed
 /// by the payer and the operator and acting only for those two
-/// accounts. Returns the message's hex, which the caller writes once
+/// accounts. The payer is a client's account, never one the operator
+/// owns. Returns the message's hex, which the caller writes once
 /// the space is saved, so a message never leaves before its debit is on
 /// disk.
 pub fn pay(
@@ -39,6 +40,11 @@ pub fn pay(
 ) -> Result<String> {
     let space = state.space()?;
     let payer_row = state.user_account(payer)?;
+    // The payment carries the operator's authority, which would cover
+    // any account the operator owns.
+    if payer_row.owner == space.operator {
+        bail!("`{payer}` is the operator's: a payment is paid from a client's own account");
+    }
     let pseudo = PseudoAccount::outgoing_to(space.journal, peer, payer_row.ledger);
     let sequence = state.sequences.get(&peer).copied().unwrap_or(0) + 1;
     let send = |outgoing: &Account<Value>| {

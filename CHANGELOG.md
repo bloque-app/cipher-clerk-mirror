@@ -109,6 +109,8 @@ authority rule closes F25.
   Exchanges go through the operator's `fx_position-*` accounts. Only
   `pay` and `receive` move a pseudo-account, and they sign as the agent
   does: the operator acting only for the accounts the payment moves.
+  `pay` refuses a payer the operator owns, such as a vault. The CLI
+  books no suspense, so a payment B refuses leaves the windows apart.
   `account create` is now `account open`, and `inspect accounts` is
   `accounts`. A space saves each file whole, the external-id set before
   the balances, and a payment saves before its message is written.

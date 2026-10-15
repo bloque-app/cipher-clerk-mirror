@@ -43,6 +43,16 @@ cipherclerk -p ./b receive pay-1.hex --from "$SA"
   `NotFromSender`, one naming one of B's pseudo-accounts as recipient
   as `PseudoAccountAsParty`, and one for an account that refuses pushes
   as `RecipientRefusesPushes`.
+- **The CLI books no suspense.** A payment B refuses because of its
+  recipient (one of B's pseudo-accounts, an account that refuses
+  pushes, another currency, a closed account, or one that does not
+  exist) stays debited in A and uncredited in B, so the two spaces'
+  windows stay apart from then on. A VOS agent books it into a
+  suspense account and pays it back
+  ([Running inside VOS](../integration/vos.md)).
+- `pay` takes only a client's account as payer: it adds the operator's
+  authority, so it refuses an account the operator owns, such as a
+  vault.
 - Saving writes each file whole and renames it into place, the
   external-id set before the balances, so after a crash a payment B
   credited is never credited again.
