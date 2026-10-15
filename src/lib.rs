@@ -106,6 +106,9 @@ pub mod types;
 #[cfg(feature = "helpers")]
 pub mod helpers;
 
+#[cfg(test)]
+mod kernel_v2;
+
 // === Roadmap modules ===
 // Skeletons with documented signatures; bodies land in subsequent releases.
 // Visible only with the matching feature so default builds stay clean.
