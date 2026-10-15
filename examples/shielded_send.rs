@@ -204,7 +204,7 @@ fn main() {
         800_000,
     )
     .expect("open succeeds");
-    assert!(pool.is_spent(&note.nullifier(&bob_spend)));
+    assert!(pool.is_spent(&note.nullifier(&bob_spend).expect("canonical blinding")));
     println!(
         "Bob opened the note. Nullifier published: {}",
         hex_short(&stx.spent[0].0),

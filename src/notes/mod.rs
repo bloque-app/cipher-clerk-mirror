@@ -9,8 +9,9 @@
 //! - [`Note::commitment`] — domain-separated Pedersen commit over
 //!   `(asset_tag, value, owner, rho)` with `blinding`.
 //! - [`Note::nullifier`] — blake2b-derived deterministic tag from
-//!   `(spend_key, rho)`. Unlinkable to the commitment without the
-//!   spend key, but unique per note so double-spends are detectable.
+//!   the spend key and the note's commitment. Unlinkable to the
+//!   commitment without the spend key; notes that differ in any field
+//!   get distinct nullifiers, whatever their `rho`.
 //! - [`NotePool`] — append-only Merkle tree of note commitments + a
 //!   nullifier set with O(log n) insert and double-spend detection.
 //!
@@ -62,7 +63,7 @@ use crate::viewing_keys::SpendKey;
 pub mod proof;
 
 const NOTE_COMMIT_DOMAIN: &[u8] = b"cipher-clerk/note-commit/v1";
-const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v1";
+const NULLIFIER_DOMAIN: &[u8] = b"cipher-clerk/nullifier/v2";
 
 /// An unspent note — the equivalent of a coin/bill in this model.
 ///
@@ -132,16 +133,22 @@ impl Note {
     }
 
     /// Compute the nullifier — a deterministic, unlinkable tag derived
-    /// from the spend key and `rho`. Publishing this consumes the
-    /// note.
-    pub fn nullifier(&self, spend_key: &SpendKey) -> Nullifier {
-        let bytes = blake2b_256(NULLIFIER_DOMAIN, &[&spend_key_bytes(spend_key), &self.rho]);
-        Nullifier(bytes)
+    /// from the spend key and the note's commitment. Publishing this
+    /// consumes the note.
+    ///
+    /// Deriving over the commitment rather than `rho` alone means two
+    /// notes that share a `rho` but differ in any other field cannot
+    /// share a nullifier, so a sender cannot pay twice with notes of
+    /// which only one is spendable. Two identical notes still share
+    /// one; [`proof::check`] refuses duplicate `rho` among a
+    /// transaction's outputs, and nothing yet refuses the same note
+    /// minted again by a later transaction.
+    ///
+    /// Returns `None` if the note has no commitment (non-canonical
+    /// blinding).
+    pub fn nullifier(&self, spend_key: &SpendKey) -> Option<Nullifier> {
+        Some(Nullifier::derive(spend_key, &self.commitment()?))
     }
-}
-
-fn spend_key_bytes(sk: &SpendKey) -> [u8; 32] {
-    sk.scalar.to_bytes()
 }
 
 /// Tag published to mark a note as spent. Unlinkable to the note's
@@ -149,6 +156,15 @@ fn spend_key_bytes(sk: &SpendKey) -> [u8; 32] {
 /// can detect double-spend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Nullifier(pub [u8; 32]);
+
+impl Nullifier {
+    fn derive(spend_key: &SpendKey, commitment: &Amount) -> Self {
+        Self(blake2b_256(
+            NULLIFIER_DOMAIN,
+            &[&spend_key.scalar.to_bytes(), &commitment.0],
+        ))
+    }
+}
 
 /// A note-pool transfer: spend some notes, create some notes, all
 /// proven balanced and authorized in a single zk proof.
@@ -445,7 +461,7 @@ pub fn open(
     if spend_key.public() != note.owner {
         return Err(NotePoolError::InvalidProof);
     }
-    let nf = note.nullifier(spend_key);
+    let nf = Nullifier::derive(spend_key, &commitment);
     pool.spend(nf)?;
 
     let amt = oracle.commit(note.value);
@@ -572,8 +588,8 @@ mod tests {
             blinding,
             rho,
         };
-        let n1 = note.nullifier(&spend);
-        let n2 = note.nullifier(&spend);
+        let n1 = note.nullifier(&spend).unwrap();
+        let n2 = note.nullifier(&spend).unwrap();
         assert_eq!(n1, n2);
     }
 
@@ -590,9 +606,56 @@ mod tests {
             blinding,
             rho,
         };
-        let n1 = make([1u8; 32]).nullifier(&spend);
-        let n2 = make([2u8; 32]).nullifier(&spend);
+        let n1 = make([1u8; 32]).nullifier(&spend).unwrap();
+        let n2 = make([2u8; 32]).nullifier(&spend).unwrap();
         assert_ne!(n1, n2);
+    }
+
+    #[test]
+    fn notes_sharing_rho_have_distinct_nullifiers() {
+        let owner = Keypair::generate();
+        let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
+        let rho = random_rho();
+        let make = |value| Note {
+            asset_tag: 840,
+            value,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho,
+        };
+        assert_ne!(
+            make(100).nullifier(&spend).unwrap(),
+            make(100).nullifier(&spend).unwrap()
+        );
+        assert_ne!(
+            make(100).nullifier(&spend).unwrap(),
+            make(5).nullifier(&spend).unwrap()
+        );
+    }
+
+    /// Records a known gap: nothing refuses a note identical to one an
+    /// earlier transaction minted. Both copies enter the pool and share
+    /// one nullifier, so spending one burns the other.
+    #[test]
+    fn faerie_gold_across_transactions_remains_open() {
+        let mut pool = NotePool::new();
+        let owner = Keypair::generate();
+        let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
+        let note = Note {
+            asset_tag: 840,
+            value: 100,
+            owner: owner.public,
+            blinding: random_blinding(),
+            rho: random_rho(),
+        };
+        let first = note.clone();
+        let again = note;
+        pool.insert_commitment(first.commitment().unwrap());
+        pool.insert_commitment(again.commitment().unwrap());
+        assert_eq!(pool.commitments.len(), 2);
+
+        pool.spend(first.nullifier(&spend).unwrap()).unwrap();
+        assert!(pool.is_spent(&again.nullifier(&spend).unwrap()));
     }
 
     #[test]
@@ -608,7 +671,7 @@ mod tests {
             rho: random_rho(),
         };
         pool.insert_commitment(note.commitment().unwrap());
-        let nf = note.nullifier(&spend);
+        let nf = note.nullifier(&spend).unwrap();
         assert!(!pool.is_spent(&nf));
         pool.spend(nf).unwrap();
         assert!(pool.is_spent(&nf));

@@ -18,7 +18,7 @@
 //!
 //! ## Check
 //!
-//! [`check`] enforces four rules a real shielded-spend circuit needs:
+//! [`check`] enforces five rules a real shielded-spend circuit needs:
 //!
 //! 1. **Owner binding**: each spent input's `spend_key.public()` is
 //!    the note's `owner`, so knowing a note's plaintext (as its sender
@@ -27,7 +27,10 @@
 //!    `note.nullifier(spend_key) == spent_nullifiers[i]`.
 //! 3. **Commitment binding**: each created output's
 //!    `note.commitment() == created_commitments[i]`.
-//! 4. **Per-asset value balance**: `Σ input values == Σ output values`
+//! 4. **Distinct output `rho`**: no two created outputs share a `rho`,
+//!    so a transaction cannot mint two copies of one note that share a
+//!    nullifier (Faerie Gold).
+//! 5. **Per-asset value balance**: `Σ input values == Σ output values`
 //!    for every `asset_tag`.
 //!
 //! What `check` does *not* enforce:
@@ -36,6 +39,9 @@
 //!   the cleartext key and `check` runs the derivations. One key signs,
 //!   derives nullifiers and seeds the viewing keys, so proving cannot
 //!   be delegated without spend authority.
+//! - **`rho` freshness across transactions**: a later transaction may
+//!   mint a note identical to an earlier one; both share a nullifier
+//!   and only one can be spent.
 //!
 //! ## Anchor membership
 //!
@@ -107,16 +113,16 @@ pub fn check(public: &Public, secret: &Secret) {
             "spend key does not own spent_inputs[{}]",
             i
         );
-        let derived = input.note.nullifier(&input.spend_key);
+        let commit = input
+            .note
+            .commitment()
+            .expect("spent note has canonical blinding");
+        let derived = Nullifier::derive(&input.spend_key, &commit);
         assert_eq!(
             derived, public.spent_nullifiers[i],
             "nullifier mismatch at index {}",
             i
         );
-        let commit = input
-            .note
-            .commitment()
-            .expect("spent note has canonical blinding");
         let leaf = leaf_hash(&commit.0);
         assert!(
             input.anchor_witness.verify(&leaf, &public.anchor),
@@ -126,6 +132,13 @@ pub fn check(public: &Public, secret: &Secret) {
     }
 
     for (i, output) in secret.created_outputs.iter().enumerate() {
+        assert!(
+            secret.created_outputs[..i]
+                .iter()
+                .all(|earlier| earlier.note.rho != output.note.rho),
+            "created_outputs[{}] repeats an earlier output's rho",
+            i
+        );
         let derived = output
             .note
             .commitment()
@@ -226,8 +239,8 @@ mod tests {
         let w2 = crate::merkle::prove_inclusion(&leaves, 1).unwrap();
         let anchor = pool.anchor();
 
-        let nf1 = in1.nullifier(&sk1);
-        let nf2 = in2.nullifier(&sk2);
+        let nf1 = in1.nullifier(&sk1).unwrap();
+        let nf2 = in2.nullifier(&sk2).unwrap();
         let c1 = out1.commitment().unwrap();
 
         (
@@ -301,8 +314,28 @@ mod tests {
         // derivation rule; the owner rule refuses it.
         let (mut p, mut s) = balanced_sample();
         let sender = SpendKey::generate();
-        p.spent_nullifiers[0] = s.spent_inputs[0].note.nullifier(&sender);
+        p.spent_nullifiers[0] = s.spent_inputs[0].note.nullifier(&sender).unwrap();
         s.spent_inputs[0].spend_key = sender;
+        check(&p, &s);
+    }
+
+    #[test]
+    #[should_panic(expected = "created_outputs[1] repeats an earlier output's rho")]
+    fn check_refuses_faerie_gold_within_a_transaction() {
+        // Two outputs to one owner under one `rho`: the recipient would
+        // count both, yet with a rho-keyed nullifier only one could be
+        // spent.
+        let (mut p, mut s) = balanced_sample();
+        let owner = s.spent_inputs[0].spend_key.clone();
+        let first = note(1, 50, &owner);
+        let mut second = note(1, 50, &owner);
+        second.rho = first.rho;
+        p.created_commitments =
+            alloc::vec![first.commitment().unwrap(), second.commitment().unwrap()];
+        s.created_outputs = alloc::vec![
+            CreatedOutput { note: first },
+            CreatedOutput { note: second },
+        ];
         check(&p, &s);
     }
 
@@ -357,7 +390,10 @@ mod tests {
         let w_eur = crate::merkle::prove_inclusion(&leaves, 1).unwrap();
 
         let public = Public {
-            spent_nullifiers: alloc::vec![in_usd.nullifier(&sk1), in_eur.nullifier(&sk2),],
+            spent_nullifiers: alloc::vec![
+                in_usd.nullifier(&sk1).unwrap(),
+                in_eur.nullifier(&sk2).unwrap(),
+            ],
             created_commitments: alloc::vec![
                 out_usd.commitment().unwrap(),
                 out_eur.commitment().unwrap(),

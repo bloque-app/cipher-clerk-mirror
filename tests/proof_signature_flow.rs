@@ -149,7 +149,7 @@ fn notes_proof_signature_round_trip() {
     let witness = prove_inclusion(&leaves, 0).unwrap();
 
     let public = np::Public {
-        spent_nullifiers: vec![input.nullifier(&sk)],
+        spent_nullifiers: vec![input.nullifier(&sk).unwrap()],
         created_commitments: vec![output.commitment().unwrap()],
         anchor: pool.anchor(),
     };

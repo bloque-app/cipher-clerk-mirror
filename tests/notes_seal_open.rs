@@ -129,7 +129,7 @@ fn seal_open_round_trip_with_double_spend_protection() {
     )
     .expect("open succeeds");
     assert_eq!(stx.spent.len(), 1);
-    assert!(pool.is_spent(&note.nullifier(&bob_spend)));
+    assert!(pool.is_spent(&note.nullifier(&bob_spend).unwrap()));
 
     // ----- double-spend protection -----
     let again = open(

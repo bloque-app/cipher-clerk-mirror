@@ -37,15 +37,19 @@ A `Note` carries:
 
 - `asset_tag: u32` — the ledger / currency.
 - `value: u64` — the amount (private, never persisted).
-- `owner: AuthKey` — who can spend it (the recipient's `ivk_pk`).
+- `owner: AuthKey` — the public key of the only spend key that can
+  spend it.
 - `note_blinding: Blinding` — the Pedersen blinding for the
   commitment.
 - `rho: [u8; 32]` — uniqueness nonce; differentiates two notes
-  with identical asset/value/owner.
+  with identical asset/value/owner. A spend refuses two outputs with
+  the same `rho`.
 
 The commitment `C = Pedersen(asset, value, owner, blinding, rho)`
-gets inserted into the pool. The nullifier `N = blake2b(rho,
-spend_key)` gets published on spend.
+gets inserted into the pool. The nullifier `N = blake2b(spend_key,
+C)` gets published on spend, so notes that differ in any field have
+different nullifiers. Nothing yet refuses a later transaction minting
+a note identical to an earlier one; the two would share a nullifier.
 
 ## NotePool with anchor history
 
