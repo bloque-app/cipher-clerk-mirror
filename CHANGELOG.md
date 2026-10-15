@@ -7,7 +7,72 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
-## Unreleased — v0.1.x track
+## v0.1.1
+
+### Soundness fixes — the design and implementation review of 2026-10-15
+
+The review found critical flaws this repository's self-audit missed
+(F1–F3, F5). The self-audit's "no fundamental soundness flaws" and the
+v0.3 "could plausibly run against real money" are withdrawn; STATUS
+lists the modules that are not for value (`notes`, `fmd`, `stealth`,
+`voucher`, `settlement`, `disclosure`).
+
+- **F2 (kernel):** every entry's `ledger` and `code` must equal its
+  account's, on transfers, voids and pending posts or voids; otherwise
+  `EntryLedgerMismatch`. A debtor could previously convert currencies
+  at 1:1 with only their own signature. An entry `transfer_id`
+  mismatch now reports `EntryTransferIdMismatch`.
+- **F13 (crypto):** the identity key is refused by `verify_signature`,
+  by account creation (`InvalidAuthKey`), and as a zero
+  `SecretKey` / `SpendKey`.
+- **F14 (crypto, notes):** `Blinding::to_dalek`, behind the kernel's
+  `verify_reveal` and `Amount::commit`, and `Note::commitment` run one
+  canonical-blinding check on the host and `pvm-precompile` builds; the
+  guest accepted blindings in `[ℓ, 2^255)` that the host refused.
+- **F12 (voucher):** `ShieldedVoucher::verify_with_envelope` and `scan`
+  require `amount_commit` to open to the sealed value.
+- **F1, interim (notes):** `notes::proof::check` requires each spent
+  note's owner to be the spend key's public key.
+- **F3, interim (notes):** nullifiers derive over the note commitment
+  (`cipher-clerk/nullifier/v2`); `notes::proof::check` refuses repeated
+  `rho` among a transaction's outputs; `NotePool` refuses a commitment
+  it already holds, so a later transaction cannot mint a copy that
+  shares a nullifier with an earlier note.
+- **F19 (kernel):** void mirrors compare `code`; account creation emits
+  `LedgerMustNotBeZero`; the never-emitted statuses and the never-read
+  `ISSUER` flag are removed.
+- **F20 (crypto):** Schnorr nonces are hedged,
+  `k = H(secret, entropy, msg)`.
+- **F22, F7 (viewing keys):** envelopes take caller-supplied associated
+  data; AEAD key and nonce derive under separate `…/v3` domains;
+  `FullViewingKey::from_bytes` and `IncomingViewingKey::from_bytes`
+  refuse zero keys; key types zeroize on drop, and derivations zeroize
+  the secret bytes they hash.
+
+Breaking changes, each required by its fix:
+
+- `EventStatus`: added `EntryTransferIdMismatch` (44) and
+  `InvalidAuthKey` (64); removed `AccountsMustBeDifferent` (5),
+  `PendingTransferNotPending` (22), `LayerMismatchWithPending` (42) and
+  `OverflowsBalance` (82), whose numbers stay reserved.
+- `AccountFlags::ISSUER` removed; bit 1 stays reserved.
+- `Note::nullifier` returns `Option<Nullifier>`.
+- `NotePool::insert_commitment` returns `Result<(), NotePoolError>`;
+  `NotePoolError` gains `DuplicateCommitment`.
+- `EncryptedEnvelope::seal` / `open`,
+  `EncryptedNoteEnvelope::seal_note` / `seal_note_to_address` /
+  `open_note` take an `aad: &[u8]` argument.
+- Wire: envelopes sealed under `cipher-clerk/envelope/v2` no longer
+  open; nullifiers change value (`…/nullifier/v2`).
+- Refusals that were accepts: mislabelled entries, identity auth keys,
+  zero secret, spend and viewing keys, ledger 0 at account creation,
+  non-canonical blinding openings in the guest, repeated output `rho`,
+  non-owner spends, and a note commitment already in the pool.
+
+Added: `AuthKey::is_identity`, `Voucher::envelope_aad`,
+`ShieldedVoucher::envelope_aad`, `ENVELOPE_KEY_DOMAIN`,
+`ENVELOPE_NONCE_DOMAIN`, `ZeroizeOnDrop` on every key type.
+
 
 ### Changed — `fmd::MAX_PRECISION` 14 → 24
 
