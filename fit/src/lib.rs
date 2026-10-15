@@ -7,11 +7,15 @@
 //! cargo test --manifest-path fit/Cargo.toml -- --nocapture
 //! ```
 //!
-//! The guest (`fit/guest`) builds with the toolchain VOS pins for its
-//! PVM guests, for the target VOS builds them for (`riscv64em-vos`:
-//! RV64EM, the `lp64e` ABI, abort on panic). [`script`] builds the
-//! scenario: every kind of event, each with the status it must end
-//! with; [`inputs`] the arbitrary ones.
+//! The guest (`fit/guest`) builds with the guest recipe of VOS's
+//! vos-core branch (`pvm/guest/`): the `riscv64em-vos` target, which
+//! master's actors build for too (RV64EM, the `lp64e` ABI, abort on
+//! panic), the standard-program linker script, and the guest toolchain
+//! it pins. `link_elf_spi` links it, and master's interpreter runs it.
+//! [`script`] builds the scenario: every kind of event, each with the
+//! status it must end with; [`inputs`] the arbitrary ones. A payment in
+//! the numbers is a two-entry transfer within one space, on the guest's
+//! own store.
 //!
 //! ## What each check proves, and what it does not
 //!
@@ -24,7 +28,9 @@
 //!   payments and arbitrary scripts.
 //!   - It proves the kernel and its encodings have no target-dependent
 //!     behaviour on those inputs, on the interpreter VOS's refine path
-//!     runs, and that a program built as VOS builds its own runs them.
+//!     runs, and that a program built by vos-core's guest recipe runs
+//!     them. Of the arbitrary inputs, only those that decode as scripts
+//!     reach the kernel; the test counts them.
 //!   - It does not prove it for every input; it runs the store inside
 //!     the guest, where VOS serves rows through host calls from its
 //!     committed maps; and it does not cover the recompiler, which the

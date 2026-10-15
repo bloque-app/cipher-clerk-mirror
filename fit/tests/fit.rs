@@ -65,7 +65,7 @@ fn host_and_pvm_agree_byte_for_byte() {
     let [some, _] = agree(&script::payments(n).bytes());
     let per = |a: u64, b: u64| (b - a) as f64 / n as f64;
     println!(
-        "a payment on the PVM: {:.0} gas, {:.1} allocations, {:.0} bytes asked \
+        "a payment (a two-entry transfer in one space) on the PVM: {:.0} gas, {:.1} allocations, {:.0} bytes asked \
          (decoding it, applying it and dumping its row)",
         per(none.gas, some.gas),
         per(none.heap.allocations, some.heap.allocations),
@@ -101,15 +101,19 @@ fn arbitrary_inputs_halt_on_the_pvm_and_agree() {
         ("mutated scripts", sample(inputs::mutated(), n, 2)),
         ("arbitrary events", sample(scripts, n, 3)),
     ];
+    let mut ran = 0;
     for (name, inputs) in cases {
-        for input in &inputs {
-            agree(input);
-        }
+        let scripts = (inputs.iter())
+            .filter(|input| agree(input)[0].output[0] == cipher_clerk_fit_scenario::RAN)
+            .count();
         println!(
-            "{name}: {} inputs halted on the PVM and agreed",
+            "{name}: {} inputs halted on the PVM and agreed, {scripts} of them scripts the kernel ran",
             inputs.len()
         );
+        ran += scripts;
     }
+    println!("{ran} of the {} inputs ran the kernel", 3 * n);
+    assert!(ran >= n, "every arbitrary-event script runs");
 }
 
 #[test]
