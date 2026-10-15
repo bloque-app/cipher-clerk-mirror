@@ -6,11 +6,9 @@ use alloc::vec::Vec;
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::codec::{Codec, take};
+use crate::error::EventStatus;
 use crate::ids::AccountId;
-use crate::types::{Direction, Layer};
-
-use super::error::EventStatus;
-use super::types::{Account, BalancePair, Entry};
+use crate::types::{Account, BalancePair, Direction, Entry, Layer};
 
 /// How a ledger represents amounts. The kernel touches amounts only
 /// through these methods:

@@ -1,36 +1,36 @@
 //! Common imports for users of cipher-clerk.
 //!
-//! ```rust,ignore
+//! ```
 //! use cipher_clerk::prelude::*;
 //! ```
 //!
-//! Brings in the value types, IDs, the `LedgerState` and `Oracle`
-//! traits, the `EventStatus` taxonomy, and (with `signing` feature)
-//! `Keypair` / `SecretKey`. Use `cipher_clerk::helpers::{MemLedger,
-//! MemOracle}` separately if you want the in-memory backends.
+//! Brings in the records, ids, the kernel's authority and value types,
+//! the `LedgerState` trait and the `EventStatus` taxonomy; with
+//! `signing`, `Keypair` and `SecretKey`; with `signatures`, `Signed`.
+//! The in-memory store is `cipher_clerk::helpers::MemLedger`.
 //!
-//! When roadmap features are enabled, this prelude also re-exports
-//! the most-used types from each module (gated behind their feature):
+//! With roadmap features, the most-used types of each module:
 //! - `viewing-keys`: `SpendKey`, `IncomingViewingKey`, `EncryptedEnvelope`.
 //! - `notes`: `Note`, `Nullifier`, `NotePool`.
 //! - `settlement`: `SettlementClaim`.
 
 pub use crate::batch::TransferBatch;
-pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Iso4217};
-pub use crate::crypto::{Amount, AuthKey, Blinding, Signature};
+pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Holder, Iso4217};
+pub use crate::crypto::{AuthKey, Signature};
 pub use crate::error::{EventResult, EventStatus};
-pub use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
-pub use crate::kernel::CreateAccount;
-pub use crate::state::{LedgerState, Oracle};
+pub use crate::ids::{AccountId, ExternalId, JournalId, Owner, TransferId, TxTemplateId};
+pub use crate::kernel::{Authority, Authorized, TransferEvent, Value, ValueModel};
+pub use crate::state::{LedgerState, PendingStatus};
 pub use crate::types::{
-    Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
+    Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer,
+    TransferBuilder, TransferFlags,
 };
 
 #[cfg(feature = "signing")]
 pub use crate::crypto::{Keypair, SecretKey};
 
-#[cfg(feature = "signing")]
-pub use crate::types::transfer::TransferBuilder;
+#[cfg(feature = "signatures")]
+pub use crate::signatures::{SignatureError, Signed};
 
 // ----- roadmap-module re-exports -----
 

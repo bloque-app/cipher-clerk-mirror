@@ -1,174 +1,119 @@
 //! Sanity tests for `TransferBatch` and `MemLedger::account_history`.
-//!
-//! Run with `cargo test --features helpers --test convenience_helpers`.
 
 #![cfg(feature = "helpers")]
 
-use cipher_clerk::helpers::{HistoryCursor, MemLedger, MemOracle};
+use cipher_clerk::helpers::{HistoryCursor, MemLedger};
 use cipher_clerk::prelude::*;
 
-fn setup() -> (MemLedger, MemOracle, JournalId, Account, Account, SecretKey) {
+const BANK: Owner = [0xB0; 32];
+const ALICE: Owner = [0xA1; 32];
+const REGISTRAR: Owner = [0xEE; 32];
+
+/// The bank's cash and Alice's wallet; paying from one to the other
+/// needs the bank.
+fn setup() -> (MemLedger, JournalId, Account<Value>, Account<Value>) {
     let mut ledger = MemLedger::new();
-    let mut oracle = MemOracle::new();
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, 1);
-
-    let alice_kp = Keypair::generate();
-    let bob_kp = Keypair::generate();
-    let alice = Account::asset(journal, alice_kp.public, 840, 100);
-    let bob = Account::liability(journal, bob_kp.public, 840, 200);
-
+    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
+    let cash = Account::asset(journal, BANK, 840u32, 100u16);
+    let wallet = Account::liability(journal, ALICE, 840u32, 200u16);
     let creates = cipher_clerk::apply_account_creations(
         &mut ledger,
-        &[
-            CreateAccount::signed(alice.clone(), &registrar.secret),
-            CreateAccount::signed(bob.clone(), &registrar.secret),
-        ],
-        &mut oracle,
+        &[cash.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([REGISTRAR]))),
         500_000,
     );
     for r in &creates {
         assert_eq!(r.status, EventStatus::Created);
     }
-
-    (ledger, oracle, journal, alice, bob, alice_kp.secret)
+    (ledger, journal, cash, wallet)
 }
 
-fn make_transfer(
+fn pay(
     journal: JournalId,
-    alice: &Account,
-    bob: &Account,
-    oracle: &mut MemOracle,
-    alice_secret: &SecretKey,
+    cash: &Account<Value>,
+    wallet: &Account<Value>,
     value: u64,
-) -> Transfer {
-    let amt = oracle.commit(value);
-    Transfer::builder(journal)
-        .debit(alice, Layer::Settled, amt)
-        .credit(bob, Layer::Settled, amt)
-        .signed_with(&[(alice, alice_secret)])
+) -> TransferEvent<Value> {
+    let t = Transfer::builder(journal)
+        .debit(cash, Layer::Settled, Value(value))
+        .credit(wallet, Layer::Settled, Value(value))
+        .build();
+    Authorized::new(t, Authority::of([BANK]))
 }
 
 #[test]
 fn transfer_batch_applies_multiple_transfers_in_one_call() {
-    let (mut ledger, mut oracle, journal, alice, bob, alice_secret) = setup();
-
+    let (mut ledger, journal, cash, wallet) = setup();
     let mut batch = TransferBatch::new();
     for value in [10u64, 20, 30] {
-        let t = make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, value);
-        batch = batch.push(t);
+        batch = batch.push(pay(journal, &cash, &wallet, value));
     }
     assert_eq!(batch.len(), 3);
-
-    let results = batch.apply(&mut ledger, &mut oracle, 1_000_000);
+    let results = batch.apply(&mut ledger, 1_000_000);
     assert_eq!(results.len(), 3);
     for r in &results {
         assert_eq!(r.status, EventStatus::Created);
     }
     assert_eq!(ledger.transfers.len(), 3);
+    assert_eq!(ledger.accounts[&wallet.id.0].net(Layer::Settled), 60);
 }
 
 #[test]
 fn account_history_pages_newest_first_with_cursor() {
-    let (mut ledger, mut oracle, journal, alice, bob, alice_secret) = setup();
+    let (mut ledger, journal, cash, wallet) = setup();
+    let batch = TransferBatch::new().extend((1u64..=7).map(|v| pay(journal, &cash, &wallet, v)));
+    let results = batch.apply(&mut ledger, 1_000_000);
+    assert!(results.iter().all(|r| r.status == EventStatus::Created));
 
-    // Create 7 transfers; expect history of 7 for both alice and bob.
-    let mut batch = TransferBatch::new();
-    for v in 1u64..=7 {
-        let t = make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, v);
-        batch = batch.push(t);
-    }
-    let results = batch.apply(&mut ledger, &mut oracle, 1_000_000);
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| r.status == EventStatus::Created)
-            .count(),
-        7
-    );
-
-    // Page size 3: expect 3 pages of (3, 3, 1).
-    let p1 = ledger.account_history(&alice.id, None, 3);
+    // Page size 3: pages of 3, 3 and 1.
+    let p1 = ledger.account_history(&cash.id, None, 3);
     assert_eq!(p1.transfers.len(), 3);
     assert!(p1.next_cursor.is_some());
-
-    let p2 = ledger.account_history(&alice.id, p1.next_cursor, 3);
+    let p2 = ledger.account_history(&cash.id, p1.next_cursor, 3);
     assert_eq!(p2.transfers.len(), 3);
     assert!(p2.next_cursor.is_some());
-
-    let p3 = ledger.account_history(&alice.id, p2.next_cursor, 3);
+    let p3 = ledger.account_history(&cash.id, p2.next_cursor, 3);
     assert_eq!(p3.transfers.len(), 1);
     assert!(p3.next_cursor.is_none());
 
-    // Newest-first ordering: p1 should hold the highest timestamps.
+    // Newest first: the first page holds the latest timestamps.
     let p1_max_ts = p1.transfers.iter().map(|t| t.timestamp).max().unwrap();
     let p3_max_ts = p3.transfers.iter().map(|t| t.timestamp).max().unwrap();
     assert!(p1_max_ts > p3_max_ts);
 
-    // Counterparty's history is symmetric.
-    let bob_page = ledger.account_history(&bob.id, None, 100);
-    assert_eq!(bob_page.transfers.len(), 7);
-    assert!(bob_page.next_cursor.is_none());
+    // The counterparty's history is symmetric.
+    let wallet_page = ledger.account_history(&wallet.id, None, 100);
+    assert_eq!(wallet_page.transfers.len(), 7);
+    assert!(wallet_page.next_cursor.is_none());
 }
 
 #[test]
 fn account_history_returns_empty_for_unknown_account_or_zero_limit() {
-    let (mut ledger, mut oracle, journal, alice, bob, alice_secret) = setup();
-    let _ = make_transfer(journal, &alice, &bob, &mut oracle, &alice_secret, 5);
-    cipher_clerk::apply_batch(
-        &mut ledger,
-        &[make_transfer(
-            journal,
-            &alice,
-            &bob,
-            &mut oracle,
-            &alice_secret,
-            5,
-        )],
-        &mut oracle,
-        1_000_000,
-    );
+    let (mut ledger, journal, cash, wallet) = setup();
+    cipher_clerk::apply_batch(&mut ledger, &[pay(journal, &cash, &wallet, 5)], 1_000_000);
 
-    // Unknown account
-    let unknown = AccountId::random();
-    let p = ledger.account_history(&unknown, None, 10);
+    let p = ledger.account_history(&AccountId::random(), None, 10);
     assert!(p.transfers.is_empty());
     assert!(p.next_cursor.is_none());
 
-    // limit=0
-    let p = ledger.account_history(&alice.id, None, 0);
+    let p = ledger.account_history(&cash.id, None, 0);
     assert!(p.transfers.is_empty());
     assert!(p.next_cursor.is_none());
 }
 
 #[test]
 fn account_history_cursor_skips_after_seen_transfer() {
-    let (mut ledger, mut oracle, journal, alice, bob, alice_secret) = setup();
+    let (mut ledger, journal, cash, wallet) = setup();
+    let batch = TransferBatch::new().extend((1u64..=4).map(|v| pay(journal, &cash, &wallet, v)));
+    batch.apply(&mut ledger, 1_000_000);
 
-    let mut batch = TransferBatch::new();
-    for v in 1u64..=4 {
-        batch = batch.push(make_transfer(
-            journal,
-            &alice,
-            &bob,
-            &mut oracle,
-            &alice_secret,
-            v,
-        ));
-    }
-    batch.apply(&mut ledger, &mut oracle, 1_000_000);
-
-    // Build a cursor pointing past the newest transfer
-    let newest = ledger.account_history(&alice.id, None, 1).transfers[0].clone();
+    // A cursor at the newest transfer.
+    let newest = ledger.account_history(&cash.id, None, 1).transfers[0].clone();
     let cursor = HistoryCursor {
         timestamp: newest.timestamp,
         transfer_id: newest.id,
     };
 
-    // The next page should not include `newest`.
-    let after = ledger.account_history(&alice.id, Some(cursor), 10);
+    let after = ledger.account_history(&cash.id, Some(cursor), 10);
     assert_eq!(after.transfers.len(), 3);
-    for t in &after.transfers {
-        assert_ne!(t.id, newest.id);
-    }
+    assert!(after.transfers.iter().all(|t| t.id != newest.id));
 }

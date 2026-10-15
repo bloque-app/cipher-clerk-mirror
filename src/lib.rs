@@ -1,79 +1,56 @@
 //! # CipherClerk
 //!
-//! `no_std + alloc` confidential double-entry ledger. Targets a
-//! `riscv32imac` VM and a separate zkVM. The library is purposely
-//! split into a small **kernel** (the only part that has to run
-//! inside a prover) and a stack of **opt-in privacy modules** layered
-//! on top. Default builds ship the kernel only.
+//! A `no_std + alloc` double-entry ledger kernel, meant to run inside a
+//! VOS agent as is. The default build is the operator-readable ledger:
+//! plain amounts, authority from the host, point reads and writes, and
+//! explicit encodings. The private tier's modules are opt-in and not
+//! for value.
 //!
-//! ## Privacy ladder
+//! ## The kernel
 //!
-//! Each layer is a separate cargo feature; you only pay for what you
-//! enable. Higher layers depend on lower ones.
+//! - [`kernel::apply_batch`] applies transfers, each with the
+//!   [`kernel::Authority`] the host proved it acts under, against a
+//!   [`state::LedgerState`], and returns one [`EventResult`] per event.
+//!   [`kernel::apply_account_creations`] does the same for accounts.
+//! - Amounts go through the [`kernel::ValueModel`] seam; the model
+//!   shipped is the plain [`kernel::Value`].
+//! - The kernel checks no signature and does no curve arithmetic,
+//!   hashing or randomness. `docs/kernel-v2.md` states the surface and
+//!   its rules.
 //!
-//! | Layer | What's hidden | Feature(s) | Module |
-//! |---|---|---|---|
-//! | L0 | Nothing — public accounts and amounts | (always on) | [`kernel`], [`types`] |
-//! | L1 | Amount values | `viewing-keys` | [`crypto::Amount`], [`viewing_keys`] |
-//! | L2 | Sender ↔ recipient graph | `notes` | [`notes`] |
-//! | L3 metadata | Whether *anything* arrived for an account | `fmd-experimental` | [`fmd`] |
-//! | L3 payee | Which address belongs to which holder | `stealth-experimental` | [`stealth`] |
+//! ## Features
 //!
-//! Cross-cutting:
-//!
-//! - `signing` — adds [`crypto::sign`] / [`crypto::Keypair`] /
-//!   [`crypto::SecretKey`] for off-chain helpers. The kernel only
-//!   verifies; signing is host-side.
-//! - `helpers` — in-memory [`helpers::MemLedger`] and
-//!   [`helpers::MemOracle`]. Tests and showcase only — production
-//!   deployments implement [`LedgerState`] / [`Oracle`] against their
-//!   own storage.
-//! - `settlement` — bilateral net-flow reconciliation; orthogonal to
-//!   the L1–L3 ladder.
+//! - `signatures`: `signatures::Signed`, which turns Schnorr-signed
+//!   events into authorities for a standalone host.
+//! - `signing`: key generation, signing and random ids, for off-VM
+//!   tooling. Pulls in `rand`.
+//! - `helpers`: `helpers::MemLedger`, the in-memory reference store.
+//! - `settlement`: bilateral net-flow claims. Not for value.
+//! - `viewing-keys`, `notes`, `fmd-experimental`,
+//!   `stealth-experimental`: the private tier, with viewing keys, the
+//!   note pool, fuzzy message detection and stealth addresses. Not for
+//!   value; their schemes are unaudited.
 //!
 //! ## Design constraints
 //!
-//! - **`no_std`.** The kernel runs in a zkVM; the host bridge runs on
-//!   bare-metal `riscv32imac`. Heap allocation is via `extern crate
-//!   alloc`; everything that can be stack-allocated is.
-//! - **Determinism.** No clock reads, no fresh randomness, no I/O
-//!   inside the kernel. Public/secret inputs come in through
-//!   [`LedgerState`] / [`Oracle`]; outputs are explicit return
-//!   values, so every replica reaches the same state.
+//! - **`no_std`.** The kernel builds for `riscv32imac-unknown-none-elf`
+//!   and allocates through `alloc`.
+//! - **Determinism.** No clock reads, no randomness, no I/O inside the
+//!   kernel: inputs come through [`state::LedgerState`] and each
+//!   event's authority, outputs are return values, so every replica
+//!   reaches the same state.
 //! - **No rolling our own crypto.** Curve arithmetic via
 //!   `curve25519-dalek`, hashes via `blake2`, AEAD via
-//!   `chacha20poly1305`. Privacy modules port specific published
-//!   schemes line-by-line (FMD: Beck/Len/Miers/Green's S-FMD2 +
-//!   Penumbra's `decaf377-fmd2` BIP32 variant; stealth addresses:
-//!   Penumbra's diversifier scheme).
+//!   `chacha20poly1305`. The private-tier modules port published
+//!   schemes (FMD: Beck/Len/Miers/Green's S-FMD2 and Penumbra's
+//!   `decaf377-fmd2`; stealth addresses: Penumbra's diversifiers).
 //!
 //! ## Where to start reading
 //!
-//! Newcomer to the codebase:
-//!
-//! 1. [`types`] — the data model: [`Account`], [`Transfer`],
-//!    [`Entry`], [`Layer`], [`Direction`].
-//! 2. [`kernel::apply_batch`] — the kernel's entry point. Everything
-//!    else is built around it.
-//! 3. [`state::LedgerState`] / [`state::Oracle`] — the storage and
-//!    private-input boundary. Implement these for your backend.
-//!
-//! Adding a privacy layer:
-//!
-//! - L1 amount privacy: read [`crypto::Amount`] then
-//!   [`viewing_keys`].
-//! - L2 graph privacy: read [`notes`] (note commitments + nullifiers
-//!   + pool).
-//! - L3 metadata + payee privacy: read [`fmd`] then [`stealth`].
-//!
-//! ## Documentation
-//!
-//! - [`docs/src/reference/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/fmd.md)
-//!   — FMD construction (standard + compact).
-//! - [`docs/src/reference/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/stealth.md)
-//!   — stealth-address construction.
-//! - [`docs/src/reference/self-audit.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/self-audit.md)
-//!   — internal-audit findings (no external auditor engaged yet).
+//! 1. [`types`]: [`Account`], [`Transfer`], [`Entry`], [`Layer`],
+//!    [`Direction`].
+//! 2. [`kernel`]: the rules and their entry points.
+//! 3. [`state::LedgerState`]: the storage boundary a host implements.
 
 #![no_std]
 
@@ -86,26 +63,23 @@ pub mod crypto;
 pub mod error;
 pub mod ids;
 pub mod kernel;
-pub mod merkle;
 pub mod state;
 pub mod types;
 
 #[cfg(feature = "helpers")]
 pub mod helpers;
 
-pub mod kernel_v2;
-
 #[cfg(feature = "signatures")]
 pub mod signatures;
 
-// === Roadmap modules ===
-// Skeletons with documented signatures; bodies land in subsequent releases.
-// Visible only with the matching feature so default builds stay clean.
 #[cfg(feature = "viewing-keys")]
 pub mod viewing_keys;
 
 #[cfg(feature = "settlement")]
 pub mod settlement;
+
+#[cfg(feature = "notes")]
+pub mod merkle;
 
 #[cfg(feature = "notes")]
 pub mod notes;
@@ -118,11 +92,13 @@ pub mod stealth;
 
 pub mod prelude;
 
-pub use kernel::{apply_account_creations, apply_batch};
+pub use kernel::{
+    Authority, Authorized, TransferEvent, Value, ValueModel, apply_account_creations, apply_batch,
+};
 
-pub use error::{Error, EventResult, EventStatus};
-pub use ids::{AccountId, EntryId, JournalId, TransferId};
-pub use state::{LedgerState, Oracle};
+pub use error::{EventResult, EventStatus};
+pub use ids::{AccountId, JournalId, Owner, TransferId};
+pub use state::{LedgerState, PendingStatus};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };

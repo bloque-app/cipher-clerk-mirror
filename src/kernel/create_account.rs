@@ -1,143 +1,77 @@
-//! Kernel-proven account creation.
-//!
-//! A `CreateAccount` event carries a candidate `Account` plus a
-//! signature from the journal's registrar. The kernel checks:
-//!  - the journal exists and is non-zero
-//!  - the registrar's signature is valid over the rkyv-archived
-//!    account body (no signature self-coverage)
-//!  - the account id is non-zero and not already present in state
-//!  - the account's auth key is not the identity point
-//!  - the account's `ledger` (currency) is non-zero
-//!  - the account's balances are all zero (no minting via creation)
-//!  - the account belongs to the named journal
-//!
-//! On success the account is persisted with a kernel-stamped timestamp
-//! mirroring the transfer-side semantics.
+//! Account creation, authorized against the journal's registrar.
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::crypto::{Signature, verify_signature};
 use crate::error::{EventResult, EventStatus};
-use crate::state::{LedgerState, Oracle};
-use crate::types::{Account, BalancePair, Layer};
+use crate::state::LedgerState;
+use crate::types::{Account, BalancePair};
 
-/// A signed request to create one new account.
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
-pub struct CreateAccount {
-    pub account: Account,
-    pub signature: Signature,
-}
+use super::authority::Authorized;
+use super::invariants::require;
 
-#[cfg(feature = "signing")]
-impl CreateAccount {
-    /// Compute the registrar's signing payload, sign it, and bundle it
-    /// with the account into a `CreateAccount` event ready to submit.
-    /// Uses `OsRng` for nonces.
-    pub fn signed(account: Account, registrar_sk: &crate::crypto::SecretKey) -> Self {
-        Self::signed_with(account, registrar_sk, &mut rand_core::OsRng)
-    }
-
-    /// `signed` with a caller-supplied RNG.
-    pub fn signed_with<R: rand_core::RngCore + rand_core::CryptoRng>(
-        account: Account,
-        registrar_sk: &crate::crypto::SecretKey,
-        rng: &mut R,
-    ) -> Self {
-        let msg = account.signing_payload();
-        let signature = registrar_sk.sign(&msg, rng);
-        Self { account, signature }
-    }
-}
-
-/// Apply a batch of account-creation events. Same per-event timestamp
-/// derivation as `apply_batch` (`t_event_i = seed - n + i + 1`).
-pub fn apply_account_creations<S: LedgerState, O: Oracle>(
+/// Creates each account under its own authority, which must hold its
+/// journal's registrar. Timestamps follow [`super::apply_batch`]:
+/// event `i` of `n` is stamped `batch_timestamp − n + i + 1`.
+///
+/// The kernel checks, in order: the id, journal and ledger are nonzero
+/// and the timestamp zero; the owner is nonzero; the balances are zero,
+/// since creation cannot mint; the id is new; the journal exists; the
+/// authority holds its registrar.
+pub fn apply_account_creations<S: LedgerState>(
     state: &mut S,
-    events: &[CreateAccount],
-    oracle: &mut O,
-    batch_seed_timestamp: u64,
+    events: &[Authorized<Account<S::Value>>],
+    batch_timestamp: u64,
 ) -> Vec<EventResult> {
     let n = events.len() as u64;
-    let mut out = Vec::with_capacity(events.len());
-
-    for (i, ev) in events.iter().enumerate() {
-        let event_ts = batch_seed_timestamp
-            .saturating_sub(n)
-            .saturating_add(i as u64 + 1);
-        let status = apply_one(state, ev, oracle, event_ts);
-        out.push(EventResult {
-            timestamp: if status == EventStatus::Created {
-                event_ts
-            } else {
-                0
-            },
-            status,
-        });
-    }
-    out
+    events
+        .iter()
+        .enumerate()
+        .map(|(i, input)| {
+            let stamp = batch_timestamp
+                .saturating_sub(n)
+                .saturating_add(i as u64 + 1);
+            match create(state, input, stamp) {
+                Ok(()) => EventResult {
+                    timestamp: stamp,
+                    status: EventStatus::Created,
+                },
+                Err(status) => EventResult::refused(status),
+            }
+        })
+        .collect()
 }
 
-fn apply_one<S: LedgerState, O: Oracle>(
+fn create<S: LedgerState>(
     state: &mut S,
-    ev: &CreateAccount,
-    oracle: &mut O,
-    event_ts: u64,
-) -> EventStatus {
-    let acct = &ev.account;
-
-    // ----- field validity -----
-    if acct.id.is_zero() {
-        return EventStatus::IdMustNotBeZero;
-    }
-    if acct.journal_id.is_zero() {
-        return EventStatus::JournalIdMustNotBeZero;
-    }
-    if acct.timestamp != 0 {
-        return EventStatus::TimestampMustBeZero;
-    }
-    if acct.ledger == 0 {
-        return EventStatus::LedgerMustNotBeZero;
-    }
-    if acct.auth_key.is_identity() {
-        return EventStatus::InvalidAuthKey;
-    }
-    // Balances must be zero: account creation cannot mint.
-    let zero = BalancePair::ZERO;
-    for layer in 0..Layer::COUNT {
-        if acct.balances[layer] != zero {
-            return EventStatus::BalancesMustBeZeroOnCreate;
-        }
-    }
-
-    // ----- existence -----
-    if state.get_account(&acct.id, oracle).is_some() {
-        return EventStatus::AccountIdAlreadyExists;
-    }
-
-    // ----- journal lookup + registrar signature -----
-    let journal = match state.get_journal(&acct.journal_id, oracle) {
-        Some(j) => j,
-        None => return EventStatus::JournalNotFound,
-    };
-    let msg = acct.signing_payload();
-    if !verify_signature(&journal.registrar_auth_key, &msg, &ev.signature) {
-        return EventStatus::InvalidSignature;
-    }
-
-    // ----- persist -----
-    let mut to_store = acct.clone();
-    to_store.timestamp = event_ts;
-    state.put_account(to_store, oracle);
-
-    EventStatus::Created
-}
-
-/// Compute the bytes a registrar must produce a signature over to
-/// authorize the creation of `account`. Re-exported for backward
-/// compatibility; prefer `Account::signing_payload` and
-/// `CreateAccount::signed` on new code.
-pub fn signing_message_for(account: &Account) -> alloc::vec::Vec<u8> {
-    account.signing_payload()
+    input: &Authorized<Account<S::Value>>,
+    stamp: u64,
+) -> Result<(), EventStatus> {
+    let a = &input.event;
+    require(!a.id.is_zero(), EventStatus::IdMustNotBeZero)?;
+    require(!a.journal_id.is_zero(), EventStatus::JournalIdMustNotBeZero)?;
+    require(a.timestamp == 0, EventStatus::TimestampMustBeZero)?;
+    require(a.ledger != 0, EventStatus::LedgerMustNotBeZero)?;
+    // The zero owner is also the encoding of the Ristretto identity,
+    // which would verify every signature.
+    require(a.owner != [0; 32], EventStatus::InvalidOwner)?;
+    require(
+        a.balances.iter().all(|b| *b == BalancePair::zero()),
+        EventStatus::BalancesMustBeZeroOnCreate,
+    )?;
+    require(
+        state.get_account(&a.id).is_none(),
+        EventStatus::AccountIdAlreadyExists,
+    )?;
+    let journal = state
+        .get_journal(&a.journal_id)
+        .ok_or(EventStatus::JournalNotFound)?;
+    require(
+        input.authority.holds(&journal.registrar),
+        EventStatus::Unauthorized,
+    )?;
+    state.put_account(Account {
+        timestamp: stamp,
+        ..a.clone()
+    });
+    Ok(())
 }

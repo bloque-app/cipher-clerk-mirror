@@ -1,21 +1,16 @@
-//! Native baseline benchmarks. Useful as a reference point for the
-//! eventual zkVM cycle measurement: anything that's expensive natively
-//! is going to be even more expensive inside a STARK prover.
+//! Native baseline benchmarks.
 //!
 //! Run with:
-//!   cargo bench --features helpers
+//!   cargo bench --features helpers,signatures
 //!
 //! Sections:
-//!  - crypto/* — primitive operations (hashing, sigs, commit, reveal)
+//!  - crypto/* — the edge helper's primitives (signing, verification)
 //!  - transfer/* — end-to-end apply_batch under various shapes
-//!
-//! All amounts are committed up front so commit-cost isn't double-
-//! counted into the apply_batch numbers.
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
-use cipher_clerk::crypto::{Amount, Blinding, Keypair, verify_signature};
-use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::crypto::{Keypair, verify_signature};
+use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::prelude::*;
 
 // =================================================================
@@ -45,68 +40,43 @@ fn bench_sign(c: &mut Criterion) {
     });
 }
 
-fn bench_amount_commit(c: &mut Criterion) {
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    c.bench_function("crypto/Amount::commit", |b| {
-        b.iter(|| {
-            let a = Amount::commit(criterion::black_box(12_345), &blinding);
-            criterion::black_box(a);
-        });
-    });
-}
-
 // =================================================================
 // end-to-end apply_batch
 // =================================================================
 
-/// Returns ledger / oracle / journal / (alice, alice_kp) / (bob, bob_kp)
-/// fully bootstrapped: journal exists, both accounts exist on it.
-fn bootstrapped() -> (
-    MemLedger,
-    MemOracle,
-    JournalId,
-    Account,
-    Keypair,
-    Account,
-    Keypair,
-) {
+const REGISTRAR: Owner = [0xEE; 32];
+const BANK: Owner = [0xB0; 32];
+const ALICE: Owner = [0xA1; 32];
+
+/// A ledger with the bank's cash and Alice's wallet.
+fn bootstrapped() -> (MemLedger, JournalId, Account<Value>, Account<Value>) {
     let mut ledger = MemLedger::new();
-    let mut oracle = MemOracle::new();
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, 1);
-    let alice_kp = Keypair::generate();
-    let bob_kp = Keypair::generate();
-    let alice = Account::asset(journal, alice_kp.public, 840, 100);
-    let bob = Account::liability(journal, bob_kp.public, 840, 200);
+    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
+    let cash = Account::asset(journal, BANK, 840u32, 100u16);
+    let wallet = Account::liability(journal, ALICE, 840u32, 200u16);
     let _ = cipher_clerk::apply_account_creations(
         &mut ledger,
-        &[
-            CreateAccount::signed(alice.clone(), &registrar.secret),
-            CreateAccount::signed(bob.clone(), &registrar.secret),
-        ],
-        &mut oracle,
+        &[cash.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([REGISTRAR]))),
         100_000,
     );
-    (ledger, oracle, journal, alice, alice_kp, bob, bob_kp)
+    (ledger, journal, cash, wallet)
 }
 
 fn bench_apply_one_transfer(c: &mut Criterion) {
     c.bench_function("transfer/apply_batch/1_event_2_entries", |b| {
         b.iter_batched(
             || {
-                // Setup is per-iteration: the kernel persists state, so
-                // we need a fresh ledger or unique TransferIds each
-                // round. Going with fresh ledger for clarity.
-                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) = bootstrapped();
-                let amount = oracle.commit(100);
-                let transfer = Transfer::builder(journal)
-                    .debit(&alice, Layer::Settled, amount)
-                    .credit(&bob, Layer::Settled, amount)
-                    .signed_with(&[(&alice, &alice_kp.secret)]);
-                (ledger, oracle, transfer)
+                // The kernel persists state, so each round needs a
+                // fresh ledger.
+                let (ledger, journal, cash, wallet) = bootstrapped();
+                let t = Transfer::builder(journal)
+                    .debit(&cash, Layer::Settled, Value(100))
+                    .credit(&wallet, Layer::Settled, Value(100))
+                    .build();
+                (ledger, Authorized::new(t, Authority::of([BANK])))
             },
-            |(mut ledger, mut oracle, t)| {
-                let r = cipher_clerk::apply_batch(&mut ledger, &[t], &mut oracle, 1_000_000);
+            |(mut ledger, event)| {
+                let r = cipher_clerk::apply_batch(&mut ledger, &[event], 1_000_000);
                 criterion::black_box(r);
             },
             criterion::BatchSize::SmallInput,
@@ -121,27 +91,26 @@ fn bench_apply_chain(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
             b.iter_batched(
                 || {
-                    let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) =
-                        bootstrapped();
-                    let mut transfers = Vec::with_capacity(n);
-                    for k in 0..n {
-                        let amount = oracle.commit(100);
-                        let flags = if k + 1 == n {
-                            TransferFlags::NONE
-                        } else {
-                            TransferFlags::LINKED
-                        };
-                        let t = Transfer::builder(journal)
-                            .debit(&alice, Layer::Settled, amount)
-                            .credit(&bob, Layer::Settled, amount)
-                            .flags(flags)
-                            .signed_with(&[(&alice, &alice_kp.secret)]);
-                        transfers.push(t);
-                    }
-                    (ledger, oracle, transfers)
+                    let (ledger, journal, cash, wallet) = bootstrapped();
+                    let events: Vec<_> = (0..n)
+                        .map(|k| {
+                            let flags = if k + 1 == n {
+                                TransferFlags::NONE
+                            } else {
+                                TransferFlags::LINKED
+                            };
+                            let t = Transfer::builder(journal)
+                                .debit(&cash, Layer::Settled, Value(100))
+                                .credit(&wallet, Layer::Settled, Value(100))
+                                .flags(flags)
+                                .build();
+                            Authorized::new(t, Authority::of([BANK]))
+                        })
+                        .collect();
+                    (ledger, events)
                 },
-                |(mut ledger, mut oracle, ts)| {
-                    let r = cipher_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
+                |(mut ledger, events)| {
+                    let r = cipher_clerk::apply_batch(&mut ledger, &events, 1_000_000);
                     criterion::black_box(r);
                 },
                 criterion::BatchSize::SmallInput,
@@ -155,23 +124,26 @@ fn bench_apply_two_phase(c: &mut Criterion) {
     c.bench_function("transfer/apply_batch/pending_then_post", |b| {
         b.iter_batched(
             || {
-                let (ledger, mut oracle, journal, alice, alice_kp, bob, _bob_kp) = bootstrapped();
-                let amount = oracle.commit(100);
+                let (ledger, journal, cash, wallet) = bootstrapped();
                 let pending_id = TransferId::random();
                 let pending = Transfer::builder(journal)
                     .id(pending_id)
-                    .debit(&alice, Layer::Pending, amount)
-                    .credit(&bob, Layer::Pending, amount)
+                    .debit(&cash, Layer::Pending, Value(100))
+                    .credit(&wallet, Layer::Pending, Value(100))
                     .flags(TransferFlags::PENDING | TransferFlags::LINKED)
-                    .signed_with(&[(&alice, &alice_kp.secret)]);
+                    .build();
                 let post = Transfer::builder(journal)
                     .finalizing(pending_id)
                     .flags(TransferFlags::POST_PENDING_TRANSFER)
-                    .signed_by(&[&alice_kp.secret]);
-                (ledger, oracle, vec![pending, post])
+                    .build();
+                let events = vec![
+                    Authorized::new(pending, Authority::of([BANK])),
+                    Authorized::new(post, Authority::of([ALICE])),
+                ];
+                (ledger, events)
             },
-            |(mut ledger, mut oracle, ts)| {
-                let r = cipher_clerk::apply_batch(&mut ledger, &ts, &mut oracle, 1_000_000);
+            |(mut ledger, events)| {
+                let r = cipher_clerk::apply_batch(&mut ledger, &events, 1_000_000);
                 criterion::black_box(r);
             },
             criterion::BatchSize::SmallInput,
@@ -183,7 +155,6 @@ criterion_group!(
     benches,
     bench_signature_verify,
     bench_sign,
-    bench_amount_commit,
     bench_apply_one_transfer,
     bench_apply_chain,
     bench_apply_two_phase,

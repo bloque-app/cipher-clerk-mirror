@@ -1,52 +1,44 @@
 //! Quick-start, with concept explanations inline.
 //!
-//! Walks through the four moving parts of a private double-entry ledger
-//! built with mini-clerk:
+//! Walks through the moving parts of a double-entry ledger built with
+//! cipher-clerk:
 //!
-//!   1. The **ledger** (storage) and the **oracle** (private inputs).
+//!   1. The **ledger** (storage) behind the `LedgerState` trait.
 //!   2. A **journal** with a **registrar** that authorizes new accounts.
-//!   3. **Accounts** — asset (debit-normal) and liability (credit-normal).
-//!   4. A balanced **transfer** with hidden amounts, signed by the
-//!      account holder being debited.
+//!   3. **Accounts**: asset (debit-normal) and liability
+//!      (credit-normal), each with an owner.
+//!   4. A balanced **transfer** under the **authority** of the owners
+//!      the kernel's rule asks for.
 //!
 //! Run with:
-//!   cargo run --features helpers --example quickstart
+//!   cargo run --features helpers,signatures --example quickstart
 
-use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::prelude::*;
 
 fn main() {
     // ============================================================
-    // 1. Ledger and oracle.
+    // 1. The ledger.
     // ============================================================
     //
-    // A `LedgerState` impl holds the world state — accounts, transfers,
-    // journals, idempotency keys, voided-transfer marks. `MemLedger` is
-    // a BTreeMap-backed in-memory implementation we ship for tests and
-    // prototyping; in production you'd plug in real storage.
-    //
-    // An `Oracle` is the kernel's private-input port. When the kernel
-    // needs to verify a hidden `Amount`, it asks the oracle for the
-    // integer value and the blinding that opens it. `MemOracle` keeps
-    // a side-table of (Amount → opening) and provides a `commit(value)`
-    // helper that builds an Amount AND records its opening in one call.
+    // A `LedgerState` holds the world state: accounts, transfers,
+    // journals, idempotency keys, voided-transfer marks and pending
+    // statuses, through point reads and writes. `MemLedger` is the
+    // in-memory reference store; a host plugs in its own storage.
     let mut ledger = MemLedger::new();
-    let mut oracle = MemOracle::new();
 
     // ============================================================
-    // 2. Journal + registrar.
+    // 2. Journal and registrar.
     // ============================================================
     //
-    // A *journal* is a named scope inside which accounts live and
-    // transact with each other. Think of it as a single company's
-    // books, or a single product's books — accounts in different
-    // journals can't transact directly.
+    // A journal is a scope inside which accounts transact; accounts in
+    // different journals cannot. Its registrar is who may create
+    // accounts in it. The host writes journals; from there on, account
+    // creations go through the kernel.
     //
-    // Each journal has a *registrar*: the public key whose signature
-    // authorizes new accounts in this journal. This is the one piece
-    // of bootstrap that happens off-kernel: the host writes the first
-    // journal directly. From here on, account creations are
-    // kernel-proven.
+    // Under VOS an owner is an identity id and the host knows who is
+    // calling. Standalone, an owner is a public key and the host learns
+    // who is calling from signatures: here, the `signatures` helper.
     let registrar = Keypair::generate();
     let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
 
@@ -54,92 +46,84 @@ fn main() {
     // 3. Accounts.
     // ============================================================
     //
-    // Each account has its own keypair. The public half goes on the
-    // account record (as `auth_key`); the secret stays with the
-    // account holder and is used to sign transfers that debit them.
+    // The bank's vault is an asset (debit-normal: balance = debits −
+    // credits); Alice's deposit is a liability of the bank to her
+    // (credit-normal). A debit-normal account's owner vouches that its
+    // asset grew, so only the operator or a custodian holds one:
+    // `Holder` refuses a user.
     //
-    // `Account::asset` is shorthand for a debit-normal account
-    // (balance = debits − credits, must be ≥ 0 if flagged). Use
-    // `Account::liability` for credit-normal accounts. Both auto-
-    // generate a fresh AccountId.
-    //
-    // The `ledger` field (840 here = ISO 4217 USD) tags the currency.
-    // Two accounts on different `ledger` values cannot directly
-    // transact. The `code` is application-defined account-type tagging
-    // (e.g. "checking", "savings", "AR"); the kernel does not interpret it.
+    // The `ledger` field (840 = ISO 4217 USD) tags the currency;
+    // accounts in different currencies cannot transact directly. The
+    // `code` is an application tag the kernel does not interpret.
+    let bank = Keypair::generate();
     let alice_kp = Keypair::generate();
-    let bob_kp = Keypair::generate();
-    let alice = Account::asset(journal, alice_kp.public, /* USD */ 840, 100);
-    let bob = Account::liability(journal, bob_kp.public, /* USD */ 840, 200);
-
-    // To bring accounts into existence, the registrar signs each one.
-    // `CreateAccount::signed` packages the account body with the
-    // registrar's signature. The kernel verifies the signature against
-    // the journal's `registrar_auth_key`, checks balances are zero
-    // (creation cannot mint), and persists the account.
-    let create_results = cipher_clerk::apply_account_creations(
-        &mut ledger,
-        &[
-            CreateAccount::signed(alice.clone(), &registrar.secret),
-            CreateAccount::signed(bob.clone(), &registrar.secret),
-        ],
-        &mut oracle,
-        /* batch seed timestamp */ 500_000,
+    let open = |kind, holder| {
+        Account::open(kind, journal, holder, Iso4217::USD, BankCode::Checking)
+            .expect("the holder may hold this kind")
+    };
+    let vault = open(AccountKind::Asset, Holder::Operator(bank.public.0));
+    let alice = open(AccountKind::Liability, Holder::User(alice_kp.public.0));
+    assert!(
+        Account::<Value>::open(
+            AccountKind::Asset,
+            journal,
+            Holder::User(alice_kp.public.0),
+            Iso4217::USD,
+            BankCode::Checking,
+        )
+        .is_err()
     );
-    for r in &create_results {
-        assert_eq!(r.status, EventStatus::Created);
-    }
-    println!("opened two accounts: alice (asset) and bob (liability)");
+
+    // The registrar signs each creation; the signatures become the
+    // event's authority, and the kernel checks it holds the journal's
+    // registrar, that balances are zero (creation cannot mint), and
+    // stores the account.
+    let creations = [vault.clone(), alice.clone()].map(|account| {
+        Signed::sign(account, &[&registrar.secret])
+            .authorize()
+            .expect("our own signatures verify")
+    });
+    let results = cipher_clerk::apply_account_creations(
+        &mut ledger,
+        &creations,
+        /* batch timestamp */ 500_000,
+    );
+    assert!(results.iter().all(|r| r.status == EventStatus::Created));
+    println!("opened two accounts: the vault (asset) and alice (liability)");
 
     // ============================================================
-    // 4. Build & sign a balanced transfer.
+    // 4. A balanced transfer, under its owners' authority.
     // ============================================================
     //
-    // `oracle.commit(100)` builds an Amount that hides the value 100
-    // behind a fresh random blinding, AND records the opening so the
-    // kernel can later verify it. Without that recording, the kernel
-    // wouldn't be able to range-check the amount.
-    //
-    // `Transfer::builder(journal)` is a fluent builder that pulls
-    // per-entry boilerplate (transfer_id, entry_id, journal_id,
-    // ledger, code) from the builder and the touched accounts.
-    //
-    // `signed_with` takes (account, secret_key) pairs and looks up
-    // the right key for each debited account by id — no need to
-    // remember the kernel's first-appearance ordering convention.
-    let amount = oracle.commit(100);
-    let transfer = Transfer::builder(journal)
-        .debit(&alice, Layer::Settled, amount)
-        .credit(&bob, Layer::Settled, amount)
-        .signed_with(&[(&alice, &alice_kp.secret)]);
+    // `Transfer::builder` takes each entry's ledger and code from the
+    // account it touches. Debiting the vault records cash arriving,
+    // which only the bank can vouch for; crediting Alice's deposit is a
+    // push payment, which needs no one. So the bank alone signs.
+    let deposit = Transfer::builder(journal)
+        .debit(&vault, Layer::Settled, Value(100))
+        .credit(&alice, Layer::Settled, Value(100))
+        .build();
+    let by_alice = Signed::sign(deposit.clone(), &[&alice_kp.secret])
+        .authorize()
+        .unwrap();
+    let by_bank = Signed::sign(deposit, &[&bank.secret]).authorize().unwrap();
 
-    // ============================================================
-    // 5. Apply.
-    // ============================================================
-    //
-    // `apply_batch` is the kernel's main entry point: it validates and
-    // applies a slice of transfers. Returns one `EventResult` per
-    // event; `Created` means accepted, anything else is a closed
-    // EventStatus describing why it was rejected.
-    //
-    // The `1_000_000` is the host-stamped batch seed timestamp. The
-    // kernel derives a strictly-monotonic per-event timestamp from it
-    // (no clock reads inside the kernel — that's what makes
-    // re-execution deterministic).
-    let results = cipher_clerk::apply_batch(&mut ledger, &[transfer], &mut oracle, 1_000_000);
-    println!("transfer status:           {:?}", results[0].status);
-    println!("kernel-stamped timestamp:  {}", results[0].timestamp);
-    assert_eq!(results[0].status, EventStatus::Created);
+    // `apply_batch` validates and applies each event and returns one
+    // `EventResult` apiece: `Created`, or the status saying why not.
+    // The timestamp is the host's, one per batch; the kernel reads no
+    // clock, so every replica reaches the same state.
+    let results = cipher_clerk::apply_batch(&mut ledger, &[by_alice, by_bank], 1_000_000);
+    println!("alice records a deposit:   {:?}", results[0].status);
+    println!("the bank records it:       {:?}", results[1].status);
+    assert_eq!(results[0].status, EventStatus::Unauthorized);
+    assert_eq!(results[1].status, EventStatus::Created);
+    println!("kernel-stamped timestamp:  {}", results[1].timestamp);
 
-    // Inspect the resulting balance. `account.balance(Layer::Settled)`
-    // returns the (dr, cr) pair of commitment bytes. Anyone can read
-    // them, but only parties holding the matching blinding can recover
-    // the underlying value.
+    // Balances are plain: each account's net on its normal side.
     let alice_after = &ledger.accounts[&alice.id.0];
     println!(
-        "alice settled-layer dr (first 8 bytes): {:02x?}",
-        &alice_after.balance(Layer::Settled).dr.0[..8]
+        "alice's settled balance: {}",
+        alice_after.net(Layer::Settled)
     );
-
-    println!("\nBalanced double-entry transfer posted with hidden amount.");
+    assert_eq!(alice_after.net(Layer::Settled), 100);
 }

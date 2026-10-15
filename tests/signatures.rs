@@ -9,9 +9,9 @@ use curve25519_dalek::scalar::Scalar;
 
 use cipher_clerk::codec;
 use cipher_clerk::crypto::{AuthKey, Keypair, Signature};
+use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId, TxTemplateId};
-use cipher_clerk::kernel_v2::helpers::MemLedger;
-use cipher_clerk::kernel_v2::{
+use cipher_clerk::kernel::{
     Account, Direction, Entry, EventStatus, Layer, Transfer, Value, apply_account_creations,
     apply_batch,
 };

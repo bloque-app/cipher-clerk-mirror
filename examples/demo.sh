@@ -71,7 +71,7 @@ note "clerk2 pubkey: $CLERK2_PK"
 $CC -p "$C1" settle file --peer "$CLERK2_PK" -o "$DEMO_DIR/c1-claim.bin"
 $CC -p "$C2" settle file --peer "$CLERK1_PK" -o "$DEMO_DIR/c2-claim.bin"
 $CC -p "$C1" settle reconcile "$DEMO_DIR/c1-claim.bin" "$DEMO_DIR/c2-claim.bin"
-note "sum-of-commits is identity → claims cancel as expected"
+note "the two net flows cancel"
 
 bold "10. L2 notes: seal alice's USD into a note for bob"
 note "(both alice and bob are on clerk1 here for simplicity; cross-clerk note flows are a v0.2 piece)"

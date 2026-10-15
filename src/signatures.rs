@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use crate::codec::Codec;
 use crate::crypto::{AuthKey, Signature, verify_signature};
-use crate::kernel_v2::{Account, Authority, Authorized, Transfer, ValueModel};
+use crate::kernel::{Account, Authority, Authorized, Transfer, ValueModel};
 
 /// Domain tag of a transfer's signing payload.
 pub const TRANSFER_DOMAIN: &[u8] = b"cipher-clerk/transfer/v2";

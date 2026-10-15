@@ -1,8 +1,9 @@
+//! Per-event outcomes: [`EventResult`] and the [`EventStatus`] taxonomy.
+
 use rkyv::{Archive, Deserialize, Serialize};
 
-/// Outcome of attempting one event in a batch. The wire shape mirrors
-/// TigerBeetle's `Create*Result` (a `{timestamp, status}` struct) so
-/// failures are first-class and replayable inside the zkVM proof.
+/// The outcome of one event: the timestamp it was applied at, or 0
+/// when it was refused.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 pub struct EventResult {
@@ -10,23 +11,34 @@ pub struct EventResult {
     pub status: EventStatus,
 }
 
+impl EventResult {
+    pub(crate) fn refused(status: EventStatus) -> Self {
+        Self {
+            timestamp: 0,
+            status,
+        }
+    }
+}
+
+/// Why an event was refused, or `Created`. Every refusal is a status,
+/// never a panic. Numbers of retired statuses stay reserved.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(u32)]
 pub enum EventStatus {
     Created = 0,
 
-    // ----- field validity -----
+    // ----- fields -----
     IdMustNotBeZero = 1,
     JournalIdMustNotBeZero = 2,
     /// An account is created with `ledger` 0.
     LedgerMustNotBeZero = 3,
     EntriesMustNotBeEmpty = 4,
-    // 5 reserved.
-    DuplicateEntryId = 6,
-    SignatureCountMismatch = 7,
+    // 5, 6, 7 reserved.
+    /// An account is created with the zero owner.
+    InvalidOwner = 8,
 
-    // ----- existence -----
+    // ----- existence and two-phase -----
     AccountNotFound = 20,
     TransferNotFound = 21,
     // 22 reserved.
@@ -43,49 +55,48 @@ pub enum EventStatus {
     PendingFinalizationMustHaveNoEntries = 33,
     PendingFinalizationMustNotVoid = 34,
 
-    // ----- cross-field consistency -----
+    // ----- consistency -----
     AccountsMustHaveSameJournal = 40,
     /// An entry's `ledger` or `code` differs from the account it touches.
     EntryLedgerMismatch = 41,
     // 42 reserved.
     VoidEntriesMustMirror = 43,
-    /// An entry's `transfer_id` differs from its transfer's `id`.
-    EntryTransferIdMismatch = 44,
+    // 44 reserved; 60–64 reserved.
 
-    // ----- crypto -----
-    InvalidSignature = 60,
-    InvalidAmount = 61,
-    RangeCheckFailed = 62,
-    BlindingMismatch = 63,
-    /// An account's auth key is the identity point.
-    InvalidAuthKey = 64,
-
-    // ----- balance / invariant -----
+    // ----- amounts and closing -----
     UnbalancedTransfer = 80,
     BalanceMustNotBeNegative = 81,
-    // 82 reserved.
-    BalancesMustBeZeroOnCreate = 87,
+    /// A balance side would leave the value model's range.
+    OverflowsBalance = 82,
     DebitAccountAlreadyClosed = 83,
     CreditAccountAlreadyClosed = 84,
-    // 85, 86 reserved (formerly IssuanceRequires* — issuance is now
-    // expressed as an account-flag opt-out from the negativity check,
-    // no special transfer path).
+    // 85, 86 reserved.
+    BalancesMustBeZeroOnCreate = 87,
+    /// A value witness is missing or malformed, as opposed to proving a
+    /// false statement.
+    InvalidWitness = 88,
 
-    // ----- idempotency / chain -----
+    // ----- idempotency and chains -----
     ExternalIdAlreadyUsed = 100,
     LinkedEventFailed = 101,
     LinkedChainOpen = 102,
 
-    // ----- timestamp / imported -----
+    // ----- timestamps -----
     TimestampMustBeZero = 120,
     ImportedTimestampMustPostdateAccount = 121,
     ImportedTimestampMustBeNonzero = 122,
+
+    // ----- authority -----
+    /// The event's authority lacks an owner the rule requires, or the
+    /// journal's registrar.
+    Unauthorized = 140,
+    /// `IMPORTED` without the host marker.
+    ImportedRequiresHost = 141,
 }
 
 impl EventStatus {
-    /// Whether a retry could plausibly succeed. Mirrors TB's `transient`
-    /// classifier — useful for clients deciding whether to surface a
-    /// hard error or back off.
+    /// Whether a retry could succeed: the event was refused only
+    /// because another event in its chain was.
     pub fn transient(self) -> bool {
         matches!(self, Self::LinkedEventFailed | Self::LinkedChainOpen)
     }
@@ -93,16 +104,4 @@ impl EventStatus {
     pub fn is_success(self) -> bool {
         matches!(self, Self::Created)
     }
-}
-
-/// Kernel-fatal errors: things that mean the prover/host is buggy or
-/// adversarial, distinct from a per-event business failure. These should
-/// never escape to a verifier — they short-circuit the whole batch.
-#[derive(Debug)]
-pub enum Error {
-    /// Witness data was inconsistent with public input (e.g. opening
-    /// did not commit to the claimed point).
-    WitnessInconsistent,
-    /// Internal invariant violated. Indicates a bug in the kernel.
-    Internal,
 }

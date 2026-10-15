@@ -56,6 +56,5 @@ macro_rules! id_newtype {
 id_newtype!(AccountId, 16);
 id_newtype!(TransferId, 16);
 id_newtype!(JournalId, 16);
-id_newtype!(EntryId, 16);
 id_newtype!(TxTemplateId, 16);
 id_newtype!(ExternalId, 32);

@@ -18,7 +18,7 @@
 //!
 //! Bring your own currency enum for crypto / multi-asset deployments:
 //!
-//! ```rust,ignore
+//! ```
 //! use cipher_clerk::prelude::*;
 //!
 //! #[derive(Clone, Copy)]
@@ -35,9 +35,13 @@
 //!     }
 //! }
 //!
-//! let acct = Account::open(
-//!     AccountKind::Liability, journal, key, MyAssets::Usdc, BankCode::Checking,
+//! let (journal, alice) = (JournalId([1; 16]), [0xA1; 32]);
+//! let kind = AccountKind::Liability;
+//! assert!(Holder::User(alice).may_hold(kind));
+//! let acct = Account::<Value>::new(
+//!     AccountId([2; 16]), journal, alice, MyAssets::Usdc, BankCode::Checking, kind.normal_balance(),
 //! );
+//! assert_eq!(acct.ledger, 200_840);
 //! ```
 //!
 //! The `u32` lives in the wire format; two accounts with different

@@ -18,6 +18,7 @@
 //!
 //!   cargo run --features helpers,stealth-experimental --example stealth_send
 
+use cipher_clerk::crypto::Blinding;
 use cipher_clerk::fmd::Precision;
 use cipher_clerk::prelude::*;
 use cipher_clerk::stealth::{Address, DiversifierKey};

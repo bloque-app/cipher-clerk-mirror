@@ -1,8 +1,10 @@
 //! CipherClerk CLI showcase.
 //!
 //! Walks through bootstrapping a journal, creating accounts, posting
-//! transfers with hidden amounts, and reading balances + paginated
-//! history — all backed by CSV files on disk.
+//! transfers, and reading balances + paginated history — all backed by
+//! CSV files on disk. The CLI holds every account's key, so it acts as
+//! their host: each command runs under the authority of the owners the
+//! kernel's rule asks for.
 //!
 //! ```text
 //!   cipherclerk init
@@ -21,6 +23,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
+use cipher_clerk::crypto::Blinding;
+use cipher_clerk::helpers::MemLedger;
+use cipher_clerk::kernel::needs_owner;
 use cipher_clerk::prelude::*;
 use state::State;
 
@@ -202,7 +207,7 @@ struct Cli {
 
 /// Top-level commands. The flat surface (init, deposit, transfer, etc.)
 /// covers everyday transparent operations; advanced privacy and
-/// diagnostic surfaces are grouped into subcommands (`cross`, `shielded`,
+/// diagnostic surfaces are grouped into subcommands (`shielded`,
 /// `settle`, `audit`, `fmd`, `stealth`, `inspect`).
 #[derive(Subcommand)]
 enum Cmd {
@@ -725,7 +730,7 @@ fn init(state: &mut State, code: u16) -> Result<()> {
 /// kernel-creates it, and inserts into the name + secrets indexes.
 /// Vaults intentionally don't carry `BALANCE_MUST_NOT_BE_NEGATIVE` —
 /// they're the asset side and may legitimately shrink during exchanges.
-fn ensure_vault(state: &mut State, currency: u32) -> Result<Account> {
+fn ensure_vault(state: &mut State, currency: u32) -> Result<Account<Value>> {
     let name = vault_name(currency);
     if let Some(id) = state.names.get(&name).copied() {
         return state
@@ -738,31 +743,16 @@ fn ensure_vault(state: &mut State, currency: u32) -> Result<Account> {
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized — run `cipherclerk init` first"))?;
-    let registrar = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let kp = Keypair::generate();
     let vault = Account::open(
         AccountKind::Asset,
         journal,
-        kp.public,
+        Holder::Operator(kp.public.0),
         currency,
         BankCode::Vault,
-    );
-    let create = CreateAccount::signed(vault.clone(), registrar);
-    let results = cipher_clerk::apply_account_creations(
-        &mut state.ledger,
-        &[create],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
-    if results[0].status != EventStatus::Created {
-        bail!(
-            "kernel rejected vault creation for `{name}`: {:?}",
-            results[0].status
-        );
-    }
+    )
+    .map_err(|e| anyhow!("{e:?}"))?;
+    create_account(state, &vault).context(format!("vault `{name}`"))?;
     state.names.insert(name.clone(), vault.id);
     state.secrets.insert(vault.id.0, kp.secret);
     println!(
@@ -789,26 +779,20 @@ fn account_create(
     if state.names.contains_key(name) {
         bail!("account named `{name}` already exists");
     }
-    let registrar = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing — re-init"))?;
     let kp = Keypair::generate();
     let kind: AccountKind = kind.into();
-    let mut account = Account::open(kind, journal, kp.public, currency, code);
+    // Debit-normal accounts are the operator's: their owner vouches
+    // for assets arriving.
+    let holder = match kind.normal_balance() {
+        Direction::Debit => Holder::Operator(kp.public.0),
+        Direction::Credit => Holder::User(kp.public.0),
+    };
+    let mut account =
+        Account::open(kind, journal, holder, currency, code).map_err(|e| anyhow!("{e:?}"))?;
     if !allow_negative {
         account = account.with_flags(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE);
     }
-    let create = CreateAccount::signed(account.clone(), registrar);
-    let results = cipher_clerk::apply_account_creations(
-        &mut state.ledger,
-        &[create],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
-    if results[0].status != EventStatus::Created {
-        bail!("kernel rejected account creation: {:?}", results[0].status);
-    }
+    create_account(state, &account)?;
     state.names.insert(name.to_string(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
     let currency_label = currency_display(currency);
@@ -825,24 +809,15 @@ fn close_account(state: &mut State, account: &str, to: &str, amount: u64) -> Res
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let from_acc = state.account_by_name(account)?.clone();
     let to_acc = state.account_by_name(to)?.clone();
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{account}`"))?
-        .clone();
 
-    let amt = state.oracle.commit(amount);
     let t = Transfer::builder(journal)
         .flags(TransferFlags::CLOSING_DEBIT)
-        .debit(&from_acc, Layer::Settled, amt)
-        .credit(&to_acc, Layer::Settled, amt)
-        .signed_with(&[(&from_acc, &from_secret)]);
+        .debit(&from_acc, Layer::Settled, Value(amount))
+        .credit(&to_acc, Layer::Settled, Value(amount))
+        .build();
     let transfer_id = t.id;
 
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!("kernel rejected close: {:?}", r.status);
     }
@@ -860,23 +835,14 @@ fn transfer(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> 
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let from_acc = state.account_by_name(from)?.clone();
     let to_acc = state.account_by_name(to)?.clone();
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
 
-    let amt = state.oracle.commit(amount);
     let t = Transfer::builder(journal)
-        .debit(&from_acc, Layer::Settled, amt)
-        .credit(&to_acc, Layer::Settled, amt)
-        .signed_with(&[(&from_acc, &from_secret)]);
+        .debit(&from_acc, Layer::Settled, Value(amount))
+        .credit(&to_acc, Layer::Settled, Value(amount))
+        .build();
     let transfer_id = t.id;
 
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!("kernel rejected transfer: {:?}", r.status);
     }
@@ -897,23 +863,14 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
     }
     let target = state.account_by_name(account)?.clone();
     let vault = ensure_vault(state, target.ledger)?;
-    let vault_secret = state
-        .secrets
-        .get(&vault.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for the vault account"))?
-        .clone();
 
-    let amt = state.oracle.commit(amount);
     let t = Transfer::builder(journal)
-        .debit(&vault, Layer::Settled, amt)
-        .credit(&target, Layer::Settled, amt)
-        .signed_with(&[(&vault, &vault_secret)]);
+        .debit(&vault, Layer::Settled, Value(amount))
+        .credit(&target, Layer::Settled, Value(amount))
+        .build();
     let transfer_id = t.id;
 
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!("kernel rejected deposit: {:?}", r.status);
     }
@@ -1092,8 +1049,6 @@ fn settle(
     out_path: &std::path::Path,
 ) -> Result<()> {
     use cipher_clerk::settlement::SettlementClaim;
-    use curve25519_dalek::ristretto::RistrettoPoint;
-    use curve25519_dalek::traits::Identity;
     let claimant_secret = state
         .registrar_secret
         .as_ref()
@@ -1101,45 +1056,18 @@ fn settle(
     let claimant_pub = claimant_secret.public_key();
     let peer = parse_pubkey("peer", peer_hex)?;
 
-    // Find the local outgoing-to-peer + incoming-from-peer accounts
-    // for this currency, if they exist. Either may be absent (one-way
-    // flow); zero out the missing side.
-    let outgoing_name = outgoing_account_name(&peer, currency);
-    let incoming_name = incoming_account_name(&peer, currency);
-    let outgoing_pt = state
-        .names
-        .get(&outgoing_name)
-        .and_then(|id| state.ledger.accounts.get(&id.0))
-        .map(|a| {
-            let cr = a.balances[Layer::Settled.as_index()]
-                .cr
-                .to_point()
-                .unwrap_or_else(RistrettoPoint::identity);
-            let dr = a.balances[Layer::Settled.as_index()]
-                .dr
-                .to_point()
-                .unwrap_or_else(RistrettoPoint::identity);
-            cr - dr
-        })
-        .unwrap_or_else(RistrettoPoint::identity);
-    let incoming_pt = state
-        .names
-        .get(&incoming_name)
-        .and_then(|id| state.ledger.accounts.get(&id.0))
-        .map(|a| {
-            let dr = a.balances[Layer::Settled.as_index()]
-                .dr
-                .to_point()
-                .unwrap_or_else(RistrettoPoint::identity);
-            let cr = a.balances[Layer::Settled.as_index()]
-                .cr
-                .to_point()
-                .unwrap_or_else(RistrettoPoint::identity);
-            dr - cr
-        })
-        .unwrap_or_else(RistrettoPoint::identity);
-    let net_flow_pt = outgoing_pt - incoming_pt;
-    let net_flow = cipher_clerk::crypto::Amount::from_point(&net_flow_pt);
+    // The local outgoing-to-peer (what we owe) and incoming-from-peer
+    // (what we are owed) accounts for this currency, if they exist.
+    // Either may be absent (one-way flow).
+    let settled = |name: String| {
+        state
+            .names
+            .get(&name)
+            .and_then(|id| state.ledger.accounts.get(&id.0))
+            .map_or(0, |a| a.net(Layer::Settled))
+    };
+    let net_flow = settled(outgoing_account_name(&peer, currency))
+        - settled(incoming_account_name(&peer, currency));
 
     let claim = SettlementClaim::sign(
         claimant_pub,
@@ -1181,18 +1109,18 @@ fn settle_verify(path: &std::path::Path) -> Result<()> {
 }
 
 fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Result<()> {
-    use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
+    use cipher_clerk::settlement::{SettlementClaim, reconcile};
     let a_bytes = std::fs::read(a_path).context(format!("read {}", a_path.display()))?;
     let b_bytes = std::fs::read(b_path).context(format!("read {}", b_path.display()))?;
     let a = SettlementClaim::from_bytes(&a_bytes).ok_or_else(|| anyhow!("malformed claim A"))?;
     let b = SettlementClaim::from_bytes(&b_bytes).ok_or_else(|| anyhow!("malformed claim B"))?;
     reconcile(&a, &b).map_err(|e| anyhow!("reconcile failed: {e:?}"))?;
-    let sum = sum_commits(&a.net_flow, &b.net_flow);
     println!(
-        "reconciled bilateral claims:\n  A claimant: {}  → owes peer (net commit)\n  B claimant: {}  → owes peer (net commit)\n  sum-of-commits: {}\n  (sum-of-commits opens to identity iff the underlying values cancel and blindings sum to zero — a v0.2 zk check)",
+        "reconciled bilateral claims:\n  A claimant: {}  owes peer {}\n  B claimant: {}  owes peer {}\n  (the two net flows cancel)",
         hex::encode(a.claimant_clerk.0),
+        a.net_flow,
         hex::encode(b.claimant_clerk.0),
-        hex::encode(sum.0),
+        b.net_flow,
     );
     Ok(())
 }
@@ -1207,7 +1135,7 @@ fn pool_name(currency: u32) -> String {
 /// Look up (or create) the standing shielded-pool asset account for a
 /// currency. Mirrors the note pool's total balance — debited on `open`,
 /// credited on `seal`.
-fn ensure_pool(state: &mut State, currency: u32) -> Result<Account> {
+fn ensure_pool(state: &mut State, currency: u32) -> Result<Account<Value>> {
     let name = pool_name(currency);
     if let Some(id) = state.names.get(&name).copied() {
         return state
@@ -1220,31 +1148,16 @@ fn ensure_pool(state: &mut State, currency: u32) -> Result<Account> {
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let registrar = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let kp = Keypair::generate();
     let account = Account::open(
         AccountKind::Asset,
         journal,
-        kp.public,
+        Holder::Operator(kp.public.0),
         currency,
         BankCode::Vault,
-    );
-    let create = CreateAccount::signed(account.clone(), registrar);
-    let results = cipher_clerk::apply_account_creations(
-        &mut state.ledger,
-        &[create],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
-    if results[0].status != EventStatus::Created {
-        bail!(
-            "kernel rejected pool-account creation `{name}`: {:?}",
-            results[0].status
-        );
-    }
+    )
+    .map_err(|e| anyhow!("{e:?}"))?;
+    create_account(state, &account).context(format!("pool account `{name}`"))?;
     state.names.insert(name.clone(), account.id);
     state.secrets.insert(account.id.0, kp.secret);
     println!(
@@ -1264,44 +1177,30 @@ fn seal_note(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()>
     if from_acc.ledger != to_acc.ledger {
         bail!("seal requires source and recipient on the same currency");
     }
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
     let pool_acc = ensure_pool(state, from_acc.ledger)?;
 
     let mut rho = [0u8; 32];
     rand_core::OsRng.fill_bytes(&mut rho);
     let blinding = Blinding::random(&mut rand_core::OsRng);
-    // The note's owner is the recipient account's IVK pubkey (the
-    // derivation root they'll use to scan + later open). For local
-    // seals we have the recipient account's secret on hand, so we
-    // derive their IVK pubkey directly. For cross-clerk shielded
-    // sends, the sender obtains it via `account ivk-pk` on the peer.
-    let to_secret = state
-        .secrets
-        .get(&to_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{to}` (note owner)"))?
-        .clone();
-    let to_spend_for_ivk = cipher_clerk::viewing_keys::SpendKey::from_bytes(to_secret.to_bytes())
-        .ok_or_else(|| anyhow!("non-canonical secret for `{to}`"))?;
-    let to_ivk_pk = to_spend_for_ivk.incoming_viewing_key().public();
+    // The note's owner is the recipient's spend key, which must open
+    // it: the CLI reuses each account's key as its spend key, so the
+    // owner is the recipient account's owner.
     let note = cipher_clerk::notes::Note {
         asset_tag: from_acc.ledger,
         value: amount,
-        owner: to_ivk_pk,
+        owner: AuthKey(to_acc.owner),
         blinding,
         rho,
     };
+    // The pool, an asset, shrinks by the credit: its owner agrees.
+    let authority = Authority::of([from_acc.owner, pool_acc.owner]);
     let stx = cipher_clerk::notes::seal(
         &mut state.ledger,
         &mut state.note_pool,
-        &mut state.oracle,
         journal,
         &from_acc,
-        &from_secret,
         &pool_acc,
+        authority,
         note.clone(),
         timestamp_seed(),
     )
@@ -1350,40 +1249,28 @@ fn open_note(state: &mut State, commit_prefix: &str, dest: &str) -> Result<()> {
         );
     }
 
-    // Find the owner account by matching its derived IVK pubkey
-    // against the note's owner field. The owner's secret is its
-    // SpendKey for nullifier derivation.
-    let mut owner_secret_opt: Option<SecretKey> = None;
-    for secret in state.secrets.values() {
-        if let Some(spend_candidate) = SpendKey::from_bytes(secret.to_bytes())
-            && spend_candidate.incoming_viewing_key().public().0 == note.owner.0
-        {
-            owner_secret_opt = Some(secret.clone());
-            break;
-        }
-    }
-    let owner_secret = owner_secret_opt
-        .ok_or_else(|| anyhow!("no local account's IVK pubkey matches the note's owner"))?;
+    // The owner's key is its spend key, for the nullifier.
+    let owner_secret = state
+        .secrets
+        .values()
+        .find(|secret| secret.public_key() == note.owner)
+        .cloned()
+        .ok_or_else(|| anyhow!("no local account's key owns the note"))?;
     let spend = SpendKey::from_bytes(owner_secret.to_bytes())
         .ok_or_else(|| anyhow!("non-canonical owner secret"))?;
 
     let pool_acc = ensure_pool(state, dest_acc.ledger)?;
-    let pool_secret = state
-        .secrets
-        .get(&pool_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret for pool account"))?
-        .clone();
+    let authority = Authority::of([pool_acc.owner, dest_acc.owner]);
 
     let _stx = cipher_clerk::notes::open(
         &mut state.ledger,
         &mut state.note_pool,
-        &mut state.oracle,
         journal,
         &note,
         &spend,
         &pool_acc,
-        &pool_secret,
         &dest_acc,
+        authority,
         timestamp_seed(),
     )
     .map_err(|e| anyhow!("open failed: {e:?}"))?;
@@ -1415,7 +1302,7 @@ fn notes_list(state: &State) -> Result<()> {
                 .ledger
                 .accounts
                 .iter()
-                .find(|(_, a)| a.auth_key.0 == note.owner.0)
+                .find(|(_, a)| a.owner == note.owner.0)
                 .and_then(|(id, _)| state.name_by_id(&AccountId(*id)))
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| hex::encode(&note.owner.0[..6]));
@@ -1449,7 +1336,7 @@ fn fx_revenue_name(currency: u32) -> String {
 /// Look up (or create) the standing FX-revenue liability account for a
 /// currency. Liability/equity-style: clerk's accumulated earnings in
 /// that currency.
-fn ensure_fx_revenue(state: &mut State, currency: u32) -> Result<Account> {
+fn ensure_fx_revenue(state: &mut State, currency: u32) -> Result<Account<Value>> {
     let name = fx_revenue_name(currency);
     if let Some(id) = state.names.get(&name).copied() {
         return state
@@ -1462,31 +1349,16 @@ fn ensure_fx_revenue(state: &mut State, currency: u32) -> Result<Account> {
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let registrar = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
     let kp = Keypair::generate();
     let acct = Account::open(
         AccountKind::Equity,
         journal,
-        kp.public,
+        Holder::Operator(kp.public.0),
         currency,
         BankCode::Equity,
-    );
-    let create = CreateAccount::signed(acct.clone(), registrar);
-    let results = cipher_clerk::apply_account_creations(
-        &mut state.ledger,
-        &[create],
-        &mut state.oracle,
-        timestamp_seed(),
-    );
-    if results[0].status != EventStatus::Created {
-        bail!(
-            "kernel rejected fx-revenue creation `{name}`: {:?}",
-            results[0].status
-        );
-    }
+    )
+    .map_err(|e| anyhow!("{e:?}"))?;
+    create_account(state, &acct).context(format!("fx-revenue account `{name}`"))?;
     state.names.insert(name.clone(), acct.id);
     state.secrets.insert(acct.id.0, kp.secret);
     println!(
@@ -1514,103 +1386,39 @@ fn exchange(
             "exchange requires accounts in different currencies; use `transfer` for same-currency moves"
         );
     }
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
     let from_vault = ensure_vault(state, from_acc.ledger)?;
     let to_vault = ensure_vault(state, to_acc.ledger)?;
-    let to_vault_secret = state
-        .secrets
-        .get(&to_vault.id.0)
-        .ok_or_else(|| {
-            anyhow!(
-                "no secret on file for vault `{}`",
-                vault_name(to_acc.ledger)
-            )
-        })?
-        .clone();
 
-    if fee == 0 {
-        // 4-entry exchange (no fee).
-        let from_amt = state.oracle.commit(from_amount);
-        let to_amt = state.oracle.commit(to_amount);
-        let t = Transfer::builder(journal)
-            .debit(&from_acc, Layer::Settled, from_amt)
-            .credit(&from_vault, Layer::Settled, from_amt)
-            .debit(&to_vault, Layer::Settled, to_amt)
-            .credit(&to_acc, Layer::Settled, to_amt)
-            .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
-        let transfer_id = t.id;
-        let results =
-            state
-                .ledger
-                .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-        let r = &results[0];
-        if r.status != EventStatus::Created {
-            bail!("kernel rejected exchange: {:?}", r.status);
-        }
-        let from_label = currency_display(from_acc.ledger);
-        let to_label = currency_display(to_acc.ledger);
-        println!(
-            "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (transfer {}, ts {})",
-            hex::encode(transfer_id.0),
-            r.timestamp,
-        );
-        return Ok(());
-    }
-
-    // 5-entry exchange with FX-revenue fee.
-    // Per-currency zero-sum on USD: alice's debit (total_from, b1)
-    // must point-equal the sum of the two credits ((from_amount, b2)
-    // + (fee, b3)). For values that's automatic (total = from + fee).
-    // For blindings we need b1 = b2 + b3, so we compose b1 explicitly
-    // from two fresh draws.
-    let fx_revenue = ensure_fx_revenue(state, from_acc.ledger)?;
+    // Four entries, or five with a fee taken in the `from` currency:
+    // each currency's debits equal its credits.
     let total_from = from_amount
         .checked_add(fee)
         .ok_or_else(|| anyhow!("from + fee overflow"))?;
-    let payout_blinding = Blinding::random(&mut rand_core::OsRng);
-    let fee_blinding = Blinding::random(&mut rand_core::OsRng);
-    let total_blinding = {
-        use curve25519_dalek::scalar::Scalar;
-        let p = Scalar::from_canonical_bytes(payout_blinding.0)
-            .into_option()
-            .unwrap();
-        let f = Scalar::from_canonical_bytes(fee_blinding.0)
-            .into_option()
-            .unwrap();
-        Blinding((p + f).to_bytes())
-    };
-    let from_total_amt = state
-        .oracle
-        .commit_with_blinding(total_from, total_blinding);
-    let from_payout_amt = state
-        .oracle
-        .commit_with_blinding(from_amount, payout_blinding);
-    let fee_amt = state.oracle.commit_with_blinding(fee, fee_blinding);
-    let to_amt = state.oracle.commit(to_amount);
-
-    let t = Transfer::builder(journal)
-        .debit(&from_acc, Layer::Settled, from_total_amt)
-        .credit(&from_vault, Layer::Settled, from_payout_amt)
-        .credit(&fx_revenue, Layer::Settled, fee_amt)
-        .debit(&to_vault, Layer::Settled, to_amt)
-        .credit(&to_acc, Layer::Settled, to_amt)
-        .signed_with(&[(&from_acc, &from_secret), (&to_vault, &to_vault_secret)]);
+    let mut t = Transfer::builder(journal)
+        .debit(&from_acc, Layer::Settled, Value(total_from))
+        .credit(&from_vault, Layer::Settled, Value(from_amount));
+    if fee > 0 {
+        let fx_revenue = ensure_fx_revenue(state, from_acc.ledger)?;
+        t = t.credit(&fx_revenue, Layer::Settled, Value(fee));
+    }
+    let t = t
+        .debit(&to_vault, Layer::Settled, Value(to_amount))
+        .credit(&to_acc, Layer::Settled, Value(to_amount))
+        .build();
     let transfer_id = t.id;
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!("kernel rejected exchange: {:?}", r.status);
     }
     let from_label = currency_display(from_acc.ledger);
     let to_label = currency_display(to_acc.ledger);
+    let fee_note = if fee > 0 {
+        format!(" (+{fee} {from_label} fee → fx_revenue)")
+    } else {
+        String::new()
+    };
     println!(
-        "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}` (+{fee} {from_label} fee → fx_revenue) (transfer {}, ts {})",
+        "exchanged {from_amount} {from_label} from `{from}` for {to_amount} {to_label} into `{to}`{fee_note} (transfer {}, ts {})",
         hex::encode(transfer_id.0),
         r.timestamp,
     );
@@ -1623,24 +1431,15 @@ fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let from_acc = state.account_by_name(from)?.clone();
     let to_acc = state.account_by_name(to)?.clone();
-    let from_secret = state
-        .secrets
-        .get(&from_acc.id.0)
-        .ok_or_else(|| anyhow!("no secret on file for `{from}`"))?
-        .clone();
 
-    let amt = state.oracle.commit(amount);
     let t = Transfer::builder(journal)
         .flags(TransferFlags::PENDING)
-        .debit(&from_acc, Layer::Pending, amt)
-        .credit(&to_acc, Layer::Pending, amt)
-        .signed_with(&[(&from_acc, &from_secret)]);
+        .debit(&from_acc, Layer::Pending, Value(amount))
+        .credit(&to_acc, Layer::Pending, Value(amount))
+        .build();
     let pending_id = t.id;
 
-    let results = state
-        .ledger
-        .apply_batch_with_openings(&[t], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!("kernel rejected pending: {:?}", r.status);
     }
@@ -1654,52 +1453,24 @@ fn pending(state: &mut State, from: &str, to: &str, amount: u64) -> Result<()> {
 }
 
 fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Result<()> {
-    use cipher_clerk::ids::TxTemplateId;
     let journal = state
         .journal_id
         .ok_or_else(|| anyhow!("ledger not initialized"))?;
     let pending = find_transfer_by_prefix(&state.ledger, pending_id_prefix)?;
-
-    // Collect debited accounts in first-appearance order.
-    let mut debited: Vec<AccountId> = Vec::new();
-    for e in &pending.entries {
-        if e.direction == Direction::Debit && !debited.contains(&e.account_id) {
-            debited.push(e.account_id);
-        }
-    }
-    let secrets: Vec<SecretKey> = debited
-        .iter()
-        .map(|id| {
-            state
-                .secrets
-                .get(&id.0)
-                .cloned()
-                .ok_or_else(|| anyhow!("no secret for debited account {}", hex::encode(id.0)))
-        })
-        .collect::<Result<_>>()?;
 
     let flags = if is_post {
         TransferFlags::POST_PENDING_TRANSFER
     } else {
         TransferFlags::VOID_PENDING_TRANSFER
     };
-    let mut t = Transfer::default();
-    t.id = TransferId::random();
-    t.journal_id = journal;
-    t.tx_template_id = TxTemplateId::random();
-    t.correlation_id = t.id;
-    t.pending_id = Some(pending.id);
-    t.flags = flags;
+    // The payee captures or releases the reservation.
+    let t = Transfer::builder(journal)
+        .finalizing(pending.id)
+        .flags(flags)
+        .build();
+    let transfer_id = t.id;
 
-    let msg = t.signing_payload();
-    use rand_core::OsRng;
-    t.signatures = secrets.iter().map(|sk| sk.sign(&msg, &mut OsRng)).collect();
-
-    let results =
-        state
-            .ledger
-            .apply_batch_with_openings(&[t.clone()], &mut state.oracle, timestamp_seed());
-    let r = &results[0];
+    let r = apply(state, t);
     if r.status != EventStatus::Created {
         bail!(
             "kernel rejected {}: {:?}",
@@ -1711,18 +1482,15 @@ fn post_or_void(state: &mut State, pending_id_prefix: &str, is_post: bool) -> Re
         "{} pending {} (transfer {}, ts {})",
         if is_post { "posted" } else { "voided" },
         hex::encode(pending.id.0),
-        hex::encode(t.id.0),
+        hex::encode(transfer_id.0),
         r.timestamp,
     );
     Ok(())
 }
 
-fn find_transfer_by_prefix(
-    ledger: &cipher_clerk::helpers::MemLedger,
-    prefix: &str,
-) -> Result<Transfer> {
+fn find_transfer_by_prefix(ledger: &MemLedger, prefix: &str) -> Result<Transfer<Value>> {
     let bytes = hex::decode(prefix.trim()).map_err(|_| anyhow!("invalid hex prefix"))?;
-    let mut hits: Vec<&Transfer> = ledger
+    let mut hits: Vec<&Transfer<Value>> = ledger
         .transfers
         .values()
         .filter(|t| t.id.0.starts_with(&bytes))
@@ -1774,9 +1542,7 @@ fn show_history(state: &State, name: &str, limit: usize) -> Result<()> {
                 Direction::Debit => from = n,
                 Direction::Credit => to = n,
             }
-            if let Some((v, _)) = state.oracle.openings.get(&entry.amount.0) {
-                value = *v;
-            }
+            value = entry.amount.0;
         }
         let id_short = &hex::encode(transfer.id.0)[..12];
         println!(
@@ -1821,6 +1587,56 @@ fn list_accounts(state: &State) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Creates `account` under the journal's registrar, whose key the CLI
+/// holds.
+fn create_account(state: &mut State, account: &Account<Value>) -> Result<()> {
+    let registrar = state
+        .registrar_secret
+        .as_ref()
+        .ok_or_else(|| anyhow!("registrar secret missing — re-init"))?
+        .public_key();
+    let event = Authorized::new(account.clone(), Authority::of([registrar.0]));
+    let results =
+        cipher_clerk::apply_account_creations(&mut state.ledger, &[event], timestamp_seed());
+    match results[0].status {
+        EventStatus::Created => Ok(()),
+        status => bail!("kernel rejected account creation: {status:?}"),
+    }
+}
+
+/// Applies `t` under the authority of the owners the kernel's rule
+/// asks of it. The CLI holds every account's key, so it acts for them.
+fn apply(state: &mut State, t: Transfer<Value>) -> EventResult {
+    let owners = owners_needed(&state.ledger, &t);
+    let event = Authorized::new(t, Authority::of(owners));
+    cipher_clerk::apply_batch(&mut state.ledger, &[event], timestamp_seed())[0]
+}
+
+/// Each entry's owner but a push payment's; for a post or void, the
+/// pending's creditors.
+fn owners_needed(ledger: &MemLedger, t: &Transfer<Value>) -> Vec<Owner> {
+    let account = |e: &Entry<Value>| ledger.accounts.get(&e.account_id.0);
+    let finalizing = t.flags.contains(TransferFlags::POST_PENDING_TRANSFER)
+        || t.flags.contains(TransferFlags::VOID_PENDING_TRANSFER);
+    if finalizing {
+        let pending = t.pending_id.and_then(|id| ledger.transfers.get(&id.0));
+        return pending
+            .into_iter()
+            .flat_map(|p| &p.entries)
+            .filter(|e| e.direction == Direction::Credit)
+            .filter_map(|e| Some(account(e)?.owner))
+            .collect();
+    }
+    let closing_credit = t.flags.contains(TransferFlags::CLOSING_CREDIT);
+    t.entries
+        .iter()
+        .filter_map(|e| {
+            let a = account(e)?;
+            needs_owner(e.direction, a.normal_balance, closing_credit).then_some(a.owner)
+        })
+        .collect()
 }
 
 /// Real systems read a wall-clock ms timestamp; for the demo we step

@@ -1,7 +1,8 @@
-//! Shielded send: alice → bob via the local note pool (L2 graph privacy).
+//! Shielded send: alice → bob via the local note pool (L2, a prototype
+//! that is not for value).
 //!
-//! Walks through the full L1 + L2 stack from the library API, with no
-//! CLI in the loop. Demonstrates:
+//! Walks through the note pool from the library API, with no CLI in
+//! the loop. Demonstrates:
 //!
 //!   1. Setting up a clerk with a vault, shielded-pool, and two
 //!      account holders.
@@ -12,39 +13,39 @@
 //!      kernel transfer, one note commitment inserted into the pool.
 //!   5. Bob opening the note: nullifier published, transparent credit
 //!      to bob's account, double-spend protection.
-//!   6. The chain only sees seal and open; the link between them is
-//!      unobservable.
+//!   6. What the ledger still sees: the transparent legs of seal and
+//!      open, which link them by amount until a zk proof hides them.
 //!
 //! Run with:
 //!
 //!   cargo run --features helpers,viewing-keys,notes --example shielded_send
 
-use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::crypto::Blinding;
+use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::notes::{Note, NotePool, open, seal};
 use cipher_clerk::prelude::*;
 use cipher_clerk::viewing_keys::SpendKey;
 use rand_core::RngCore;
 
-/// Helper: open an account, signed by the journal's registrar, and
-/// confirm the kernel accepts it.
+/// Helper: open an account for `holder` under the journal's registrar,
+/// and confirm the kernel accepts it.
 fn open_account(
     ledger: &mut MemLedger,
-    oracle: &mut MemOracle,
     journal: JournalId,
-    registrar: &Keypair,
+    registrar: Owner,
     kind: AccountKind,
+    holder: Holder,
     currency: u32,
-) -> (Account, Keypair) {
-    let kp = Keypair::generate();
-    let account = Account::open(kind, journal, kp.public, currency, BankCode::Checking);
+) -> Account<Value> {
+    let account = Account::open(kind, journal, holder, currency, BankCode::Checking)
+        .expect("the holder may hold this kind");
     let r = cipher_clerk::apply_account_creations(
         ledger,
-        &[CreateAccount::signed(account.clone(), &registrar.secret)],
-        oracle,
+        &[Authorized::new(account.clone(), Authority::of([registrar]))],
         500_000,
     );
     assert_eq!(r[0].status, EventStatus::Created);
-    (account, kp)
+    account
 }
 
 fn random_rho() -> [u8; 32] {
@@ -58,48 +59,24 @@ fn main() {
     // 1. Bootstrap a clerk.
     // ============================================================
     //
-    // The journal carries the registrar's pubkey. The vault is the
-    // standing asset account that backs deposits; the shielded-pool
-    // is a second asset account whose balance mirrors the total
-    // value held in the L2 note pool.
+    // The journal names its registrar, here the clerk's operator. The
+    // vault is the standing asset account that backs deposits; the
+    // shielded pool is a second asset account whose balance mirrors
+    // the total value held in the L2 note pool. The operator holds
+    // both; Alice and Bob hold their deposits. The clerk acts as the
+    // host: it names the owners each event acts for.
     let mut ledger = MemLedger::new();
-    let mut oracle = MemOracle::new();
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
+    let operator: Owner = [0x0C; 32];
+    let journal = ledger.bootstrap_journal(operator, /* code */ 1);
     let usd = Iso4217::USD.as_ledger_id();
+    let alice_kp = Keypair::generate();
+    let bob_kp = Keypair::generate();
 
-    let (alice, alice_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Liability,
-        usd,
-    );
-    let (bob, bob_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Liability,
-        usd,
-    );
-    let (vault, vault_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Asset,
-        usd,
-    );
-    let (shielded_pool, pool_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Asset,
-        usd,
-    );
+    let mut create = |kind, holder| open_account(&mut ledger, journal, operator, kind, holder, usd);
+    let alice = create(AccountKind::Liability, Holder::User(alice_kp.public.0));
+    let bob = create(AccountKind::Liability, Holder::User(bob_kp.public.0));
+    let vault = create(AccountKind::Asset, Holder::Operator(operator));
+    let shielded_pool = create(AccountKind::Asset, Holder::Operator(operator));
     println!("Opened: alice, bob, vault, shielded_pool (USD).");
 
     // ============================================================
@@ -107,13 +84,17 @@ fn main() {
     // ============================================================
     //
     // A normal transparent transfer. The vault is debited, alice is
-    // credited; the kernel checks zero-sum and applies.
-    let fund = oracle.commit(200);
+    // credited; the kernel checks zero-sum and the operator's authority
+    // over the vault, and applies.
     let fund_t = Transfer::builder(journal)
-        .debit(&vault, Layer::Settled, fund)
-        .credit(&alice, Layer::Settled, fund)
-        .signed_with(&[(&vault, &vault_kp.secret)]);
-    let r = ledger.apply_batch_with_openings(&[fund_t], &mut oracle, 600_000);
+        .debit(&vault, Layer::Settled, Value(200))
+        .credit(&alice, Layer::Settled, Value(200))
+        .build();
+    let r = cipher_clerk::apply_batch(
+        &mut ledger,
+        &[Authorized::new(fund_t, Authority::of([operator]))],
+        600_000,
+    );
     assert_eq!(r[0].status, EventStatus::Created);
     println!("Funded alice with 200 USD from the vault.");
 
@@ -121,8 +102,8 @@ fn main() {
     // 3. Bob's spend key.
     // ============================================================
     //
-    // Bob's account auth_key signs transfers debiting his account.
-    // For receiving shielded notes he also needs a SpendKey: its
+    // Bob's account is owned by his public key. For receiving
+    // shielded notes he also needs a SpendKey: its
     // public form (`pk = ivk * G`) is what notes are addressed to
     // (`note.owner`); its scalar derives the IVK that unlocks the
     // sealed envelope; its bytes are the input to the per-note
@@ -145,7 +126,9 @@ fn main() {
     // in the nullifier derivation).
     //
     // `notes::seal` does the kernel-bridge plumbing:
-    //   - Debit alice by `note.value` against the shielded-pool.
+    //   - Debit alice by `note.value` against the shielded pool, on
+    //     the authority of Alice and of the operator, whose pool asset
+    //     the credit shrinks.
     //   - Insert `note.commitment()` into the pool's Merkle tree.
     //   - Return the `ShieldedTransfer` linking the kernel transfer
     //     to the new commitment.
@@ -160,11 +143,10 @@ fn main() {
     let stx = seal(
         &mut ledger,
         &mut pool,
-        &mut oracle,
         journal,
         &alice,
-        &alice_kp.secret,
         &shielded_pool,
+        Authority::of([alice.owner, operator]),
         note.clone(),
         700_000,
     )
@@ -183,24 +165,23 @@ fn main() {
     // SpendKey + the note's `rho`. The pool refuses any subsequent
     // spend of the same note (double-spend protection). The kernel
     // applies a transparent debit on shielded_pool and a credit on
-    // bob's account — the standard ledger update.
+    // bob's account, on the operator's authority over the pool.
     //
-    // From the chain's perspective:
-    //   - At step 4 the chain saw alice → shielded_pool, value
-    //     hidden in a Pedersen commit.
-    //   - At step 5 the chain sees shielded_pool → bob, also hidden.
-    //   - The two operations are unlinkable: the nullifier reveals
-    //     no information about which pool slot was spent.
+    // From the ledger's perspective:
+    //   - At step 4 it saw alice → shielded_pool, 50 USD.
+    //   - At step 5 it sees shielded_pool → bob, 50 USD.
+    //   - The nullifier reveals nothing about which pool slot was
+    //     spent, but the amounts and timing link the two: the zk
+    //     proof that would hide them is not built.
     let stx = open(
         &mut ledger,
         &mut pool,
-        &mut oracle,
         journal,
         &note,
         &bob_spend,
         &shielded_pool,
-        &pool_kp.secret,
         &bob,
+        Authority::of([operator]),
         800_000,
     )
     .expect("open succeeds");
@@ -221,13 +202,12 @@ fn main() {
     match open(
         &mut ledger,
         &mut pool,
-        &mut oracle,
         journal,
         &note,
         &bob_spend,
         &shielded_pool,
-        &pool_kp.secret,
         &bob,
+        Authority::of([operator]),
         900_000,
     ) {
         Err(cipher_clerk::notes::NotePoolError::DoubleSpend) => {
@@ -249,6 +229,6 @@ fn hex_short(bytes: &[u8]) -> String {
     for b in &bytes[..8.min(bytes.len())] {
         s.push_str(&format!("{:02x}", b));
     }
-    s.push_str("…");
+    s.push('…');
     s
 }

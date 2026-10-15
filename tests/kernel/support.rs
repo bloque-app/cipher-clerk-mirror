@@ -9,9 +9,9 @@
 #![allow(dead_code, unused_imports)]
 
 pub use cipher_clerk::codec::{self, Codec};
+pub use cipher_clerk::helpers::MemLedger;
 pub use cipher_clerk::ids::{AccountId, ExternalId, JournalId, Owner, TransferId, TxTemplateId};
-pub use cipher_clerk::kernel_v2::helpers::MemLedger;
-pub use cipher_clerk::kernel_v2::{
+pub use cipher_clerk::kernel::{
     Account, AccountFlags, Authority, Authorized, BalancePair, Direction, Entry, EventResult,
     EventStatus, Journal, Layer, LedgerState, Net, NetKind, PendingStatus, Transfer,
     TransferBuilder, TransferEvent, TransferFlags, Value, ValueModel, apply_account_creations,
@@ -25,7 +25,7 @@ macro_rules! spec {
             $(
                 #[test]
                 fn $test() {
-                    super::$test::<cipher_clerk::kernel_v2::Value>();
+                    super::$test::<cipher_clerk::kernel::Value>();
                 }
             )*
         }

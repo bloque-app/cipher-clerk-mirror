@@ -16,9 +16,8 @@
 use alloc::vec::Vec;
 
 use crate::ids::Owner;
-use crate::types::Direction;
+use crate::types::{Account, Direction, Transfer};
 
-use super::types::{Account, Transfer};
 use super::value::ValueModel;
 
 /// The ids an event's caller proved it holds, and whether the event is

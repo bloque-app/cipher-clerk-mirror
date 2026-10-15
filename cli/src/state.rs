@@ -7,14 +7,9 @@
 //! - `accounts.csv` — name + summary fields + a hex'd rkyv archive of
 //!   the full kernel-side `Account` for round-trip fidelity.
 //! - `transfers.csv` — the same shape for `Transfer`.
-//! - `openings.csv` — the demo-mode plaintext oracle (commit → value +
-//!   blinding). In a privacy-preserving deployment this lives in the
-//!   user's wallet, not on disk; we keep it here so `balance` and
-//!   `history` can show numbers.
 //!
 //! On `load`, the on-disk state is hydrated into an in-memory
-//! `MemLedger` + `MemOracle`. On `save`, both are flattened back to
-//! CSV. This is "snapshot persistence" — fine for a demo at small
+//! `MemLedger`. On `save`, it is flattened back to CSV. This is "snapshot persistence" — fine for a demo at small
 //! scales; production would mutate per-record.
 
 use std::collections::BTreeMap;
@@ -24,15 +19,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use cipher_clerk::crypto::Blinding;
-use cipher_clerk::helpers::{HistoryEntry, MemLedger, MemOracle};
+use cipher_clerk::helpers::{HistoryEntry, MemLedger};
 use cipher_clerk::notes::{Note, NotePool, Nullifier};
 use cipher_clerk::prelude::*;
-use cipher_clerk::state::PendingStatus;
 
 /// Demo state. `pub` everywhere for the CLI's convenience.
 pub struct State {
     pub ledger: MemLedger,
-    pub oracle: MemOracle,
     pub journal_id: Option<JournalId>,
     pub registrar_secret: Option<SecretKey>,
     /// name → account id.
@@ -51,7 +44,6 @@ impl Default for State {
     fn default() -> Self {
         Self {
             ledger: MemLedger::new(),
-            oracle: MemOracle::new(),
             journal_id: None,
             registrar_secret: None,
             names: BTreeMap::new(),
@@ -91,13 +83,6 @@ struct TransferRow {
     credit_account: String,
     value: u64,
     archive_hex: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct OpeningRow {
-    amount_commit_hex: String,
-    value: u64,
-    blinding_hex: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,7 +138,7 @@ impl State {
         for row in accounts {
             let id_bytes = decode_id_16(&row.id_hex, "account.id")?;
             let archive_bytes = hex::decode(&row.archive_hex).context("account.archive_hex")?;
-            let account: Account = rkyv::from_bytes::<Account, rkyv::rancor::Error>(&archive_bytes)
+            let account = rkyv::from_bytes::<Account<Value>, rkyv::rancor::Error>(&archive_bytes)
                 .context("rkyv-deserialize account")?;
             state.ledger.accounts.insert(id_bytes, account);
             state.names.insert(row.name.clone(), AccountId(id_bytes));
@@ -167,9 +152,8 @@ impl State {
         for row in transfers {
             let id_bytes = decode_id_16(&row.id_hex, "transfer.id")?;
             let archive_bytes = hex::decode(&row.archive_hex).context("transfer.archive_hex")?;
-            let transfer: Transfer =
-                rkyv::from_bytes::<Transfer, rkyv::rancor::Error>(&archive_bytes)
-                    .context("rkyv-deserialize transfer")?;
+            let transfer = rkyv::from_bytes::<Transfer<Value>, rkyv::rancor::Error>(&archive_bytes)
+                .context("rkyv-deserialize transfer")?;
             // Rebuild secondary index entries from the transfer's entries.
             let mut seen = std::collections::BTreeSet::new();
             for entry in &transfer.entries {
@@ -186,19 +170,6 @@ impl State {
                 }
             }
             state.ledger.transfers.insert(id_bytes, transfer);
-        }
-
-        // --- openings ---
-        let openings: Vec<OpeningRow> = read_all(&path.join("openings.csv"))?;
-        for row in openings {
-            let commit_bytes = decode_bytes_32(&row.amount_commit_hex, "amount_commit")?;
-            let blinding_bytes = decode_bytes_32(&row.blinding_hex, "blinding")?;
-            let blinding = Blinding::from_bytes(blinding_bytes)
-                .ok_or_else(|| anyhow!("non-canonical blinding"))?;
-            state
-                .oracle
-                .openings
-                .insert(commit_bytes, (row.value, blinding));
         }
 
         // --- pending statuses ---
@@ -266,7 +237,7 @@ impl State {
                 let journal = self.ledger.journals.get(&jid.0).expect("journal present");
                 MetaRow {
                     journal_id_hex: hex::encode(jid.0),
-                    registrar_pub_hex: hex::encode(journal.registrar_auth_key.0),
+                    registrar_pub_hex: hex::encode(journal.registrar),
                     registrar_secret_hex: hex::encode(sec.to_bytes()),
                     code: journal.code,
                 }
@@ -313,8 +284,7 @@ impl State {
         // --- transfers ---
         let mut transfer_rows: Vec<TransferRow> = Vec::new();
         for (id_bytes, transfer) in &self.ledger.transfers {
-            let (debit_account, credit_account, amount, value) =
-                summarize_transfer(transfer, &self.oracle, &by_id);
+            let (debit_account, credit_account, value) = summarize_transfer(transfer, &by_id);
             let archive = rkyv::to_bytes::<rkyv::rancor::Error>(transfer)
                 .context("rkyv-serialize transfer")?;
             transfer_rows.push(TransferRow {
@@ -325,24 +295,10 @@ impl State {
                 value,
                 archive_hex: hex::encode(archive.as_ref()),
             });
-            let _ = amount;
         }
         // Stable order: oldest-first.
         transfer_rows.sort_by_key(|r| r.timestamp);
         write_all(&path.join("transfers.csv"), &transfer_rows)?;
-
-        // --- openings ---
-        let opening_rows: Vec<OpeningRow> = self
-            .oracle
-            .openings
-            .iter()
-            .map(|(commit, (value, blinding))| OpeningRow {
-                amount_commit_hex: hex::encode(commit),
-                value: *value,
-                blinding_hex: hex::encode(blinding.0),
-            })
-            .collect();
-        write_all(&path.join("openings.csv"), &opening_rows)?;
 
         // --- pending statuses ---
         let pending_rows: Vec<PendingStatusRow> = self
@@ -401,7 +357,7 @@ impl State {
         Ok(())
     }
 
-    pub fn account_by_name(&self, name: &str) -> Result<&Account> {
+    pub fn account_by_name(&self, name: &str) -> Result<&Account<Value>> {
         let id = self
             .names
             .get(name)
@@ -419,95 +375,24 @@ impl State {
             .map(|(k, _)| k.as_str())
     }
 
-    /// Compute the *Settled-layer* signed net balance for `account`,
-    /// summing entry values per side and applying the auto-derived
-    /// effects of any post/void of a pending transfer.
-    pub fn balance_value(&self, account: &Account) -> Result<i64> {
-        let id = account.id;
-        let mut settled_dr: u64 = 0;
-        let mut settled_cr: u64 = 0;
-
-        // First pass: account for direct entries on Settled.
-        for transfer in self.ledger.transfers.values() {
-            for entry in &transfer.entries {
-                if entry.account_id != id || entry.layer != Layer::Settled {
-                    continue;
-                }
-                let (value, _) = self
-                    .oracle
-                    .openings
-                    .get(&entry.amount.0)
-                    .copied()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "opening missing for entry on transfer {}",
-                            hex::encode(transfer.id.0)
-                        )
-                    })?;
-                match entry.direction {
-                    Direction::Debit => settled_dr = settled_dr.saturating_add(value),
-                    Direction::Credit => settled_cr = settled_cr.saturating_add(value),
-                }
-            }
-        }
-
-        // Second pass: posts of a prior pending also add to Settled
-        // (kernel's auto-derived delta).
-        for transfer in self.ledger.transfers.values() {
-            if !transfer
-                .flags
-                .contains(TransferFlags::POST_PENDING_TRANSFER)
-            {
-                continue;
-            }
-            let pending_id = match transfer.pending_id {
-                Some(id) => id,
-                None => continue,
-            };
-            let pending = match self.ledger.transfers.get(&pending_id.0) {
-                Some(p) => p,
-                None => continue,
-            };
-            for entry in &pending.entries {
-                if entry.account_id != id {
-                    continue;
-                }
-                let (value, _) = self
-                    .oracle
-                    .openings
-                    .get(&entry.amount.0)
-                    .copied()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "opening missing for pending entry on transfer {}",
-                            hex::encode(pending.id.0)
-                        )
-                    })?;
-                match entry.direction {
-                    Direction::Debit => settled_dr = settled_dr.saturating_add(value),
-                    Direction::Credit => settled_cr = settled_cr.saturating_add(value),
-                }
-            }
-        }
-
-        let net = settled_cr as i128 - settled_dr as i128;
-        let net = match account.normal_balance {
-            Direction::Debit => -net,
-            Direction::Credit => net,
-        };
-        Ok(net as i64)
+    /// The account's Settled balance on its normal side.
+    pub fn balance_value(&self, account: &Account<Value>) -> Result<i128> {
+        let stored = self
+            .ledger
+            .accounts
+            .get(&account.id.0)
+            .ok_or_else(|| anyhow!("account {} missing", hex::encode(account.id.0)))?;
+        Ok(stored.net(Layer::Settled))
     }
 }
 
 fn summarize_transfer(
-    t: &Transfer,
-    oracle: &MemOracle,
+    t: &Transfer<Value>,
     name_by_id: &BTreeMap<&[u8; 16], &String>,
-) -> (String, String, [u8; 32], u64) {
+) -> (String, String, u64) {
     let mut debit_name = String::from("?");
     let mut credit_name = String::from("?");
     let mut value: u64 = 0;
-    let mut commit_bytes = [0u8; 32];
     for entry in &t.entries {
         let n = name_by_id
             .get(&entry.account_id.0)
@@ -518,12 +403,9 @@ fn summarize_transfer(
             Direction::Debit => debit_name = n,
             Direction::Credit => credit_name = n,
         }
-        commit_bytes = entry.amount.0;
-        if let Some((v, _)) = oracle.openings.get(&entry.amount.0) {
-            value = *v;
-        }
+        value = entry.amount.0;
     }
-    (debit_name, credit_name, commit_bytes, value)
+    (debit_name, credit_name, value)
 }
 
 // ----- CSV helpers -----

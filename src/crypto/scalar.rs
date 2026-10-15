@@ -4,10 +4,10 @@ use rkyv::{Archive, Deserialize, Serialize};
 /// A blinding factor used to hide an `Amount`. 32 bytes on the wire,
 /// representing a canonical scalar mod ℓ on Curve25519.
 ///
-/// The user supplies blindings when constructing amounts (`Amount::commit`)
-/// and when revealing them (`Reveal { value, blinding }` returned from
-/// the oracle). Two amounts that share a blinding compose easily;
-/// otherwise blindings must be coordinated to make a transfer balance.
+/// The user supplies blindings when constructing amounts
+/// (`Amount::commit`) and when opening them. Two amounts that share a
+/// blinding compose easily; otherwise blindings must be coordinated to
+/// make their sums balance.
 ///
 /// # Canonicality contract
 ///

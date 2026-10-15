@@ -1,15 +1,12 @@
 //! Property test for bilateral settlement: random sequences of
-//! cross-clerk transfers in both directions must always reconcile to
-//! identity at every snapshot.
+//! cross-clerk transfers in both directions always reconcile, at every
+//! snapshot, from each clerk's pseudo-account rows.
 
 #![cfg(all(feature = "helpers", feature = "settlement"))]
 
-use cipher_clerk::crypto::{Amount, Blinding, Keypair};
-use cipher_clerk::helpers::{MemLedger, MemOracle};
+use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::prelude::*;
-use cipher_clerk::settlement::{SettlementClaim, reconcile, sum_commits};
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::traits::Identity;
+use cipher_clerk::settlement::{SettlementClaim, reconcile};
 use proptest::prelude::*;
 
 #[derive(Debug, Clone)]
@@ -32,135 +29,95 @@ fn step_strategy() -> impl Strategy<Value = Step> {
     (dir_strategy(), 1u32..50).prop_map(|(dir, amount)| Step { dir, amount })
 }
 
+/// One clerk: its operator key registers accounts and signs claims;
+/// a user wallet; the pseudo-accounts toward its peer.
 struct Clerk {
     ledger: MemLedger,
-    oracle: MemOracle,
     journal: JournalId,
-    registrar: Keypair,
-    user: Account,
-    user_kp: Keypair,
-    outgoing_to_peer: Account,
-    outgoing_kp: Keypair,
-    incoming_from_peer: Account,
-    incoming_kp: Keypair,
+    operator: Keypair,
+    user: Account<Value>,
+    /// What the clerk owes its peer: credit-normal.
+    outgoing_to_peer: Account<Value>,
+    /// What the peer owes the clerk: debit-normal.
+    incoming_from_peer: Account<Value>,
 }
 
-fn open_account(
-    ledger: &mut MemLedger,
-    oracle: &mut MemOracle,
-    journal: JournalId,
-    registrar: &Keypair,
-    kind: AccountKind,
-) -> (Account, Keypair) {
-    let kp = Keypair::generate();
-    let acct = Account::open(kind, journal, kp.public, Iso4217::USD, BankCode::Checking);
-    let r = cipher_clerk::apply_account_creations(
-        ledger,
-        &[CreateAccount::signed(acct.clone(), &registrar.secret)],
-        oracle,
-        500_000,
-    );
-    assert_eq!(r[0].status, EventStatus::Created);
-    (acct, kp)
+impl Clerk {
+    fn operator(&self) -> Owner {
+        self.operator.public.0
+    }
+
+    fn apply(&mut self, t: Transfer<Value>, owners: &[Owner], ts: u64) -> EventStatus {
+        let event = Authorized::new(t, Authority::of(owners.iter().copied()));
+        cipher_clerk::apply_batch(&mut self.ledger, &[event], ts)[0].status
+    }
+
+    /// The net flow to the peer: what the clerk owes it, less what it
+    /// is owed.
+    fn net_flow(&self) -> i128 {
+        let net = |a: &Account<Value>| self.ledger.accounts[&a.id.0].net(Layer::Settled);
+        net(&self.outgoing_to_peer) - net(&self.incoming_from_peer)
+    }
 }
 
 fn bootstrap() -> Clerk {
     let mut ledger = MemLedger::new();
-    let mut oracle = MemOracle::new();
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, 1);
-    let (user, user_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
+    let operator = Keypair::generate();
+    let journal = ledger.bootstrap_journal(operator.public, 1);
+    let usd = Iso4217::USD;
+    let open =
+        |kind, holder| Account::open(kind, journal, holder, usd, BankCode::Checking).unwrap();
+    let ops = Holder::Operator(operator.public.0);
+    let user = open(
         AccountKind::Liability,
+        Holder::User(Keypair::generate().public.0),
     );
-    let (vault, vault_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Asset,
-    );
-    let (outgoing, outgoing_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Liability,
-    );
-    let (incoming, incoming_kp) = open_account(
-        &mut ledger,
-        &mut oracle,
-        journal,
-        &registrar,
-        AccountKind::Asset,
-    );
-
-    // Fund the user generously.
-    let fund = oracle.commit(1_000_000);
-    let t = Transfer::builder(journal)
-        .debit(&vault, Layer::Settled, fund)
-        .credit(&user, Layer::Settled, fund)
-        .signed_with(&[(&vault, &vault_kp.secret)]);
-    let r = ledger.apply_batch_with_openings(&[t], &mut oracle, 600_000);
-    assert_eq!(r[0].status, EventStatus::Created);
-
-    Clerk {
+    let vault = open(AccountKind::Asset, ops);
+    let outgoing = open(AccountKind::Liability, ops);
+    let incoming = open(AccountKind::Asset, ops);
+    let creations = [&user, &vault, &outgoing, &incoming]
+        .map(|a| Authorized::new(a.clone(), Authority::of([operator.public.0])));
+    cipher_clerk::apply_account_creations(&mut ledger, &creations, 500_000);
+    let mut clerk = Clerk {
         ledger,
-        oracle,
         journal,
-        registrar,
+        operator,
         user,
-        user_kp,
         outgoing_to_peer: outgoing,
-        outgoing_kp,
         incoming_from_peer: incoming,
-        incoming_kp,
-    }
+    };
+    // Fund the user generously.
+    let fund = Transfer::builder(journal)
+        .debit(&vault, Layer::Settled, Value(1_000_000))
+        .credit(&clerk.user, Layer::Settled, Value(1_000_000))
+        .build();
+    let operator = clerk.operator();
+    assert_eq!(
+        clerk.apply(fund, &[operator], 600_000),
+        EventStatus::Created
+    );
+    clerk
 }
 
-fn point_for(account: &Account, layer_idx: usize) -> RistrettoPoint {
-    let bp = &account.balances[layer_idx];
-    let dr = bp.dr.to_point().unwrap_or_else(RistrettoPoint::identity);
-    let cr = bp.cr.to_point().unwrap_or_else(RistrettoPoint::identity);
-    cr - dr
-}
-
-fn settled_idx() -> usize {
-    Layer::Settled.as_index()
-}
-
-/// Cross-clerk transfer: sender debits its `user`, credits its
-/// `outgoing_to_peer`; receiver debits its `incoming_from_peer`,
-/// credits its `user`. Same Pedersen commit on both sides so blindings
-/// line up at settlement time.
+/// Cross-clerk transfer: the sender debits its user into its
+/// outgoing-to-peer account on the user's authority; the receiver
+/// debits its incoming-from-peer account, whose growth its operator
+/// vouches for, and credits its user.
 fn cross_transfer(sender: &mut Clerk, receiver: &mut Clerk, amount: u64, ts: u64) -> bool {
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    let amt = Amount::commit(amount, &blinding);
-    sender.oracle.openings.insert(amt.0, (amount, blinding));
-    receiver.oracle.openings.insert(amt.0, (amount, blinding));
-
-    let st = Transfer::builder(sender.journal)
-        .debit(&sender.user, Layer::Settled, amt)
-        .credit(&sender.outgoing_to_peer, Layer::Settled, amt)
-        .signed_with(&[(&sender.user, &sender.user_kp.secret)]);
-    let r = sender
-        .ledger
-        .apply_batch_with_openings(&[st], &mut sender.oracle, ts);
-    if r[0].status != EventStatus::Created {
+    let out = Transfer::builder(sender.journal)
+        .debit(&sender.user, Layer::Settled, Value(amount))
+        .credit(&sender.outgoing_to_peer, Layer::Settled, Value(amount))
+        .build();
+    let user = sender.user.owner;
+    if sender.apply(out, &[user], ts) != EventStatus::Created {
         return false;
     }
-
-    let rt = Transfer::builder(receiver.journal)
-        .debit(&receiver.incoming_from_peer, Layer::Settled, amt)
-        .credit(&receiver.user, Layer::Settled, amt)
-        .signed_with(&[(&receiver.incoming_from_peer, &receiver.incoming_kp.secret)]);
-    let r = receiver
-        .ledger
-        .apply_batch_with_openings(&[rt], &mut receiver.oracle, ts);
-    r[0].status == EventStatus::Created
+    let incoming = Transfer::builder(receiver.journal)
+        .debit(&receiver.incoming_from_peer, Layer::Settled, Value(amount))
+        .credit(&receiver.user, Layer::Settled, Value(amount))
+        .build();
+    let operator = receiver.operator();
+    receiver.apply(incoming, &[operator], ts) == EventStatus::Created
 }
 
 proptest! {
@@ -175,60 +132,26 @@ proptest! {
     ) {
         let mut c1 = bootstrap();
         let mut c2 = bootstrap();
-        let c1_pk = c1.registrar.public;
-        let c2_pk = c2.registrar.public;
         let mut ts = 700_000u64;
 
         for step in &steps {
             ts += 100;
-            let v = step.amount as u64;
-            match step.dir {
-                Direction12::OneToTwo => {
-                    let _ = cross_transfer(&mut c1, &mut c2, v, ts);
-                }
-                Direction12::TwoToOne => {
-                    let _ = cross_transfer(&mut c2, &mut c1, v, ts);
-                }
-            }
+            let v = u64::from(step.amount);
+            let moved = match step.dir {
+                Direction12::OneToTwo => cross_transfer(&mut c1, &mut c2, v, ts),
+                Direction12::TwoToOne => cross_transfer(&mut c2, &mut c1, v, ts),
+            };
+            prop_assert!(moved);
 
-            // Snapshot reconcile invariant. Net flow from c1 to c2 =
-            // (c1.outgoing.cr − .dr) − (c1.incoming.dr − .cr).
-            let layer = settled_idx();
-            let net_c1 =
-                point_for(&c1.ledger.accounts[&c1.outgoing_to_peer.id.0], layer)
-                    - {
-                        let a = &c1.ledger.accounts[&c1.incoming_from_peer.id.0];
-                        let bp = &a.balances[layer];
-                        let dr = bp.dr.to_point().unwrap_or_else(RistrettoPoint::identity);
-                        let cr = bp.cr.to_point().unwrap_or_else(RistrettoPoint::identity);
-                        dr - cr
-                    };
-            let net_c2 =
-                point_for(&c2.ledger.accounts[&c2.outgoing_to_peer.id.0], layer)
-                    - {
-                        let a = &c2.ledger.accounts[&c2.incoming_from_peer.id.0];
-                        let bp = &a.balances[layer];
-                        let dr = bp.dr.to_point().unwrap_or_else(RistrettoPoint::identity);
-                        let cr = bp.cr.to_point().unwrap_or_else(RistrettoPoint::identity);
-                        dr - cr
-                    };
-
-            let claim_c1 = SettlementClaim::sign(
-                c1_pk, c2_pk, Iso4217::USD.as_ledger_id(),
-                500_000, u64::MAX,
-                Amount::from_point(&net_c1),
-                &c1.registrar.secret,
+            let usd = Iso4217::USD.as_ledger_id();
+            let claim = |me: &Clerk, peer: &Clerk| SettlementClaim::sign(
+                me.operator.public, peer.operator.public, usd,
+                500_000, u64::MAX, me.net_flow(), &me.operator.secret,
             );
-            let claim_c2 = SettlementClaim::sign(
-                c2_pk, c1_pk, Iso4217::USD.as_ledger_id(),
-                500_000, u64::MAX,
-                Amount::from_point(&net_c2),
-                &c2.registrar.secret,
-            );
+            let claim_c1 = claim(&c1, &c2);
+            let claim_c2 = claim(&c2, &c1);
             prop_assert!(reconcile(&claim_c1, &claim_c2).is_ok());
-            // Sum-of-commits is identity at every snapshot.
-            let sum = sum_commits(&claim_c1.net_flow, &claim_c2.net_flow);
-            prop_assert_eq!(sum.0, [0u8; 32]);
+            prop_assert_eq!(claim_c1.net_flow + claim_c2.net_flow, 0);
         }
     }
 }

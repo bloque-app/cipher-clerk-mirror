@@ -85,7 +85,7 @@ impl Amount {
 /// The fixed second Pedersen generator `H`, derived deterministically
 /// from a domain-separated hash so it's a nothing-up-my-sleeve point.
 /// Most users won't need this directly — use `Amount::commit` instead —
-/// but it's exposed for users implementing custom oracles or tooling.
+/// but it's exposed for interop tooling.
 ///
 /// Under `pvm-precompile`, returns from a precomputed compressed-byte
 /// constant so the on-PVM trace doesn't run Elligator2 + the post-
@@ -130,5 +130,19 @@ mod pedersen_h_const_pin {
             PEDERSEN_H_COMPRESSED.to_bytes(),
             "PEDERSEN_H_COMPRESSED const drifted from dynamic derivation"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::Blinding;
+    use crate::crypto::scalar::tests::non_canonical_with_bit_255_clear;
+
+    #[test]
+    #[should_panic(expected = "Blinding must be canonical")]
+    fn commit_refuses_a_blinding_above_the_group_order() {
+        let [_, above, _] = non_canonical_with_bit_255_clear();
+        Amount::commit(5, &Blinding(above));
     }
 }
