@@ -108,6 +108,16 @@ policy:
   without this a settled window could be presented again.
 - **Window numbers follow one schedule** (VOS), never a counter each
   space keeps.
+- **Only payments move pseudo-accounts** (Clerk agent): the agent holds
+  the operator's authority, which owns them, so any other transfer it
+  applied could mint from `incoming_from` or push into `outgoing_to`.
+  It applies no transfer that touches one but a payment's two halves.
+- **The payer is the client's own account** (Clerk agent): `send` adds
+  the operator's authority, which covers every account the operator
+  owns. The library refuses a pseudo-account as payer but cannot tell
+  the operator's other accounts from a client's, so the agent passes
+  only an account the client controls, and narrows the authority to
+  the payer and `outgoing_to` (`limited_to`).
 - **No void of a payment** (Clerk agent): a reversal is a payment the
   other way.
 - **B's exposure is a window's worth of credits** (Clerk agent): a
@@ -124,25 +134,29 @@ policy:
 ## The fit check
 
 `fit/` runs the kernel as a VOS agent would, depending on nothing of
-VOS's agent framework, only on the PVM interpreter and linker VOS
-master pins:
+VOS's agent framework, only on the PVM interpreter and ELF linker VOS
+master pins (`vos-pvm`, `vos-pvm-compiler`):
 
 ```sh
 cargo test --manifest-path fit/Cargo.toml -- --nocapture
 ```
 
-It builds a guest with the toolchain and target VOS uses for its PVM
-programs (`riscv64em-vos`: RV64EM, `lp64e`, abort on panic) and runs
-it as a refine invocation.
+It builds the guest with the guest recipe of VOS's vos-core branch
+(`pvm/guest/`): the `riscv64em-vos` target, which master's actors build
+for too (RV64EM, `lp64e`, abort on panic), the standard-program linker
+script and the pinned guest toolchain. It links the ELF with
+`link_elf_spi` and runs it on master's interpreter as a refine
+invocation. A payment below is a two-entry transfer within one space,
+from a wallet to a wallet.
 
 | Check | What it shows | Measured |
 |---|---|---|
-| Host and PVM agree | Every status and every state row, byte for byte, natively and on the PVM, from an optimized and an unoptimized guest build | A scenario of 49 events of every kind, a batch of payments, 600 arbitrary scripts |
+| Host and PVM agree | Every status and every state row, byte for byte, natively and on the PVM, from an optimized and an unoptimized guest build | A scenario of 49 events of every kind, a batch of payments, and 600 arbitrary inputs, 237 of which decode as scripts and run the kernel |
 | Witnessable | Every key the kernel touches is a point key its event names, or the row it finalizes or voids names | 196 accesses over 47 events or chains; at most 10 for one |
 | No hashing, no curve | The unoptimized guest, whose every reachable function keeps its symbol, links nothing of `blake2`, `digest`, `sha2`, `curve25519-dalek` or `cipher_clerk::crypto` | 0 for any input |
-| Heap | The kernel's agent-side heap per event, against a handler's 64 KiB | At most 5.2 KB at peak for any event; 34 allocations and 7.4 KB asked per payment; a batch of 1000 payments peaks at 20.7 KB |
-| Gas | The interpreter's metering, including decoding the event and writing its rows out | About 175,000 gas per payment |
-| Panic-free | Arbitrary bytes, mutated scripts and arbitrary events, under `panic = "abort"` natively and on the PVM | 15,000 cases per run natively, 600 on the PVM |
+| Heap | The kernel's agent-side heap per event, against a handler's 64 KiB | At most 5.2 KB at peak for any event; 34 allocations and 7.4 KB asked per payment; a batch of 1000 payments peaks at 20.7 KB. The guest's own heap holds its in-guest store, so it is not an agent's |
+| Gas | The interpreter's metering of a payment on the guest's own store, including decoding it from the script and writing its rows out | About 175,000 gas per payment |
+| Panic-free | Arbitrary bytes, mutated scripts and arbitrary events, under `panic = "abort"` natively and on the PVM | 15,000 cases per run natively, of which about 5,800 run the kernel (150,000 in a longer run); 600 on the PVM, of which 237 run it |
 
 What it does not show: determinism for every input, as opposed to
 the inputs it runs; the host's side (serving witnessed reads from

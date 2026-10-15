@@ -628,6 +628,19 @@ carry them:
   number on a shared schedule derived from JAM time, never a counter
   each space keeps, or two spaces' "window 7" would name unrelated
   spans.
+- **Only payments move pseudo-accounts** (Clerk agent). The agent holds
+  the operator's authority, which owns every pseudo-account, so any
+  other transfer it applied under that authority could debit
+  `incoming_from(A)` into a user's account, minting, or push into
+  `outgoing_to(B)` outside a payment. It applies no transfer that
+  touches a pseudo-account but a payment's two halves.
+- **The payer is the client's own account** (Clerk agent). `send`'s
+  transfer carries the operator's authority beside the payer's, and
+  that authority covers every account the operator owns: a payer that
+  is the operator's vault would pay out of the bank's assets on the
+  client's request. `send` refuses a pseudo-account as payer; the other
+  operator accounts are the agent's to refuse, and the agent narrows
+  the authority to the payer and `outgoing_to(B)` with `limited_to`.
 - **No void of a payment** (Clerk agent). Voiding a sent payment
   mirrors it as a credit to the payer and a debit of `outgoing_to(B)`,
   which A's operator alone may authorize after B has credited the
