@@ -355,15 +355,8 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // ----- post-update negativity check on flagged accounts -----
     for (idx, touched) in &touched_per_account {
-        let acct = &loaded[*idx];
-        let nets = match net_balance_points(acct, touched) {
-            Ok(n) => n,
-            Err(s) => return s,
-        };
-        for (_layer, net_commit) in nets {
-            if reveal_and_check(&net_commit, oracle).is_err() {
-                return EventStatus::BalanceMustNotBeNegative;
-            }
+        if let Err(s) = check_flagged_nets(&loaded[*idx], touched, oracle) {
+            return s;
         }
     }
 
@@ -501,25 +494,6 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
         }
     }
 
-    // Note on negativity: finalize doesn't re-run net-balance checks
-    // because posting only moves value across layers within the same
-    // account, and the pending's *creation* already ran the per-layer
-    // negativity check on Layer::Pending. Concretely:
-    //
-    //   - Debit-normal flagged account + credit-side pending entry →
-    //     Pending net (dr − cr) goes negative → rejected at creation.
-    //   - Credit-normal flagged account + debit-side pending entry →
-    //     Pending net (cr − dr) goes negative → rejected at creation.
-    //
-    // So the only pending entries that survive into post are those
-    // whose direction matches the account's `normal_balance`. Post adds
-    // that same delta to Settled in the matching-side direction, which
-    // can only *grow* Settled's signed net — never push it negative.
-    // (Void releases Pending only and never touches Settled.)
-    //
-    // `tests/kernel_pending_flagged_invariants.rs` exercises the
-    // edge cases that confirm this.
-
     if event.signatures.len() != debited.len() {
         return EventStatus::SignatureCountMismatch;
     }
@@ -545,6 +519,30 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     if let Err(s) = apply_finalize_deltas(&mut loaded, &pending.entries, is_post) {
         return s;
     }
+
+    // A post moves the pending's entries onto Settled. An entry against an
+    // account's normal side lowers that Settled net, and the pending's
+    // creation never checked it: a pending debit offset by a pending
+    // credit leaves Pending's net at zero, and posting the debit alone
+    // takes Settled below zero. So a post range-checks the Settled net of
+    // each flagged account it moves against its normal side. Its other
+    // changes only raise a Settled net. Releasing Pending, on a post or a
+    // void, is not range-checked: Pending is not spendable, and a check
+    // there would let other transfers' Pending entries block this one.
+    if is_post {
+        let mut settled = [false; Layer::COUNT];
+        settled[Layer::Settled.as_index()] = true;
+        for acct in &loaded {
+            let lowered = pending
+                .entries
+                .iter()
+                .any(|e| e.account_id == acct.id && e.direction != acct.normal_balance);
+            if lowered && let Err(s) = check_flagged_nets(acct, &settled, oracle) {
+                return s;
+            }
+        }
+    }
+
     let stamped = if imported { event.timestamp } else { event_ts };
     for acct in loaded.iter_mut() {
         acct.timestamp = stamped;
@@ -571,6 +569,22 @@ fn apply_pending_finalize<L: LedgerState, W: Oracle>(
     );
 
     EventStatus::Created
+}
+
+/// For an account flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, the net on each
+/// `touched` layer must open to a `u64`; a negative net has no such
+/// opening.
+fn check_flagged_nets<W: Oracle>(
+    account: &crate::types::Account,
+    touched: &[bool; Layer::COUNT],
+    oracle: &mut W,
+) -> Result<(), EventStatus> {
+    for (_layer, net) in net_balance_points(account, touched)? {
+        if reveal_and_check(&net, oracle).is_err() {
+            return Err(EventStatus::BalanceMustNotBeNegative);
+        }
+    }
+    Ok(())
 }
 
 fn apply_finalize_deltas(

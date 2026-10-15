@@ -16,8 +16,10 @@ what's next, see [PLAN](PLAN.md).
 The design and implementation review of 2026-10-15 found critical
 flaws in the privacy stack and one in the kernel (F2, fixed in
 v0.1.1); the self-audit's "no fundamental soundness flaws" is
-withdrawn (see [docs/self-audit.md](docs/self-audit.md)). Build on
-the transparent kernel only. These modules must not hold real value:
+withdrawn (see [docs/self-audit.md](docs/self-audit.md)). F26, a
+pending post overdrawing a flagged account, is fixed in v0.1.2.
+Build on the transparent kernel only. These modules must not hold
+real value:
 
 | Module | Why |
 |---|---|
@@ -31,7 +33,8 @@ the transparent kernel only. These modules must not hold real value:
 ## Solid — kernel + types
 
 The kernel surface is wire-stable. Behavior changes here would be a
-breaking release; v0.1.1's refusals below are soundness fixes.
+breaking release; the v0.1.1 and v0.1.2 refusals below are soundness
+fixes.
 
 - **Kernel** — `apply_batch`, `apply_account_creations`,
   every entry's `ledger` and `code` equal to its account's (on
@@ -42,7 +45,8 @@ breaking release; v0.1.1's refusals below are soundness fixes.
   Encumbrance), kernel-stamped strictly-monotonic timestamps, linked
   chains with atomic rollback, voiding via mirror entries with
   double-void protection, idempotency via `external_id`,
-  `BALANCE_MUST_NOT_BE_NEGATIVE` flag, `CLOSING_DEBIT` /
+  `BALANCE_MUST_NOT_BE_NEGATIVE` flag (checked on transfers and, on
+  Settled, on pending posts), `CLOSING_DEBIT` /
   `CLOSING_CREDIT`, `IMPORTED` for replay-from-history.
 - **Types** — `Account`, `Transfer`, `Entry`, `Journal`, `BalancePair`,
   `AccountFlags`, `TransferFlags`, `Direction`, `Layer`, all

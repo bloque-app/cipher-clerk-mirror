@@ -120,11 +120,12 @@ impl MemLedger {
     }
 
     /// Pre-record the post-transfer net-balance opening for any account
-    /// in `transfer` flagged `BALANCE_MUST_NOT_BE_NEGATIVE`. Call this
-    /// before [`crate::apply_batch`] so the kernel's range check sees an
-    /// honest opening when the post-state is non-negative; otherwise no
-    /// opening is recorded and the kernel correctly rejects via
-    /// `EventStatus::BalanceMustNotBeNegative`.
+    /// in `transfer` flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, and for a
+    /// post, the post-state Settled opening of the flagged accounts its
+    /// pending touches. Call this before [`crate::apply_batch`] so the
+    /// kernel's range check sees an honest opening when the post-state is
+    /// non-negative; otherwise no opening is recorded and the kernel
+    /// correctly rejects via `EventStatus::BalanceMustNotBeNegative`.
     ///
     /// Walks the per-account transfer history (the same secondary index
     /// `account_history` reads) to derive each side's running
@@ -132,8 +133,22 @@ impl MemLedger {
     /// contribution to predict the new net.
     pub fn precompute_negativity_openings(&self, transfer: &Transfer, oracle: &mut MemOracle) {
         // Group entries by (account_id, layer_index). The kernel's
-        // negativity check is per-(account, layer).
+        // negativity check is per-(account, layer). A post adds its
+        // pending's entries on Settled, the only layer a finalization
+        // range-checks.
         let mut by_account_layer: BTreeMap<([u8; 16], usize), Vec<&Entry>> = BTreeMap::new();
+        if transfer
+            .flags
+            .contains(TransferFlags::POST_PENDING_TRANSFER)
+        {
+            let pending = transfer.pending_id.and_then(|id| self.transfers.get(&id.0));
+            for entry in pending.into_iter().flat_map(|p| &p.entries) {
+                by_account_layer
+                    .entry((entry.account_id.0, Layer::Settled.as_index()))
+                    .or_default()
+                    .push(entry);
+            }
+        }
         for entry in &transfer.entries {
             by_account_layer
                 .entry((entry.account_id.0, entry.layer.as_index()))

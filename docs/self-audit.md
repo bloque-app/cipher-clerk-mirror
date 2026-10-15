@@ -22,7 +22,10 @@
 > v0.1.1 fixes F2 in the kernel and adds interim fixes for F1 (the
 > owner check) and F3 (nullifiers over the note commitment, distinct
 > output `rho`, and a pool that refuses a commitment it already
-> holds). F5 is not fixed. [STATUS](../STATUS.md)
+> holds). F5 is not fixed. v0.1.2 fixes F26: posting a pending
+> transfer skipped the negativity check on Settled, so a flagged
+> account could be overdrawn; the kernel review below passed pending
+> finalize as clean. [STATUS](../STATUS.md)
 > lists the modules that are not for value. The findings below are
 > kept as they were recorded, with later fixes noted.
 
