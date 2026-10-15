@@ -385,18 +385,26 @@ fn a_reservation_ends_only_by_its_post_or_void<V: Model>() {
         void_of: Some(pending_id),
         ..reserve(&mut book, &wallet, &cash, 100)
     };
+    let payment = book.pay(&cash, &wallet, 5);
+    let reservation_voiding_payment = Transfer {
+        void_of: Some(payment.id),
+        ..reserve(&mut book, &wallet, &cash, 5)
+    };
 
-    assert_eq!(book.submit(pending, &[BANK]), EventStatus::Created);
+    let setup = book.apply(vec![(pending, by(&[BANK])), (payment, by(&[BANK]))]);
+    assert_eq!(statuses(&setup), [EventStatus::Created; 2]);
     let results = book.apply(vec![
         (mirror, by(&[BANK, ALICE])),
         (settled_void, by(&[BANK, ALICE])),
         (voiding_reservation, by(&[BANK, ALICE])),
+        (reservation_voiding_payment, by(&[BANK, ALICE])),
     ]);
 
     assert_eq!(
         statuses(&results),
         [
             EventStatus::PendingLayerRequiresPendingFlag,
+            EventStatus::VoidMustNotBeTwoPhase,
             EventStatus::VoidMustNotBeTwoPhase,
             EventStatus::VoidMustNotBeTwoPhase,
         ]
@@ -428,6 +436,12 @@ fn an_account_holding_reservations_cannot_close<V: Model>() {
         flags: TransferFlags::PENDING | TransferFlags::CLOSING_DEBIT,
         ..reserve(&mut book, &wallet, &dave, 10)
     };
+    // Even a zero reservation, which leaves the Pending pair at zero,
+    // would close an account behind a reservation that is still live.
+    let closing_zero_reservation = Transfer {
+        flags: TransferFlags::PENDING | TransferFlags::CLOSING_DEBIT,
+        ..reserve(&mut book, &cash, &dave, 0)
+    };
 
     let results = book.apply(vec![
         (fund, by(&[BANK])),
@@ -435,12 +449,14 @@ fn an_account_holding_reservations_cannot_close<V: Model>() {
         (close_payer.clone(), by(&[ALICE])),
         (close_payee, by(&[CAROL])),
         (closing_reservation, by(&[ALICE])),
+        (closing_zero_reservation, by(&[BANK])),
     ]);
     assert_eq!(
         statuses(&results),
         [
             EventStatus::Created,
             EventStatus::Created,
+            EventStatus::ClosingRequiresNoPendingBalance,
             EventStatus::ClosingRequiresNoPendingBalance,
             EventStatus::ClosingRequiresNoPendingBalance,
             EventStatus::ClosingRequiresNoPendingBalance,
