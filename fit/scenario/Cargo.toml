@@ -1,0 +1,10 @@
+[package]
+name = "cipher-clerk-fit-scenario"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+description = "What the VOS fit check runs, natively and on the PVM: a script of events applied to a key-value store."
+
+[dependencies]
+cipher-clerk = { path = "../..", default-features = false }

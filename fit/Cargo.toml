@@ -1,0 +1,45 @@
+# The VOS fit check: the kernel as a VOS agent runs it. Its own
+# workspace, apart from the library's, since it builds a PVM guest with
+# the guest toolchain:
+#
+#     cargo test --manifest-path fit/Cargo.toml
+[workspace]
+members = [".", "scenario"]
+
+[package]
+name = "cipher-clerk-fit"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+description = "The VOS fit check for cipher-clerk's kernel: host and PVM agree, the kernel's reads are witnessable, cheap and panic-free."
+
+[dependencies]
+cipher-clerk = { path = "..", default-features = false }
+cipher-clerk-fit-scenario = { path = "scenario" }
+proptest = "1"
+rustc-demangle = "0.1"
+# The PVM interpreter and the ELF-to-program linker VOS master pins,
+# which depend on nothing of VOS's agent framework.
+vos-pvm = { git = "https://codeberg.org/Virto/VOS.git", rev = "d2378274c0503d9737edce9bcb189d24c3d4e247" }
+vos-pvm-compiler = { git = "https://codeberg.org/Virto/VOS.git", rev = "d2378274c0503d9737edce9bcb189d24c3d4e247" }
+
+[[bin]]
+name = "fuzz"
+path = "src/bin/fuzz.rs"
+
+# The interpreter and the linker are slow unoptimized; the kernel's
+# side stays a debug build, with its checks.
+[profile.dev.package.vos-pvm]
+opt-level = 3
+
+[profile.dev.package.vos-pvm-compiler]
+opt-level = 3
+
+# A panic aborts the fuzz binary, as it kills a VOS handler. Tests
+# ignore this setting; the binary the tests run does not.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

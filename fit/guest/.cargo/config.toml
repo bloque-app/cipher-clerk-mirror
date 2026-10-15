@@ -1,0 +1,19 @@
+# `riscv64em-vos.json` and `pvm.ld` are copied unchanged from the VOS
+# repository's `pvm/guest/` (vos-core branch, 145c893c), where VOS
+# keeps its PVM guest toolchain: the RV64EM target its programs build
+# for, and the Gray Paper standard-program layout `link_elf_spi`
+# requires (read-only data at 0x10000, read-write data after it).
+
+[build]
+target = "riscv64em-vos.json"
+
+[target.riscv64em-vos]
+rustflags = [
+    "-Zunstable-options",
+    "-Clink-arg=-Tpvm.ld",
+]
+
+[unstable]
+json-target-spec = true
+build-std = ["core", "alloc", "compiler_builtins"]
+build-std-features = ["compiler-builtins-mem"]
