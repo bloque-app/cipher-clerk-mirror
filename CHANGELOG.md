@@ -102,9 +102,9 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   external-id set credits each sequence once. `ids::SpaceId`.
 - **Settlement windows (D5):** `settlement::window(space, anchor_i,
   rows_at_i, anchor_j, rows_at_j)` derives what a space owes a peer
-  over two anchors from its two pseudo-account rows at each, taking
-  only the space and the anchors from the host and refusing rows that
-  disagree; its public output is `NetFlow { from_space, to_space,
+  over two anchors from its pseudo-account rows at each, a pair per
+  journal, summed, taking only the space and the anchors from the host
+  and refusing rows that disagree; its public output is `NetFlow { from_space, to_space,
   currency, anchor_i, anchor_j, net: i128 }`, version 1, tagged
   `cipher-clerk/net-flow`. `Anchor { window, root }`.
   `settlement::reconcile(a, b)` pairs two spaces' statements: the
@@ -114,9 +114,10 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   over `Account::available`, the Settled net less the holds against
   it.
 - **`conventions::PseudoAccount`:** the pseudo-accounts `outgoing_to`
-  and `incoming_from` a peer in a currency (codes `OUTGOING` = 500 and
-  `INCOMING` = 501, the peer in `user_data`, the id derived from the
-  three), owned by the space's operator; `PseudoAccount::of` reads a
+  and `incoming_from` a peer in a currency, in a journal (codes
+  `OUTGOING` = 500 and `INCOMING` = 501, the peer in `user_data`, the
+  id derived from flow, journal, peer and currency, so every journal
+  can hold a pair), owned by the space's operator; `PseudoAccount::of` reads a
   row back and refuses a decoy. `conventions::client_external_id` gives
   client idempotency keys a namespace apart from payments'.
 - **`AccountFlags::CREDITS_NEED_OWNER`** (bit 3): every credit to the

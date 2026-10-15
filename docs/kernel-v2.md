@@ -427,9 +427,9 @@ both halves as ordinary transfers.
 ```rust
 pub type SpaceId = [u8; 32];                // crate::ids
 pub enum Flow { Outgoing, Incoming }        // codes OUTGOING = 500, INCOMING = 501
-pub struct PseudoAccount { pub flow: Flow, pub peer: SpaceId, pub currency: u32 }
-// PseudoAccount::outgoing_to(peer, currency), ::incoming_from(peer, currency)
-// .id(), .open(journal, operator), PseudoAccount::of(&account) -> Option<Self>
+pub struct PseudoAccount { pub flow: Flow, pub journal: JournalId, pub peer: SpaceId, pub currency: u32 }
+// PseudoAccount::outgoing_to(journal, peer, currency), ::incoming_from(journal, peer, currency)
+// .id(), .open(operator), PseudoAccount::of(&account) -> Option<Self>
 
 pub struct Payment {                        // version 1, tag cipher-clerk/payment
     pub from_space: SpaceId, pub to_space: SpaceId, pub sequence: u64,
@@ -441,16 +441,20 @@ pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfe
 ```
 
 - **A pseudo-account is one space's running balance with a peer,** in
-  one currency and one direction: `outgoing_to(B)` is what this space
+  one currency, one direction and one journal: `outgoing_to(B)` is what this space
   owes B, a credit-normal liability; `incoming_from(A)` is what A owes
   it, a debit-normal asset. Its row carries its flow in `code`, the
   peer in `user_data` and the currency in `ledger`.
-- **Its id is derived** from its flow's code, its peer and its
-  currency (the first 16 bytes of a BLAKE2b hash under
+- **Its id is derived** from its flow's code, its journal, its peer and
+  its currency (the first 16 bytes of a BLAKE2b hash under
   `cipher-clerk/pseudo-account-id`), so the host reads it by key and
   `PseudoAccount::of` refuses a decoy: a row whose id, code, normal
-  side, peer or currency disagree with each other. One of each per peer
-  and currency, in the journal the space's payers and recipients use.
+  side, journal, peer or currency disagree with each other. A space
+  keeps a pair per peer and currency in every journal whose accounts
+  pay or are paid across spaces; since a host's tables key accounts by
+  id alone, the journal in the id is what lets two journals each hold
+  one. A payment moves through its payer's or recipient's journal's
+  pair.
 - **It belongs to the space's operator.** `incoming_from` is
   debit-normal, which the ownership convention gives only to a party
   trusted to vouch that an asset arrived; `outgoing_to` is the
@@ -507,8 +511,10 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
 ```
 
 - **The statement:** what `space` owes its peer over the window is how
-  much more `outgoing_to(peer)` grew than `incoming_from(peer)` on the
-  Settled layer, between the rows read at `anchor_i` and at `anchor_j`.
+  much more its `outgoing_to(peer)` rows grew than its
+  `incoming_from(peer)` rows on the Settled layer, between the rows
+  read at `anchor_i` and at `anchor_j`, summed over every journal that
+  holds a pair.
 - **No free inputs.** `space` and the two anchors are what the host
   binds: the space whose state it read and the anchors it read the
   rows against. Everything else comes from the rows: `to_space` from
@@ -516,9 +522,10 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   each from its `code`.
 - **Rows that disagree are refused:** not a pseudo-account, or a decoy
   whose id does not derive from what it claims (`NotAPseudoAccount`);
-  not one outgoing and one incoming row at each anchor
-  (`RowsIncomplete`); another peer or currency, or an account whose
-  journal or owner changed between the anchors (`RowsDisagree`); a row
+  a journal's pair not whole, a row repeated, or not the same accounts
+  at both anchors (`RowsIncomplete`); another peer or currency, or an
+  account whose owner changed between the anchors (`RowsDisagree`); a
+  row
   at `anchor_j` older than at `anchor_i` (`RowsOutOfOrder`); a peer
   that is the space itself (`SameSpace`); and anchors whose windows do
   not increase (`AnchorsOutOfOrder`).

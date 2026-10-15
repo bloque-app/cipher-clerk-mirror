@@ -65,7 +65,7 @@ impl Peers {
             (&mut self.b, &self.bob, SPACE_A, self.alice.id, 1)
         };
         self.sequences[slot] += 1;
-        let outgoing = from.account(PseudoAccount::outgoing_to(peer, USD).id());
+        let outgoing = from.account(PseudoAccount::outgoing_to(from.journal, peer, USD).id());
         let id = from.fresh();
         let (sent, message) = payment::send(
             from.id,
@@ -90,7 +90,8 @@ impl Peers {
         } else {
             (&mut self.a, &self.alice)
         };
-        let incoming = to.account(PseudoAccount::incoming_from(message.from_space, USD).id());
+        let pseudo = PseudoAccount::incoming_from(to.journal, message.from_space, USD);
+        let incoming = to.account(pseudo.id());
         let recipient = to.account(recipient.id);
         let id = to.fresh();
         let received = payment::receive(
@@ -179,6 +180,63 @@ fn a_payment_in_flight_settles_in_the_wider_window() {
     let (a, b) = statements(1, &at_1, 3, &at_3);
     assert_eq!((a.net, b.net), (100, -100));
     assert_eq!(reconcile(&a, &b), Ok(()));
+}
+
+#[test]
+fn a_window_sums_every_journal_with_the_peer() {
+    let mut p = peers();
+    let second = p.a.add_journal();
+    let dave = p.a.funded_in(second, ALICE, USD, 1_000);
+    let (outgoing_2, incoming_2) = p.a.peer_in(second, SPACE_B, USD);
+    let at_1 = p.read();
+    p.pay(true, 100, true);
+    // Dave pays Bob from A's second journal.
+    let id = p.a.fresh();
+    let (sent, message) =
+        payment::send(SPACE_A, 50, &dave, &outgoing_2, p.bob.id, Value(30), id).unwrap();
+    assert_eq!(p.a.apply(sent, &[ALICE, OPERATOR]), EventStatus::Created);
+    p.deliver(&message);
+    let at_2 = p.read();
+
+    let (a, b) = statements(1, &at_1, 2, &at_2);
+    assert_eq!((a.net, b.net), (130, -130));
+    assert_eq!(reconcile(&a, &b), Ok(()));
+
+    // A host that leaves a journal out understates, and B's statement
+    // refuses to pair with it.
+    let first_only = |rows: &[Account<Value>]| -> Vec<Account<Value>> {
+        rows.iter()
+            .filter(|r| r.journal_id == p.a.journal)
+            .cloned()
+            .collect()
+    };
+    let partial = window(
+        SPACE_A,
+        anchor(1),
+        &first_only(&at_1[0]),
+        anchor(2),
+        &first_only(&at_2[0]),
+    )
+    .unwrap();
+    assert_eq!(partial.net, 100);
+    assert_eq!(
+        reconcile(&partial, &b),
+        Err(ReconcileError::NetsDoNotCancel)
+    );
+    // Each journal's pair is whole, and the same at both anchors.
+    let without = |rows: &[Account<Value>], id: AccountId| -> Vec<Account<Value>> {
+        rows.iter().filter(|r| r.id != id).cloned().collect()
+    };
+    let half_pair = without(&at_2[0], incoming_2.id);
+    assert_eq!(
+        window(SPACE_A, anchor(1), &at_1[0], anchor(2), &half_pair),
+        Err(WindowError::RowsIncomplete)
+    );
+    let one_journal_later = first_only(&at_2[0]);
+    assert_eq!(
+        window(SPACE_A, anchor(1), &at_1[0], anchor(2), &one_journal_later),
+        Err(WindowError::RowsIncomplete)
+    );
 }
 
 #[test]

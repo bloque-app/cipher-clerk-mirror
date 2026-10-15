@@ -239,7 +239,8 @@ fn a_payment_for_another_space_is_refused() {
 fn each_half_names_the_pseudo_accounts_and_currency_it_moves_through() {
     let mut p = pair();
     let (_, message) = p.send(1, 100);
-    let b_outgoing = p.b.account(PseudoAccount::outgoing_to(SPACE_A, USD).id());
+    let b_outgoing =
+        p.b.account(PseudoAccount::outgoing_to(p.b.journal, SPACE_A, USD).id());
     let (_, b_incoming_eur) = p.b.peer_with(SPACE_A, EUR);
     let (_, b_incoming_from_c) = p.b.peer_with(SPACE_C, USD);
     let bob_eur = p.b.open(BOB, Direction::Credit, EUR);
@@ -277,7 +278,8 @@ fn each_half_names_the_pseudo_accounts_and_currency_it_moves_through() {
 
     // The sending half reads its destination and currency from the
     // outgoing row.
-    let a_incoming = p.a.account(PseudoAccount::incoming_from(SPACE_B, USD).id());
+    let a_incoming =
+        p.a.account(PseudoAccount::incoming_from(p.a.journal, SPACE_B, USD).id());
     let alice_eur = p.a.funded(ALICE, EUR, 10);
     let send = |payer: &Account<Value>, outgoing: &Account<Value>, amount| {
         payment::send(SPACE_A, 2, payer, outgoing, p.bob.id, Value(amount), id)
@@ -337,9 +339,36 @@ proptest! {
 }
 
 #[test]
+fn each_journal_holds_its_own_pair_with_a_peer() {
+    let mut p = pair();
+    let second = p.a.add_journal();
+    let dave = p.a.funded_in(second, BOB, USD, 50);
+    // The same peer and currency in another journal: another id.
+    let (outgoing_2, incoming_2) = p.a.peer_in(second, SPACE_B, USD);
+    assert_ne!(outgoing_2.id, p.a_outgoing.id);
+    assert_ne!(
+        incoming_2.id,
+        PseudoAccount::incoming_from(p.a.journal, SPACE_B, USD).id()
+    );
+    let id = p.a.fresh();
+    let send = |outgoing: &Account<Value>| {
+        payment::send(SPACE_A, 9, &dave, outgoing, p.bob.id, Value(5), id)
+    };
+
+    // A payer pays through its own journal's pair.
+    assert_eq!(
+        send(&p.a_outgoing).map(|(_, m)| m),
+        Err(PaymentError::WrongPseudoAccount)
+    );
+    let (sent, _) = send(&outgoing_2).unwrap();
+    assert_eq!(p.a.apply(sent, &[BOB, OPERATOR]), EventStatus::Created);
+    assert_eq!(p.a.account(outgoing_2.id).net(Layer::Settled), 5);
+}
+
+#[test]
 fn a_pseudo_account_is_read_back_and_a_decoy_is_not() {
-    let outgoing = PseudoAccount::outgoing_to(SPACE_B, USD);
-    let row: Account<Value> = outgoing.open(JournalId([1; 16]), OPERATOR);
+    let outgoing = PseudoAccount::outgoing_to(JournalId([1; 16]), SPACE_B, USD);
+    let row: Account<Value> = outgoing.open(OPERATOR);
     assert_eq!(
         (row.code, row.normal_balance, row.user_data, row.ledger),
         (OUTGOING, Direction::Credit, SPACE_B, USD)
@@ -347,15 +376,19 @@ fn a_pseudo_account_is_read_back_and_a_decoy_is_not() {
     assert_eq!(row.flags, AccountFlags::CREDITS_NEED_OWNER);
     assert_eq!(PseudoAccount::of(&row), Some(outgoing));
     let incoming: Account<Value> =
-        PseudoAccount::incoming_from(SPACE_B, USD).open(JournalId([1; 16]), OPERATOR);
+        PseudoAccount::incoming_from(JournalId([1; 16]), SPACE_B, USD).open(OPERATOR);
     assert_eq!(
         (incoming.code, incoming.normal_balance),
         (INCOMING, Direction::Debit)
     );
 
     // Its id, its normal side, its code and its flag must all agree with
-    // what it claims.
+    // what it claims, and its id with its journal.
     let decoys = [
+        Account {
+            journal_id: JournalId([2; 16]),
+            ..row.clone()
+        },
         Account {
             flags: AccountFlags::NONE,
             ..row.clone()
@@ -448,14 +481,20 @@ fn a_payment_and_its_ids_are_pinned() {
     );
 
     // A pseudo-account's id: the first 16 bytes of its flow's code, its
-    // peer and its currency, hashed.
+    // journal, its peer and its currency, hashed.
+    let journal = JournalId([0x22; 16]);
     let pseudo = blake2b_256(
         b"cipher-clerk/pseudo-account-id",
-        &[&OUTGOING.to_le_bytes(), &SPACE_B, &USD.to_le_bytes()],
+        &[
+            &OUTGOING.to_le_bytes(),
+            &journal.0,
+            &SPACE_B,
+            &USD.to_le_bytes(),
+        ],
     );
-    let id = PseudoAccount::outgoing_to(SPACE_B, USD).id();
+    let id = PseudoAccount::outgoing_to(journal, SPACE_B, USD).id();
     assert_eq!(id.0, pseudo[..16]);
-    assert_eq!(hex(&id.0), "e215a39f5ae430188af4b3a08f66c07e");
+    assert_eq!(hex(&id.0), "d30d7f4dae8f8776f35a0cd49dd1e7c0");
 
     // A client's key, under a domain of its own.
     let key = [0x42; 32];

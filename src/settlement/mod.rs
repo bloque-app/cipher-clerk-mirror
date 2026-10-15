@@ -2,12 +2,14 @@
 //! check.
 //!
 //! A space's payments to a peer accumulate in its pseudo-accounts with
-//! that peer (`conventions::PseudoAccount`). Over a window of its root
-//! chain, from one anchor to a later one, what it owes the peer net is
-//! how much more `outgoing_to(peer)` grew than `incoming_from(peer)`.
+//! that peer (`conventions::PseudoAccount`), a pair in each journal
+//! that pays or is paid across spaces. Over a window of its root chain,
+//! from one anchor to a later one, what it owes the peer net is how much
+//! more its `outgoing_to(peer)` rows grew than its `incoming_from(peer)`
+//! rows.
 //!
-//! - [`window`] computes that statement from the two rows as read at
-//!   each anchor. Everything in its output but the space and the
+//! - [`window`] computes that statement from the rows as read at each
+//!   anchor. Everything in its output but the space and the
 //!   anchors, which the host binds, is derived from the rows: an
 //!   attestable method runs it over witnessed reads, and its public
 //!   output is the [`NetFlow`].
@@ -113,11 +115,12 @@ pub enum WindowError {
     AnchorsOutOfOrder,
     /// A row is not a pseudo-account, or is a decoy of one.
     NotAPseudoAccount,
-    /// Not exactly one `outgoing_to` and one `incoming_from` row at an
-    /// anchor.
+    /// Rows at an anchor are not each journal's `outgoing_to` and
+    /// `incoming_from`, once each, or not the same accounts at both
+    /// anchors.
     RowsIncomplete,
-    /// Rows name different peers or currencies, or an account's row at
-    /// `anchor_j` has another journal or owner than at `anchor_i`.
+    /// Rows name different peers or currencies, or an account's owner
+    /// changed between the anchors.
     RowsDisagree,
     /// An account's row at `anchor_j` is older than at `anchor_i`.
     RowsOutOfOrder,
@@ -130,10 +133,11 @@ pub enum WindowError {
 ///
 /// `space`, `anchor_i` and `anchor_j` are what the host binds: the
 /// space whose state it read, and the anchors whose roots it read
-/// `rows_at_i` and `rows_at_j` against. Each set of rows is that
-/// space's `outgoing_to(peer)` and `incoming_from(peer)` rows, in
-/// either order; the peer and the currency come from them, and rows
-/// that disagree are refused.
+/// `rows_at_i` and `rows_at_j` against. Each set of rows is, for every
+/// journal holding a pair with the peer, that journal's
+/// `outgoing_to(peer)` and `incoming_from(peer)` rows, in any order;
+/// the net sums them. The peer and the currency come from the rows, and
+/// rows that disagree are refused.
 pub fn window(
     space: SpaceId,
     anchor_i: Anchor,
@@ -144,56 +148,76 @@ pub fn window(
     if anchor_j.window <= anchor_i.window {
         return Err(WindowError::AnchorsOutOfOrder);
     }
-    let [(outgoing, out_i), (incoming, in_i)] = pair(rows_at_i)?;
-    let [(_, out_j), (_, in_j)] = pair(rows_at_j)?;
-    if incoming.peer != outgoing.peer || incoming.currency != outgoing.currency {
-        return Err(WindowError::RowsDisagree);
-    }
-    if outgoing.peer == space {
+    let read_i = read(rows_at_i)?;
+    let read_j = read(rows_at_j)?;
+    let (first, _) = read_i[0];
+    if first.peer == space {
         return Err(WindowError::SameSpace);
     }
-    for (at_i, at_j) in [(out_i, out_j), (in_i, in_j)] {
-        // The same pseudo-account at both anchors: its id, so its flow,
-        // peer and currency, and the fields no transfer changes.
-        if at_j.id != at_i.id || at_j.journal_id != at_i.journal_id || at_j.owner != at_i.owner {
+    // With no repeats on either side, equal counts and every row at
+    // `anchor_i` found at `anchor_j` make them the same accounts.
+    if read_j.len() != read_i.len() {
+        return Err(WindowError::RowsIncomplete);
+    }
+    let mut net = 0i128;
+    for (pseudo, at_i) in &read_i {
+        // The same pseudo-account at both anchors: its id fixes its
+        // flow, journal, peer and currency.
+        let (_, at_j) = read_j
+            .iter()
+            .find(|(_, at_j)| at_j.id == at_i.id)
+            .ok_or(WindowError::RowsIncomplete)?;
+        if at_j.owner != at_i.owner {
             return Err(WindowError::RowsDisagree);
         }
         if at_j.timestamp < at_i.timestamp {
             return Err(WindowError::RowsOutOfOrder);
         }
+        // Each net is within ±2^64, so no realistic number of journals
+        // takes the sum near the range of `i128`.
+        let grew = at_j.net(Layer::Settled) - at_i.net(Layer::Settled);
+        net += match pseudo.flow {
+            Flow::Outgoing => grew,
+            Flow::Incoming => -grew,
+        };
     }
-    let grew = |at_i: &Account<Value>, at_j: &Account<Value>| {
-        at_j.net(Layer::Settled) - at_i.net(Layer::Settled)
-    };
     Ok(NetFlow {
         from_space: space,
-        to_space: outgoing.peer,
-        currency: outgoing.currency,
+        to_space: first.peer,
+        currency: first.currency,
         anchor_i,
         anchor_j,
-        // Each net is within ±2^64, so neither difference overflows.
-        net: grew(out_i, out_j) - grew(in_i, in_j),
+        net,
     })
 }
 
-/// The `outgoing_to` and `incoming_from` rows among `rows`, exactly one
-/// of each, with what each says.
-fn pair(rows: &[Account<Value>]) -> Result<[(PseudoAccount, &Account<Value>); 2], WindowError> {
-    let mut found = [None, None];
+/// What each of `rows` says, checked: pseudo-accounts with one peer in
+/// one currency, and for each journal among them its `outgoing_to` and
+/// its `incoming_from`, once each.
+fn read(rows: &[Account<Value>]) -> Result<Vec<(PseudoAccount, &Account<Value>)>, WindowError> {
+    let mut read: Vec<(PseudoAccount, &Account<Value>)> = Vec::with_capacity(rows.len());
     for row in rows {
         let pseudo = PseudoAccount::of(row).ok_or(WindowError::NotAPseudoAccount)?;
-        let slot = match pseudo.flow {
-            Flow::Outgoing => 0,
-            Flow::Incoming => 1,
-        };
-        if found[slot].replace((pseudo, row)).is_some() {
+        if let Some((first, _)) = read.first() {
+            if pseudo.peer != first.peer || pseudo.currency != first.currency {
+                return Err(WindowError::RowsDisagree);
+            }
+        }
+        // An id is a flow in a journal, so a repeat is that row again.
+        if read.iter().any(|(_, seen)| seen.id == row.id) {
             return Err(WindowError::RowsIncomplete);
         }
+        read.push((pseudo, row));
     }
-    match found {
-        [Some(outgoing), Some(incoming)] => Ok([outgoing, incoming]),
-        _ => Err(WindowError::RowsIncomplete),
+    // Every journal's pair is whole: its other flow is among the rows.
+    let whole = read.iter().all(|(pseudo, _)| {
+        read.iter()
+            .any(|(other, _)| other.journal == pseudo.journal && other.flow != pseudo.flow)
+    });
+    if read.is_empty() || !whole {
+        return Err(WindowError::RowsIncomplete);
     }
+    Ok(read)
 }
 
 /// Why two statements do not settle each other.

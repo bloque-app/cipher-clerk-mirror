@@ -261,10 +261,10 @@ impl Flow {
 }
 
 /// A pseudo-account: one space's running balance with a peer space in
-/// one currency, in one direction. Its row carries its flow in `code`,
-/// the peer's id in `user_data` and the currency in `ledger`, and its
-/// id is derived from the three, so a host reads it by key and a
-/// statement over it can refuse a decoy.
+/// one currency, in one direction, in one journal. Its row carries its
+/// flow in `code`, the peer's id in `user_data` and the currency in
+/// `ledger`, and its id is derived from the four, so a host reads it by
+/// key and a statement over it can refuse a decoy.
 ///
 /// **It belongs to the space's operator.** `incoming_from` is
 /// debit-normal, which the ownership convention gives only to a party
@@ -272,42 +272,46 @@ impl Flow {
 /// operator's authority when a payment message arrives. `outgoing_to`
 /// is what the space owes a peer, the operator's obligation, and it
 /// refuses pushes (`CREDITS_NEED_OWNER`), so the agent credits it only
-/// beside a payment message. A space
-/// keeps one of each per peer and currency, in the journal its payers
-/// and recipients transact in.
+/// beside a payment message. A space keeps one of each per peer and
+/// currency in every journal whose accounts pay or are paid across
+/// spaces; its window with the peer sums them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PseudoAccount {
     pub flow: Flow,
+    pub journal: JournalId,
     pub peer: SpaceId,
     pub currency: u32,
 }
 
 impl PseudoAccount {
-    /// What this space owes `peer` in `currency`.
-    pub fn outgoing_to(peer: SpaceId, currency: impl Currency) -> Self {
+    /// What this space owes `peer` in `currency`, in `journal`.
+    pub fn outgoing_to(journal: JournalId, peer: SpaceId, currency: impl Currency) -> Self {
         Self {
             flow: Flow::Outgoing,
+            journal,
             peer,
             currency: currency.as_ledger_id(),
         }
     }
 
-    /// What `peer` owes this space in `currency`.
-    pub fn incoming_from(peer: SpaceId, currency: impl Currency) -> Self {
+    /// What `peer` owes this space in `currency`, in `journal`.
+    pub fn incoming_from(journal: JournalId, peer: SpaceId, currency: impl Currency) -> Self {
         Self {
             flow: Flow::Incoming,
+            journal,
             peer,
             currency: currency.as_ledger_id(),
         }
     }
 
     /// Its account id: the first 16 bytes of a hash of its flow's code,
-    /// its peer and its currency.
+    /// its journal, its peer and its currency.
     pub fn id(&self) -> AccountId {
         let hash = blake2b_256(
             PSEUDO_ACCOUNT_ID_DOMAIN,
             &[
                 &self.flow.code().to_le_bytes(),
+                &self.journal.0,
                 &self.peer,
                 &self.currency.to_le_bytes(),
             ],
@@ -317,14 +321,14 @@ impl PseudoAccount {
         AccountId(id)
     }
 
-    /// The account to create in `journal`, owned by the operator and
-    /// flagged `CREDITS_NEED_OWNER`: only the operator's agent moves it,
-    /// so no user can credit `outgoing_to` outside a payment and leave a
+    /// The account to create, owned by the operator and flagged
+    /// `CREDITS_NEED_OWNER`: only the operator's agent moves it, so no
+    /// user can credit `outgoing_to` outside a payment and leave a
     /// window that the peer's cannot match.
-    pub fn open<V: ValueModel>(&self, journal: JournalId, operator: Owner) -> Account<V> {
+    pub fn open<V: ValueModel>(&self, operator: Owner) -> Account<V> {
         Account::new(
             self.id(),
-            journal,
+            self.journal,
             operator,
             self.currency,
             self.flow.code(),
@@ -336,11 +340,12 @@ impl PseudoAccount {
 
     /// What a pseudo-account's row says. `None` unless its code names a
     /// flow, its normal side is that flow's, it refuses pushes, and its
-    /// id is the one its flow, peer and currency derive.
+    /// id is the one its flow, journal, peer and currency derive.
     pub fn of<V>(account: &Account<V>) -> Option<Self> {
         let flow = Flow::from_code(account.code)?;
         let pseudo = Self {
             flow,
+            journal: account.journal_id,
             peer: account.user_data,
             currency: account.ledger,
         };

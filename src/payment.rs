@@ -114,7 +114,8 @@ pub enum PaymentError {
     /// The payment's source and destination are the same space.
     SameSpace,
     /// The pseudo-account row is not the one the payment moves through:
-    /// not a pseudo-account, the other flow, or another peer.
+    /// not a pseudo-account, the other flow, another peer, or another
+    /// journal than its payer's or recipient's.
     WrongPseudoAccount,
     /// An account's currency differs from the payment's.
     CurrencyMismatch,
@@ -142,7 +143,7 @@ pub fn send(
     transfer_id: TransferId,
 ) -> Result<(Transfer<Value>, Payment), PaymentError> {
     let pseudo = PseudoAccount::of(outgoing)
-        .filter(|p| p.flow == Flow::Outgoing)
+        .filter(|p| p.flow == Flow::Outgoing && p.journal == payer.journal_id)
         .ok_or(PaymentError::WrongPseudoAccount)?;
     let payment = Payment {
         from_space: here,
@@ -162,8 +163,8 @@ pub fn send(
 
 /// Space `here`'s half of a payment it received from `sender`, the
 /// space the transport authenticated: the transfer that debits
-/// `incoming`, its `incoming_from(sender)` pseudo-account, and credits
-/// `recipient`. Applied under the operator's authority, it is refused
+/// `incoming`, its `incoming_from(sender)` pseudo-account in the
+/// recipient's journal, and credits `recipient`. Applied under the operator's authority, it is refused
 /// as `ExternalIdAlreadyUsed` if the payment was credited before.
 pub fn receive(
     here: SpaceId,
@@ -180,12 +181,9 @@ pub fn receive(
         return Err(PaymentError::ForAnotherSpace);
     }
     check(payment)?;
-    if PseudoAccount::of(incoming)
-        != Some(PseudoAccount::incoming_from(
-            payment.from_space,
-            payment.currency,
-        ))
-    {
+    let expected =
+        PseudoAccount::incoming_from(recipient.journal_id, payment.from_space, payment.currency);
+    if PseudoAccount::of(incoming) != Some(expected) {
         return Err(PaymentError::WrongPseudoAccount);
     }
     if recipient.id != payment.recipient {
