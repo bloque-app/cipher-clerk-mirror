@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.2.0`: the v0.2 kernel surface (`docs/kernel-v2.md`); not tagged (last tag: `v0.1.2`, on the 0.1 line) |
-| Tests | **313 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
+| Tests | **315 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | VOS fit | `cargo test --manifest-path fit/Cargo.toml`: a guest for `riscv64em-vos` on the PVM interpreter VOS master pins — passes |
 | MSRV | edition 2024, `rust-version = "1.85"` |

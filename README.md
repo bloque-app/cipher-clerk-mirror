@@ -19,7 +19,7 @@ postponed (`docs/confidential-value.md`).
 ## Status
 
 - Version 0.2.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)).
-- 313 tests passing across the workspace (`--all-features`).
+- 315 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
 - The VOS fit check passes: host and PVM agree byte for byte on
