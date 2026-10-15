@@ -119,8 +119,10 @@ impl<V: ValueModel> Account<V> {
         self
     }
 
-    /// A fresh account of `kind` for `holder`, with a random id. A user
-    /// may not hold a debit-normal account (see [`Holder`]).
+    /// A fresh account of `kind` for `holder`, with a random id: the
+    /// constructor that keeps the ownership convention. A user may not
+    /// hold a debit-normal account (see [`Holder`]); `new` is the raw
+    /// constructor, which checks nothing.
     #[cfg(feature = "signing")]
     pub fn open(
         kind: AccountKind,
@@ -140,43 +142,6 @@ impl<V: ValueModel> Account<V> {
             code,
             kind.normal_balance(),
         ))
-    }
-
-    /// A debit-normal account of the operator or a custodian, with a
-    /// random id.
-    #[cfg(feature = "signing")]
-    pub fn asset(
-        journal_id: JournalId,
-        operator: impl Into<Owner>,
-        ledger: impl Currency,
-        code: impl AccountCode,
-    ) -> Self {
-        Self::new(
-            AccountId::random(),
-            journal_id,
-            operator,
-            ledger,
-            code,
-            Direction::Debit,
-        )
-    }
-
-    /// A credit-normal account, which anyone may hold, with a random id.
-    #[cfg(feature = "signing")]
-    pub fn liability(
-        journal_id: JournalId,
-        owner: impl Into<Owner>,
-        ledger: impl Currency,
-        code: impl AccountCode,
-    ) -> Self {
-        Self::new(
-            AccountId::random(),
-            journal_id,
-            owner,
-            ledger,
-            code,
-            Direction::Credit,
-        )
     }
 
     pub fn balance(&self, layer: Layer) -> &BalancePair<V> {

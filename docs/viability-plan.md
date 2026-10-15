@@ -182,6 +182,12 @@ flagged accounts that both receive and make reservations.
   - rkyv leaves the hashed and signed paths (F17). It stays behind a
     `transport` feature, which today's VOS actors enable; the default
     build omits it.
+  - `Authority` and `Authorized` get their encoding here, for the
+    host's log of inputs, with the optional account set in
+    `Authority` (`docs/kernel-v2.md`, "Left for D3").
+  - D3 considers dropping the Encumbrance layer if no consumer names
+    a use: holds against a balance are pending reservations, and
+    Encumbrance is a parallel book.
 - **D4: no roots or witnesses in the library.**
   - Remove:
     - `state_root`;

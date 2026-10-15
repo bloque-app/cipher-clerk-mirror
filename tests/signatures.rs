@@ -8,12 +8,13 @@ use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
 use curve25519_dalek::scalar::Scalar;
 
 use cipher_clerk::codec;
+use cipher_clerk::conventions::{AccountKind, Holder};
 use cipher_clerk::crypto::{AuthKey, Keypair, Signature};
 use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::{
-    Account, Direction, Entry, EventStatus, Layer, Transfer, Value, apply_account_creations,
-    apply_batch,
+    Account, Authority, Direction, Entry, EventStatus, Layer, Transfer, Value,
+    apply_account_creations, apply_batch,
 };
 use cipher_clerk::signatures::{ACCOUNT_DOMAIN, Signable, SignatureError, Signed, TRANSFER_DOMAIN};
 
@@ -33,8 +34,12 @@ fn standalone() -> Standalone {
     let journal = ledger.bootstrap_journal(registrar.public, 1);
     let bank = Keypair::generate();
     let alice = Keypair::generate();
-    let cash = Account::asset(journal, bank.public, 840u32, 1u16);
-    let wallet = Account::liability(journal, alice.public, 840u32, 1u16);
+    let cash = open(AccountKind::Asset, journal, Holder::Operator(bank.public.0));
+    let wallet = open(
+        AccountKind::Liability,
+        journal,
+        Holder::User(alice.public.0),
+    );
     let creations: Vec<_> = [cash.clone(), wallet.clone()]
         .into_iter()
         .map(|a| Signed::sign(a, &[&registrar.secret]).authorize().unwrap())
@@ -48,6 +53,10 @@ fn standalone() -> Standalone {
         cash,
         wallet,
     }
+}
+
+fn open(kind: AccountKind, journal: JournalId, holder: Holder) -> Account<Value> {
+    Account::open(kind, journal, holder, 840u32, 1u16).unwrap()
 }
 
 fn issue(s: &Standalone, amount: u64) -> Transfer<Value> {
@@ -161,7 +170,10 @@ fn account_creation_follows_the_registrars_signature() {
     let mut s = standalone();
     let attacker = Keypair::generate();
     let journal = s.cash.journal_id;
-    let fresh = || Account::liability(journal, Keypair::generate().public, 840u32, 1u16);
+    let fresh = || {
+        let holder = Holder::User(Keypair::generate().public.0);
+        open(AccountKind::Liability, journal, holder)
+    };
     let events = [
         Signed::sign(fresh(), &[&attacker.secret]),
         Signed::sign(fresh(), &[&s.registrar.secret]),
@@ -188,6 +200,36 @@ fn sample_transfer() -> Transfer<Value> {
         )],
     )
     .with_external_id(ExternalId([8; 32]))
+}
+
+#[test]
+fn a_stored_transfer_verifies_with_its_timestamp_zeroed() {
+    let mut s = standalone();
+    let signed = Signed::sign(issue(&s, 100), &[&s.bank.secret]);
+    let id = signed.event.id;
+    let event = signed.clone().authorize().unwrap();
+    assert_eq!(
+        apply_batch(&mut s.ledger, &[event], 1_000)[0].status,
+        EventStatus::Created
+    );
+
+    // The kernel stamped the stored row, which the signature did not
+    // cover; zeroing the stamp recovers the signed payload.
+    let stored = s.ledger.transfers[&id.0].clone();
+    assert_eq!(stored.timestamp, 1_000);
+    let as_stored = Signed {
+        event: stored.clone(),
+        signatures: signed.signatures.clone(),
+    };
+    assert!(as_stored.authority().is_err());
+    let recomputed = Signed {
+        event: Transfer {
+            timestamp: 0,
+            ..stored
+        },
+        signatures: signed.signatures,
+    };
+    assert_eq!(recomputed.authority(), Ok(Authority::of([s.bank.public.0])));
 }
 
 #[test]

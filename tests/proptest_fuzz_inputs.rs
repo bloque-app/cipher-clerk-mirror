@@ -17,7 +17,14 @@ const OWNER: Owner = [0xA1; 32];
 fn fresh_ledger() -> MemLedger {
     let mut ledger = MemLedger::new();
     let journal = ledger.bootstrap_journal(REGISTRAR, 1);
-    let account = Account::asset(journal, OWNER, 840u32, 100u16);
+    let account = Account::open(
+        AccountKind::Asset,
+        journal,
+        Holder::Operator(OWNER),
+        840u32,
+        100u16,
+    )
+    .unwrap();
     cipher_clerk::apply_account_creations(
         &mut ledger,
         &[Authorized::new(account, Authority::of([REGISTRAR]))],

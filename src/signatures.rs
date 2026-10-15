@@ -8,6 +8,12 @@
 //! of the keys that signed; each key owns accounts by its bytes. Which
 //! owners an event needs is the kernel's rule, checked when the event
 //! is applied, so the signers need not follow any order.
+//!
+//! The payload is the event as submitted, timestamp included: zero for
+//! a transfer the kernel stamps, the caller's own for an `IMPORTED`
+//! one, which the signature thereby covers. To recompute a stored
+//! transfer's payload, a verifier zeroes its timestamp unless it is
+//! `IMPORTED`.
 
 use alloc::vec::Vec;
 
@@ -27,7 +33,8 @@ pub trait Signable {
 }
 
 impl<V: ValueModel> Signable for Transfer<V> {
-    /// The domain tag, then the transfer as submitted.
+    /// The domain tag, then the transfer as submitted: a stored transfer
+    /// signs with its timestamp zeroed unless `IMPORTED`.
     fn signing_payload(&self) -> Vec<u8> {
         let mut out = TRANSFER_DOMAIN.to_vec();
         self.encode(&mut out);

@@ -157,9 +157,11 @@ debit-normal account's owner to vouch that its asset grew. On a ledger
 holding deposits, debit-normal accounts therefore belong to a party
 trusted with that (the operator or a custodian), and an obligation
 belongs to its creditor: a customer owns the liability the ledger owes
-them. `conventions::Holder` enforces it when accounts are opened
-through it: a `Holder::User` cannot open a debit-normal account. The
-kernel does not know who is a user; a registrar that gives a user a
+them. `Account::open` takes a `conventions::Holder` and refuses a
+`Holder::User` a debit-normal account; `Account::new` is the raw
+constructor and checks nothing. The kernel does not know who is a
+user, so the enforcement that counts is the registrar's policy in the
+agent that creates accounts: a registrar that gives a user a
 debit-normal account lets that user vouch for assets that never
 arrived.
 
@@ -200,7 +202,11 @@ arrived.
 - **Every event acts for someone.** A balanced transfer that moves
   value has a debit, which needs its owner already; the last row
   refuses the rest, such as a zero credit under an empty authority,
-  which would restamp an account and spend an external id.
+  which would restamp an account and spend an external id. Zero
+  amounts stay legal, since closing an empty account is a zero-amount
+  `CLOSING_DEBIT`. What remains is that an account's owner may restamp
+  another account's timestamp with a zero credit to it, which only
+  moves the floor `ImportedTimestampMustPostdateAccount` checks.
 - **A reduction has its owner present.** Every entry that lowers a
   flagged account's net is on its reducing side and needs its owner,
   and no post or void lowers one (holds, above). So the owner who can
@@ -341,6 +347,24 @@ followed by the event's `Codec` encoding. `Signed::authority` verifies
 every pair, refuses the identity key (F13), and returns the authority
 of the keys that signed; which owners the event needs is the kernel's
 rule, so the signers follow no order.
+
+The payload is the event as submitted, timestamp included: zero for a
+transfer the kernel stamps, the caller's own for an `IMPORTED` one,
+which the signature therefore covers (F15 in the standalone path). To
+recompute a stored transfer's payload, a verifier zeroes its timestamp
+unless it is `IMPORTED`.
+
+## Left for D3
+
+- **`Authority` and `Authorized` need a `Codec` encoding** for the
+  host's log, which records each input with its authority and witness.
+  Their fields are private, so it can land with D3's versioned
+  encodings, together with the optional account set in `Authority`.
+- **The Encumbrance layer may go.** Every use of a hold against a
+  balance is now a pending reservation, and zero-sum per layer makes
+  Encumbrance a parallel book rather than funds set aside from Settled.
+  It stays while the corpus uses it; D3 considers dropping it if no
+  consumer names a use.
 
 ## Its tests
 

@@ -3,8 +3,9 @@
 //! Walks through bootstrapping a journal, creating accounts, posting
 //! transfers, and reading balances + paginated history — all backed by
 //! CSV files on disk. The CLI holds every account's key, so it acts as
-//! their host: each command runs under the authority of the owners the
-//! kernel's rule asks for.
+//! their host: each command runs under exactly the authority of the
+//! owners the kernel's rule asks for. It therefore never meets
+//! `Unauthorized`; the kernel's tests exercise the rule.
 //!
 //! ```text
 //!   cipherclerk init

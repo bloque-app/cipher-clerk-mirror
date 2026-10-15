@@ -51,7 +51,9 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   after it a post is refused (`PendingTransferExpired`) and the payer,
   the payee or the host marker may void.
 - **`conventions::Holder`:** a user cannot open a debit-normal
-  account; `Account::open` takes a `Holder` and returns a `Result`.
+  account; `Account::open` takes a `Holder` and returns a `Result`, and
+  is the one convention-keeping constructor: `Account::asset` and
+  `Account::liability` go, and `Account::new` stays as the raw one.
 - **Statuses:** `InvalidOwner`, `Unauthorized`, `ImportedRequiresHost`,
   `InvalidWitness` and `OverflowsBalance` (82) are new or back;
   `InvalidSignature`, `SignatureCountMismatch`, `InvalidAmount`,

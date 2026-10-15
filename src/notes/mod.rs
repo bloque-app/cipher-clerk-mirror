@@ -25,8 +25,8 @@
 //! ## What's stubbed
 //!
 //! [`seal`] / [`open`] — the kernel-level account-↔-note bridges and
-//! [`ShieldedTransfer`]'s zk proof body. Without the proof, a v0.1
-//! note pool is *data-structurally* correct but not *privacy-preserving*:
+//! [`ShieldedTransfer`]'s zk proof body. Without the proof, the note
+//! pool is *data-structurally* correct but not *privacy-preserving*:
 //! anyone watching the chain can link spends to creates by amount and
 //! timing. The zk proof is what hides the graph.
 //!
@@ -265,8 +265,7 @@ impl NotePool {
         self.nullifiers.contains(&nf.0)
     }
 
-    /// Whether a commitment is in the tree (linear scan; v0.2 swaps
-    /// for an indexed lookup).
+    /// Whether a commitment is in the tree: a linear scan.
     pub fn contains_commitment(&self, commit: &Amount) -> bool {
         self.commitments.iter().any(|c| c.0 == commit.0)
     }

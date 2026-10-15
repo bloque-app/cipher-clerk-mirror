@@ -5,8 +5,10 @@ shell, backed by a state directory at `--path`. Everyday transparent
 operations live at the top level; advanced privacy and diagnostic
 flows are grouped under verb subcommands (`shielded`, `settle`,
 `audit`, `fmd`, `stealth`, `inspect`). The CLI holds every account's
-key, so it acts as their host: each command runs under the authority
-of the owners the kernel's rule asks for.
+key, so it acts as their host: each command runs under exactly the
+authority of the owners the kernel's rule asks for. A showcase that
+grants every needed owner never meets `Unauthorized`; the rule itself
+is exercised by the kernel's tests.
 
 ## Bootstrap
 

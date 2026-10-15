@@ -14,8 +14,9 @@ const REGISTRAR: Owner = [0xEE; 32];
 fn setup() -> (MemLedger, JournalId, Account<Value>, Account<Value>) {
     let mut ledger = MemLedger::new();
     let journal = ledger.bootstrap_journal(REGISTRAR, 1);
-    let cash = Account::asset(journal, BANK, 840u32, 100u16);
-    let wallet = Account::liability(journal, ALICE, 840u32, 200u16);
+    let open = |kind, holder| Account::open(kind, journal, holder, 840u32, 100u16).unwrap();
+    let cash = open(AccountKind::Asset, Holder::Operator(BANK));
+    let wallet = open(AccountKind::Liability, Holder::User(ALICE));
     let creates = cipher_clerk::apply_account_creations(
         &mut ledger,
         &[cash.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([REGISTRAR]))),
