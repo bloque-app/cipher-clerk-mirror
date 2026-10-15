@@ -166,10 +166,11 @@ pub struct Nullifier(pub [u8; 32]);
 
 impl Nullifier {
     fn derive(spend_key: &SpendKey, commitment: &Amount) -> Self {
-        Self(blake2b_256(
-            NULLIFIER_DOMAIN,
-            &[&spend_key.scalar.to_bytes(), &commitment.0],
-        ))
+        use zeroize::Zeroize;
+        let mut key_bytes = spend_key.scalar.to_bytes();
+        let nf = blake2b_256(NULLIFIER_DOMAIN, &[&key_bytes, &commitment.0]);
+        key_bytes.zeroize();
+        Self(nf)
     }
 }
 

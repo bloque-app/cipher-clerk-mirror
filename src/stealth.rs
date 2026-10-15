@@ -152,7 +152,10 @@ impl DiversifierKey {
     /// Pattern matches Penumbra's `prf_expand` derivation; here we
     /// use blake2b with a distinct domain tag.
     pub fn derive_from_ivk(ivk: &IncomingViewingKey) -> Self {
-        let bytes = blake2b_256(DK_FROM_FVK_DOMAIN, &[&ivk.to_bytes()]);
+        use zeroize::Zeroize;
+        let mut ivk_bytes = ivk.to_bytes();
+        let bytes = blake2b_256(DK_FROM_FVK_DOMAIN, &[&ivk_bytes]);
+        ivk_bytes.zeroize();
         Self(SecretMaterial(bytes))
     }
 

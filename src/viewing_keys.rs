@@ -123,7 +123,9 @@ impl SpendKey {
     /// Derive the outgoing viewing key — a 32-byte symmetric secret.
     /// Hand to a wallet that scans outgoing payments.
     pub fn outgoing_viewing_key(&self) -> OutgoingViewingKey {
-        let bytes = blake2b_256(OVK_DOMAIN, &[&self.scalar.to_bytes()]);
+        let mut key_bytes = self.scalar.to_bytes();
+        let bytes = blake2b_256(OVK_DOMAIN, &[&key_bytes]);
+        key_bytes.zeroize();
         OutgoingViewingKey(SecretMaterial(bytes))
     }
 
@@ -131,10 +133,12 @@ impl SpendKey {
     /// ECDH. Its public form (`ivk_pk = ivk * G`) is what senders
     /// encrypt to.
     pub fn incoming_viewing_key(&self) -> IncomingViewingKey {
-        let bytes = blake2b_512(IVK_DOMAIN, &[&self.scalar.to_bytes()]);
-        IncomingViewingKey {
-            scalar: Scalar::from_bytes_mod_order_wide(&bytes),
-        }
+        let mut key_bytes = self.scalar.to_bytes();
+        let mut wide = blake2b_512(IVK_DOMAIN, &[&key_bytes]);
+        key_bytes.zeroize();
+        let scalar = Scalar::from_bytes_mod_order_wide(&wide);
+        wide.zeroize();
+        IncomingViewingKey { scalar }
     }
 
     /// Derive the full (incoming + outgoing) viewing key. Audit-grade.
@@ -157,7 +161,10 @@ impl SpendKey {
     /// scalar (preimage resistance of blake2b).
     #[cfg(feature = "fmd-experimental")]
     pub fn fmd_root_key(&self) -> crate::fmd::RootKey {
-        crate::fmd::RootKey::from_seed(&self.scalar.to_bytes())
+        let mut key_bytes = self.scalar.to_bytes();
+        let root = crate::fmd::RootKey::from_seed(&key_bytes);
+        key_bytes.zeroize();
+        root
     }
 
     /// The matching public key — same value as the account's `auth_key`.
@@ -232,12 +239,14 @@ impl IncomingViewingKey {
         &self,
         d: &crate::stealth::Diversifier,
     ) -> crate::fmd::CompactSecretKey {
-        let wide = blake2b_512(
-            b"cipher-clerk/fmd2/dtk-d/v1",
-            &[&self.scalar.to_bytes(), &d.0],
-        );
-        let dtk = Scalar::from_bytes_mod_order_wide(&wide);
-        crate::fmd::CompactSecretKey::from_scalar(dtk)
+        let mut ivk_bytes = self.scalar.to_bytes();
+        let mut wide = blake2b_512(b"cipher-clerk/fmd2/dtk-d/v1", &[&ivk_bytes, &d.0]);
+        ivk_bytes.zeroize();
+        let mut dtk = Scalar::from_bytes_mod_order_wide(&wide);
+        wide.zeroize();
+        let secret = crate::fmd::CompactSecretKey::from_scalar(dtk);
+        dtk.zeroize();
+        secret
     }
 }
 
