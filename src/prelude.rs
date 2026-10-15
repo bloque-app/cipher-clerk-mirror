@@ -14,9 +14,6 @@
 //! - `viewing-keys`: `SpendKey`, `IncomingViewingKey`, `EncryptedEnvelope`.
 //! - `notes`: `Note`, `Nullifier`, `NotePool`.
 //! - `settlement`: `SettlementClaim`.
-//!
-//! The proof envelope (`Proof`, `ProofMode`, `ProofError`) is always
-//! re-exported. See [`crate::proof`] for the full pattern.
 
 pub use crate::batch::TransferBatch;
 pub use crate::conventions::{AccountCode, AccountKind, BankCode, Currency, Iso4217};
@@ -24,7 +21,6 @@ pub use crate::crypto::{Amount, AuthKey, Blinding, Signature};
 pub use crate::error::{EventResult, EventStatus};
 pub use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 pub use crate::kernel::CreateAccount;
-pub use crate::proof::{Mode as ProofMode, Proof, ProofError};
 pub use crate::state::{LedgerState, Oracle};
 pub use crate::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,

@@ -14,7 +14,6 @@ Quick map for contributors. For detailed API docs, run
 | `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.). |
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
 | `state` | `LedgerState` and `Oracle` traits. |
-| `proof` | `Proof { mode, bytes }` envelope + signature-mode baseline. |
 | `batch` | `TransferBatch` collector. |
 | `conventions` | `AccountKind`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
 
@@ -34,13 +33,6 @@ Quick map for contributors. For detailed API docs, run
 | `fmd-experimental` | `fmd` | L3 metadata privacy |
 | `stealth-experimental` | `stealth` | L3 payee privacy |
 
-## Per-circuit `proof` submodules
-
-Every privacy module ships a `proof` submodule with the
-`Public` / `Secret` / `check` / `public_bytes` shape:
-
-- `notes::proof`
-
 ## Where the action is
 
 - Reading the kernel? Start in `src/kernel/apply.rs`. Then
@@ -56,6 +48,5 @@ Every privacy module ships a `proof` submodule with the
 
 ## Deep-dive references
 
-- [Proof envelope spec](proofs.md)
 - [FMD construction](fmd.md)
 - [Stealth-address construction](stealth.md)

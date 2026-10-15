@@ -40,7 +40,7 @@ signing baseline. The choice of *prover* is the user's — they wire
 their preferred privacy-preserving runtime (Stwo, Risc0, SP1, …) by
 calling each circuit's `check(public, secret)` inside the runtime
 and sealing the resulting bytes into a `Proof { mode: External, ...
-}`. See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md).
+}`.
 
 **Outcome:** every wire-format record has a typed proof shape and a
 ready-to-extend `check`. An honest clerk runs it through any backend;

@@ -31,8 +31,8 @@ then the layer chapters introduce one privacy property at a time
 with a worked example.
 
 If you're integrating cipher-clerk into a larger system, the
-[Integration](integration/embedding.md) chapters cover the storage
-and oracle traits, the proof envelope, and the VOS actor pattern.
+[Integration](integration/embedding.md) chapter covers the storage
+and oracle traits and the driver.
 
 If you're already in the codebase, the
 [Module index](reference/modules.md) and

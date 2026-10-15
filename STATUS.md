@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **265 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Tests | **256 passing** (lib + integration + property; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -98,30 +98,17 @@ End-to-end demo: `bash examples/demo.sh`.
 ## Privacy modules (feature-gated, not for value)
 
 None of these holds real value; see [Not for value](#not-for-value).
-Each privacy module ships both its
-wire-format types and a typed **proof shape** (`Public` / `Secret` /
-`check` / `public_bytes`). Verifiers can route through the built-in
-`Mode::Signature` baseline (clerk-signed public bytes) or substitute
-`Mode::External` to plug in any privacy-preserving runtime
-(Stwo, Risc0, SP1, …). The wire envelope is the same in both modes;
-only the bytes inside change.
 
-The top-level `cipher_clerk::proof` module ships:
-
-- **`Proof { mode, bytes }`** envelope, **`Mode { Signature, External }`**
-  with a wire-stable `u8` tag, **`ProofError`** taxonomy.
-- **`proof::signature::{sign, verify}`** built-in baseline.
-
-Every privacy module ships a `proof` submodule with the
-`Public` / `Secret` / `check` / `public_bytes` shape:
+`notes` ships its spend statement as a `proof` submodule with the
+`Public` / `Secret` / `check` / `public_bytes` shape; no prover or
+verifier is shipped:
 
 - **`notes::proof`** — `check` verifies (1) per-input nullifier
   derivation, (2) per-output commitment binding, (3) per-asset value
   balance, (4) Merkle membership of each spent note's commitment at
   `public.anchor` via `MerkleInclusionProof`.
 
-See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) for the full pattern and
-[`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD addition.
+See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD addition.
 
 | Feature | Capabilities |
 |---|---|
@@ -147,15 +134,14 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 265 tests total (workspace-wide, `--all-features`). Includes:
+- 256 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
   - `tests/wire_format_determinism.rs` — pinned domain tags + payload
     layouts for every wire-stable record (Account / Transfer /
-    SettlementClaim /
-    Note commitment / per-circuit proof public-bytes /
-    `Mode` envelope tag).
+    SettlementClaim / Note commitment / the notes spend statement's
+    public bytes).
   - `tests/proptest_*` — shadow-ledger agreement, chain rollback,
     determinism, fuzz inputs, notes seal/open invariants, settlement
     bilateral reconcile.
@@ -163,8 +149,6 @@ attacker observing length-mismatch timing learns nothing useful.
     `tests/notes_seal_open.rs` (now including multi-output `seal_many`),
     `tests/convenience_helpers.rs`, `tests/coverage_gaps.rs` —
     integration-level scenarios.
-  - `tests/proof_signature_flow.rs` — end-to-end build → check →
-    sign → wire → verify across every per-circuit proof module.
 - Benchmarks: `benches/kernel.rs` (`required-features = ["helpers"]`)
   and `benches/fmd.rs` (`required-features = ["fmd-experimental"]`).
   The FMD bench is also a CT sanity check — at fixed precision the
@@ -173,12 +157,9 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Known limitations / by design
 
-- **External proof runtime is the user's choice.** cipher-clerk
-  defines the proof shape (`Public` / `Secret` / `check` /
-  `public_bytes`) and a built-in `Mode::Signature` baseline. Wiring
-  Stwo / Risc0 / SP1 / etc. is a 1-line `Mode::External` substitution
-  on the producer side plus a user-supplied verifier on the consumer
-  side. By design — keeps cipher-clerk runtime-agnostic.
+- **Proofs are the host's.** Under VOS, attestable methods and the
+  space's prover make the proofs that leave a space; cipher-clerk
+  ships no proof envelope or signature-mode stand-in.
 - **Persistent storage is out of scope by design.** `MemLedger` is
   the showcase backend; production deployments implement
   `LedgerState` against their preferred KV (sled, rkyv-files, sqlite,

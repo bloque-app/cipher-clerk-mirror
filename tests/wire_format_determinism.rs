@@ -1,11 +1,11 @@
 //! Wire-format determinism: pinned byte strings for fixed sample
 //! values of every wire-stable type. Any rkyv version bump or
-//! field-layout change that would invalidate Merkle leaf hashes,
-//! signature payloads, or stored archives shows up here as a
-//! diff that must be reviewed and the constants regenerated.
+//! field-layout change that would invalidate signature payloads or
+//! stored archives shows up here as a diff that must be reviewed and
+//! the constants regenerated.
 //!
 //! When intentionally changing a wire layout: bump the relevant
-//! domain-tag (e.g. `cipher-clerk/voucher/v1` → `v2`), update the
+//! domain-tag (e.g. `cipher-clerk/settlement/v1` → `v2`), update the
 //! pinned strings below, and document in CHANGELOG. Don't update
 //! the constants without a domain-tag bump.
 
@@ -186,17 +186,4 @@ fn notes_proof_domain_tag_is_pinned() {
         bytes.len(),
         b"cipher-clerk/shielded-spend-proof/v1".len() + 4 + 4 + 32
     );
-}
-
-#[test]
-fn proof_envelope_mode_tags_are_pinned() {
-    use cipher_clerk::proof::Mode;
-    // Wire-stable u8 tags — receivers may dispatch on these byte
-    // values when carrying a Proof envelope across binaries.
-    assert_eq!(Mode::Signature.tag(), 1);
-    assert_eq!(Mode::External.tag(), 2);
-    assert_eq!(Mode::from_tag(1), Some(Mode::Signature));
-    assert_eq!(Mode::from_tag(2), Some(Mode::External));
-    assert_eq!(Mode::from_tag(0), None);
-    assert_eq!(Mode::from_tag(3), None);
 }

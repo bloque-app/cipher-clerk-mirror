@@ -40,6 +40,12 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   reads; the kernel keeps point reads and writes. `merkle` keeps the
   note pool's flat tree. `MemLedger` drops its SMTs and
   `rebuild_smt_indexes`, and the CLI loses `inspect state-root`.
+- **`proof`**, the `Proof { mode, bytes }` envelope with its
+  `Mode::Signature` baseline: a second signature by the issuer's own
+  key (F11). Proofs that leave a space are the host's (VOS attestable
+  methods). `ShieldedTransfer.proof` is now plain bytes, and
+  `Error::InvalidStateProof` goes with the roots it checked. The book
+  loses the proof-envelope pages.
 
 ## v0.1.1
 

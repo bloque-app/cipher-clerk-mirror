@@ -103,8 +103,6 @@ pub enum Error {
     /// Witness data was inconsistent with public input (e.g. opening
     /// did not commit to the claimed point).
     WitnessInconsistent,
-    /// State Merkle path failed to verify against the trusted root.
-    InvalidStateProof,
     /// Internal invariant violated. Indicates a bug in the kernel.
     Internal,
 }

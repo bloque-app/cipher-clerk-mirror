@@ -57,9 +57,6 @@
 //!    else is built around it.
 //! 3. [`state::LedgerState`] / [`state::Oracle`] — the storage and
 //!    private-input boundary. Implement these for your backend.
-//! 4. [`proof`] — how integrity proofs are wired (Signature mode is
-//!    the built-in baseline; External mode is for plugging in a
-//!    privacy-preserving runtime).
 //!
 //! Adding a privacy layer:
 //!
@@ -71,9 +68,6 @@
 //!
 //! ## Documentation
 //!
-//! - [`docs/src/reference/proofs.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/proofs.md)
-//!   — proof envelope and per-circuit `Public`/`Secret`/`check`
-//!   pattern.
 //! - [`docs/src/reference/fmd.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/fmd.md)
 //!   — FMD construction (standard + compact).
 //! - [`docs/src/reference/stealth.md`](https://github.com/virto-network/cipher-clerk/blob/main/docs/src/reference/stealth.md)
@@ -92,7 +86,6 @@ pub mod error;
 pub mod ids;
 pub mod kernel;
 pub mod merkle;
-pub mod proof;
 pub mod state;
 pub mod types;
 

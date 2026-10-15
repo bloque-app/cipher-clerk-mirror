@@ -1,7 +1,9 @@
 //! Shielded-spend integrity rules — what's true if a
 //! [`super::ShieldedTransfer`] was honestly produced.
 //!
-//! See [`crate::proof`] for the public/secret model and proof modes.
+//! [`check`] states the rules over a `Public` part everyone sees and a
+//! `Secret` part only the spender holds, and panics when they fail;
+//! [`public_bytes`] is the canonical encoding of the public part.
 //!
 //! ## Public — what the chain sees
 //!

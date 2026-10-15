@@ -184,9 +184,10 @@ pub struct ShieldedTransfer {
     pub created: Vec<Amount>,
     /// Merkle root the membership proofs reference.
     pub anchor: [u8; 32],
-    /// zk proof binding the above (membership + nullifier-derivation
-    /// + spend-key knowledge + value balance). Stubbed in v0.1.
-    pub proof: crate::proof::Proof,
+    /// Proof bytes binding the above (membership, nullifier derivation,
+    /// spend-key knowledge, value balance). This module builds no
+    /// proof, so [`seal`] and [`open`] leave it empty.
+    pub proof: Vec<u8>,
 }
 
 /// In-memory note pool: append-only Merkle tree of distinct
@@ -439,7 +440,7 @@ pub fn seal_many(
         spent: alloc::vec::Vec::new(),
         created: commitments,
         anchor: pool.anchor(),
-        proof: crate::proof::Proof::default(),
+        proof: Vec::new(),
     })
 }
 
@@ -502,7 +503,7 @@ pub fn open(
         spent: alloc::vec![nf],
         created: alloc::vec::Vec::new(),
         anchor: pool.anchor(),
-        proof: crate::proof::Proof::default(),
+        proof: Vec::new(),
     })
 }
 
