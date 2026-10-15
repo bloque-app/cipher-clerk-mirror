@@ -3,7 +3,8 @@
 //! module; under VOS the host builds authorities from origins instead.
 //!
 //! A [`Signed`] event carries `(key, signature)` pairs over its signing
-//! payload: a domain tag followed by the event's canonical encoding.
+//! payload: the event's domain tag followed by its canonical encoding,
+//! version byte first ([`codec::tagged`]).
 //! [`Signed::authority`] verifies every pair and returns the authority
 //! of the keys that signed; each key owns accounts by its bytes. Which
 //! owners an event needs is the kernel's rule, checked when the event
@@ -17,14 +18,14 @@
 
 use alloc::vec::Vec;
 
-use crate::codec::Codec;
+use crate::codec::{self, Tagged};
 use crate::crypto::{AuthKey, Signature, verify_signature};
-use crate::kernel::{Account, Authority, Authorized, Transfer, ValueModel};
+use crate::kernel::{Account, Authority, Authorized, Transfer, Value, ValueModel};
 
 /// Domain tag of a transfer's signing payload.
-pub const TRANSFER_DOMAIN: &[u8] = b"cipher-clerk/transfer/v2";
+pub const TRANSFER_DOMAIN: &[u8] = <Transfer<Value> as Tagged>::DOMAIN;
 /// Domain tag of an account creation's signing payload.
-pub const ACCOUNT_DOMAIN: &[u8] = b"cipher-clerk/account/v2";
+pub const ACCOUNT_DOMAIN: &[u8] = <Account<Value> as Tagged>::DOMAIN;
 
 /// An event whose signing payload is defined.
 pub trait Signable {
@@ -36,18 +37,14 @@ impl<V: ValueModel> Signable for Transfer<V> {
     /// The domain tag, then the transfer as submitted: a stored transfer
     /// signs with its timestamp zeroed unless `IMPORTED`.
     fn signing_payload(&self) -> Vec<u8> {
-        let mut out = TRANSFER_DOMAIN.to_vec();
-        self.encode(&mut out);
-        out
+        codec::tagged(self)
     }
 }
 
 impl<V: ValueModel> Signable for Account<V> {
     /// The domain tag, then the account as submitted.
     fn signing_payload(&self) -> Vec<u8> {
-        let mut out = ACCOUNT_DOMAIN.to_vec();
-        self.encode(&mut out);
-        out
+        codec::tagged(self)
     }
 }
 

@@ -1,10 +1,10 @@
-//! Bytes from a transport: arbitrary input through rkyv's checked
-//! deserialize must fail cleanly or reach the kernel as a record, and
-//! the kernel answers every record with a status, never a panic. The
-//! canonical `Codec` decoding has the same properties in
-//! `tests/kernel/properties.rs`.
+//! Bytes from an rkyv transport (feature `transport`): arbitrary input
+//! through rkyv's checked deserialize must fail cleanly or reach the
+//! kernel as a record, and the kernel answers every record with a
+//! status, never a panic. The canonical `Codec` decoding has the same
+//! properties in `tests/kernel/properties.rs`.
 
-#![cfg(feature = "helpers")]
+#![cfg(all(feature = "helpers", feature = "transport"))]
 
 use proptest::prelude::*;
 

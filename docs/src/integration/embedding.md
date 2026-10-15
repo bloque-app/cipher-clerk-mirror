@@ -29,9 +29,10 @@ pub trait LedgerState {
 
 The `helpers` feature provides `MemLedger`, the in-memory reference
 store. Real deployments implement `LedgerState` against their own
-maps, storing each record as its canonical `Codec` row. Every access
-is a point read or write on one key, so a host can witness what a
-batch touched; roots and proofs over the state are the host's. A read
+maps, storing each record as its canonical `Codec` row, which leads
+with its version byte, and a `Marker` row for a member of a set.
+Every access is a point read or write on one key, so a host can
+witness what a batch touched; roots and proofs over the state are the host's. A read
 the host cannot serve must abort the step, never answer `None`.
 
 ## Authority
@@ -39,6 +40,7 @@ the host cannot serve must abort the step, never answer `None`.
 ```rust,ignore
 let authority = Authority::of([caller_identity, role_id]);   // the ids the caller holds
 let system = Authority::of([operator]).with_host();          // a host-only input, such as IMPORTED
+let app = Authority::of([owner]).limited_to([wallet.id]);    // a grant naming one account
 let event = Authorized::new(transfer, authority);
 ```
 

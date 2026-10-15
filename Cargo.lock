@@ -258,7 +258,6 @@ dependencies = [
  "csv",
  "hex",
  "rand_core 0.6.4",
- "rkyv",
  "serde",
 ]
 

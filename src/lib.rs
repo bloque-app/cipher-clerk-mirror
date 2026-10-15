@@ -17,9 +17,14 @@
 //! - The kernel checks no signature and does no curve arithmetic,
 //!   hashing or randomness. `docs/kernel-v2.md` states the surface and
 //!   its rules.
+//! - Every record has one [`codec::Codec`] encoding, led by its version
+//!   byte; what is signed is a domain tag, then the record.
 //!
 //! ## Features
 //!
+//! - `transport`: rkyv derives on the records, for transports that
+//!   speak rkyv. Off by default; nothing hashed, signed or stored uses
+//!   them.
 //! - `signatures`: `signatures::Signed`, which turns Schnorr-signed
 //!   events into authorities for a standalone host.
 //! - `signing`: key generation, signing and random ids, for off-VM
@@ -98,7 +103,7 @@ pub use kernel::{
 
 pub use error::{EventResult, EventStatus};
 pub use ids::{AccountId, JournalId, Owner, TransferId};
-pub use state::{LedgerState, PendingStatus};
+pub use state::{LedgerState, Marker, PendingStatus};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };

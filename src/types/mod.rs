@@ -1,8 +1,9 @@
 //! The ledger's records, generic over the value model: `Account`,
 //! `Transfer`, `Entry`, `Journal`, and the flag types they carry.
 //!
-//! Each record has one canonical encoding, its `Codec`. The rkyv
-//! derives serve transports that already speak rkyv.
+//! Each has one canonical encoding, its `Codec`; a record that stands
+//! alone leads with its version byte (`codec`). The rkyv derives, with
+//! the `transport` feature, serve transports that already speak rkyv.
 
 pub mod account;
 pub mod entry;

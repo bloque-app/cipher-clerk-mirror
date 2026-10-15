@@ -107,30 +107,29 @@ fn each_currency_balances_on_its_own<V: Model>() {
     assert_eq!(book.net(wallet_eur.id, Layer::Settled), 50);
 }
 
-fn each_layer_balances_on_its_own<V: Model>() {
+fn a_reservation_balances_on_the_pending_layer<V: Model>() {
     let (mut book, cash, wallet) = pair::<V>();
-    // One account may be debited on one layer and credited on another.
-    let t = book
-        .builder()
-        .debit(&cash, Layer::Settled, V::amount(40))
-        .credit(&wallet, Layer::Settled, V::amount(40))
-        .debit(&cash, Layer::Encumbrance, V::amount(60))
-        .credit(&wallet, Layer::Encumbrance, V::amount(60))
-        .build();
-    let skewed = book
-        .builder()
-        .debit(&cash, Layer::Settled, V::amount(10))
-        .credit(&wallet, Layer::Encumbrance, V::amount(10))
-        .build();
+    let reserve = |book: &mut Book<V>, credited: u64| {
+        book.builder()
+            .debit(&cash, Layer::Pending, V::amount(40))
+            .credit(&wallet, Layer::Pending, V::amount(credited))
+            .flags(TransferFlags::PENDING)
+            .timeout(TIMEOUT)
+            .build()
+    };
+    let skewed = reserve(&mut book, 30);
+    let balanced = reserve(&mut book, 40);
 
-    let results = book.apply(vec![(t, by(&[BANK])), (skewed, by(&[BANK]))]);
+    let results = book.apply(vec![(skewed, by(&[BANK])), (balanced, by(&[BANK]))]);
 
+    // Every transfer writes one layer, so zero-sum per layer holds the
+    // Pending layer to its own balance.
     assert_eq!(
         statuses(&results),
-        [EventStatus::Created, EventStatus::UnbalancedTransfer]
+        [EventStatus::UnbalancedTransfer, EventStatus::Created]
     );
-    assert_eq!(book.net(cash.id, Layer::Settled), 40);
-    assert_eq!(book.net(cash.id, Layer::Encumbrance), 60);
+    assert_eq!(book.net(cash.id, Layer::Pending), 40);
+    assert_eq!(book.net(cash.id, Layer::Settled), 0);
 }
 
 fn a_self_transfer_nets_to_zero<V: Model>() {
@@ -254,7 +253,7 @@ spec!(
     a_debit_below_zero_on_a_flagged_account_is_refused,
     three_debits_and_three_credits_on_one_layer,
     each_currency_balances_on_its_own,
-    each_layer_balances_on_its_own,
+    a_reservation_balances_on_the_pending_layer,
     a_self_transfer_nets_to_zero,
     zero_amounts_are_accepted_under_their_owner,
     a_replayed_transfer_is_refused,

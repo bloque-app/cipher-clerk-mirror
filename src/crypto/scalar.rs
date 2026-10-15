@@ -1,5 +1,4 @@
 use curve25519_dalek::scalar::Scalar as DalekScalar;
-use rkyv::{Archive, Deserialize, Serialize};
 
 /// A blinding factor used to hide an `Amount`. 32 bytes on the wire,
 /// representing a canonical scalar mod ℓ on Curve25519.
@@ -13,7 +12,7 @@ use rkyv::{Archive, Deserialize, Serialize};
 ///
 /// **Always construct via [`Blinding::from_bytes`] (validating) or
 /// [`Blinding::random`] (signing feature).** The inner `pub [u8; 32]`
-/// is exposed for read access and rkyv serialization; constructing
+/// is exposed for read access and serialization; constructing
 /// `Blinding(arbitrary_bytes)` directly is *unchecked* — non-canonical
 /// scalar bytes will cause `Amount::commit` and `Note::commitment` to
 /// behave unsoundly:
@@ -25,8 +24,12 @@ use rkyv::{Archive, Deserialize, Serialize};
 /// corruption — non-canonical bytes are a host bug, not a runtime
 /// condition. Off-chain code reading from disk / wire should use
 /// `from_bytes` and propagate the `None`.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct Blinding(pub [u8; 32]);
 

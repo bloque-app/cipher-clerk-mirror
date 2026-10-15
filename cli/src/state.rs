@@ -4,8 +4,8 @@
 //! `./ledger`). Inside it, four CSVs:
 //!
 //! - `meta.csv` — the journal id and registrar key. One row.
-//! - `accounts.csv` — name + summary fields + a hex'd rkyv archive of
-//!   the full kernel-side `Account` for round-trip fidelity.
+//! - `accounts.csv` — name + summary fields + the hex of the full
+//!   `Account` row in its canonical encoding, for round-trip fidelity.
 //! - `transfers.csv` — the same shape for `Transfer`.
 //!
 //! On `load`, the on-disk state is hydrated into an in-memory
@@ -70,9 +70,8 @@ struct AccountRow {
     code: u16,
     ledger_currency: u32,
     secret_hex: String,
-    /// hex(rkyv archive of the full Account). Round-trips every
-    /// kernel-side field (including all balance commitments).
-    archive_hex: String,
+    /// hex(the Account's canonical row). Round-trips every field.
+    row_hex: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,7 +81,8 @@ struct TransferRow {
     debit_account: String,
     credit_account: String,
     value: u64,
-    archive_hex: String,
+    /// hex(the Transfer's canonical row).
+    row_hex: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,9 +137,9 @@ impl State {
         let accounts: Vec<AccountRow> = read_all(&path.join("accounts.csv"))?;
         for row in accounts {
             let id_bytes = decode_id_16(&row.id_hex, "account.id")?;
-            let archive_bytes = hex::decode(&row.archive_hex).context("account.archive_hex")?;
-            let account = rkyv::from_bytes::<Account<Value>, rkyv::rancor::Error>(&archive_bytes)
-                .context("rkyv-deserialize account")?;
+            let row_bytes = hex::decode(&row.row_hex).context("account.row_hex")?;
+            let account: Account<Value> = cipher_clerk::codec::from_bytes(&row_bytes)
+                .ok_or_else(|| anyhow!("malformed account row for {}", row.name))?;
             state.ledger.accounts.insert(id_bytes, account);
             state.names.insert(row.name.clone(), AccountId(id_bytes));
             let secret = SecretKey::from_bytes(decode_bytes_32(&row.secret_hex, "account.secret")?)
@@ -151,9 +151,9 @@ impl State {
         let transfers: Vec<TransferRow> = read_all(&path.join("transfers.csv"))?;
         for row in transfers {
             let id_bytes = decode_id_16(&row.id_hex, "transfer.id")?;
-            let archive_bytes = hex::decode(&row.archive_hex).context("transfer.archive_hex")?;
-            let transfer = rkyv::from_bytes::<Transfer<Value>, rkyv::rancor::Error>(&archive_bytes)
-                .context("rkyv-deserialize transfer")?;
+            let row_bytes = hex::decode(&row.row_hex).context("transfer.row_hex")?;
+            let transfer: Transfer<Value> = cipher_clerk::codec::from_bytes(&row_bytes)
+                .ok_or_else(|| anyhow!("malformed transfer row"))?;
             // Rebuild secondary index entries from the transfer's entries.
             let mut seen = std::collections::BTreeSet::new();
             for entry in &transfer.entries {
@@ -264,8 +264,6 @@ impl State {
                 .get(id_bytes)
                 .map(|s| hex::encode(s.to_bytes()))
                 .unwrap_or_default();
-            let archive =
-                rkyv::to_bytes::<rkyv::rancor::Error>(account).context("rkyv-serialize account")?;
             account_rows.push(AccountRow {
                 name,
                 id_hex: hex::encode(id_bytes),
@@ -276,7 +274,7 @@ impl State {
                 code: account.code,
                 ledger_currency: account.ledger,
                 secret_hex,
-                archive_hex: hex::encode(archive.as_ref()),
+                row_hex: hex::encode(cipher_clerk::codec::to_bytes(account)),
             });
         }
         write_all(&path.join("accounts.csv"), &account_rows)?;
@@ -285,15 +283,13 @@ impl State {
         let mut transfer_rows: Vec<TransferRow> = Vec::new();
         for (id_bytes, transfer) in &self.ledger.transfers {
             let (debit_account, credit_account, value) = summarize_transfer(transfer, &by_id);
-            let archive = rkyv::to_bytes::<rkyv::rancor::Error>(transfer)
-                .context("rkyv-serialize transfer")?;
             transfer_rows.push(TransferRow {
                 id_hex: hex::encode(id_bytes),
                 timestamp: transfer.timestamp,
                 debit_account,
                 credit_account,
                 value,
-                archive_hex: hex::encode(archive.as_ref()),
+                row_hex: hex::encode(cipher_clerk::codec::to_bytes(transfer)),
             });
         }
         // Stable order: oldest-first.

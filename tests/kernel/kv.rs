@@ -1,6 +1,6 @@
 //! A `LedgerState` over one key-value keyspace, as a VOS agent's
 //! committed maps hold rows: each key is a table tag and an id, each
-//! row a record's canonical encoding. Every key read or written is
+//! row a record's canonical encoding, a set's member a `Marker`. Every key read or written is
 //! logged, so a test can assert which point keys the kernel touched.
 
 use std::cell::RefCell;
@@ -65,6 +65,12 @@ impl<V: ValueModel> KvLedger<V> {
         row
     }
 
+    /// Whether a set holds the member at `key`; its row is a `Marker`.
+    fn member(&self, key: Vec<u8>) -> bool {
+        self.read(key)
+            .is_some_and(|row| codec::from_bytes::<Marker>(row).is_some())
+    }
+
     fn write(&mut self, key: Vec<u8>, row: Vec<u8>) {
         self.log.get_mut().push((Access::Write, key.clone()));
         self.rows.insert(key, row);
@@ -101,29 +107,26 @@ impl<V: ValueModel> LedgerState for KvLedger<V> {
     }
 
     fn external_id_seen(&self, id: &ExternalId) -> bool {
-        self.read(key(Table::ExternalIds, &id.0)).is_some()
+        self.member(key(Table::ExternalIds, &id.0))
     }
 
     fn mark_external_id(&mut self, id: &ExternalId) {
-        self.write(key(Table::ExternalIds, &id.0), Vec::new());
+        self.write(key(Table::ExternalIds, &id.0), codec::to_bytes(&Marker));
     }
 
     fn transfer_voided(&self, id: &TransferId) -> bool {
-        self.read(key(Table::Voided, &id.0)).is_some()
+        self.member(key(Table::Voided, &id.0))
     }
 
     fn mark_transfer_voided(&mut self, id: &TransferId) {
-        self.write(key(Table::Voided, &id.0), Vec::new());
+        self.write(key(Table::Voided, &id.0), codec::to_bytes(&Marker));
     }
 
     fn pending_status(&self, id: &TransferId) -> Option<PendingStatus> {
-        match self.read(key(Table::Pending, &id.0))? {
-            [code] => PendingStatus::from_code(*code),
-            _ => None,
-        }
+        codec::from_bytes(self.read(key(Table::Pending, &id.0))?)
     }
 
     fn mark_pending_status(&mut self, id: &TransferId, status: PendingStatus) {
-        self.write(key(Table::Pending, &id.0), vec![status.code()]);
+        self.write(key(Table::Pending, &id.0), codec::to_bytes(&status));
     }
 }

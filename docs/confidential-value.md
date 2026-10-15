@@ -50,12 +50,9 @@ impl ValueModel for Committed {
   reduced one it computes the net's commitment from the account's
   balance pairs and verifies the next proof in `w.balances` against
   it:
-  - `Available = settled[N] − settled[R] − pending[R]`, where `N` is the
-    account's normal side and `R` the other;
-  - `Encumbered = encumbrance[N] − encumbrance[R]`.
-
-  Both are linear in commitments, so each is one point the proof is
-  about.
+  `Available = settled[N] − settled[R] − pending[R]`, where `N` is
+  the account's normal side and `R` the other. It is linear in
+  commitments, so it is one point the proof is about.
 - **Statuses:** a proof that does not parse, or is missing, is
   `InvalidWitness`; a proof that parses but fails is
   `UnbalancedTransfer` or `BalanceMustNotBeNegative`.

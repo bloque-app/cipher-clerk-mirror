@@ -1,9 +1,8 @@
 //! Transfer record, the kernel's unit of work, and its builder.
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::codec::Codec;
+use crate::codec::{self, Codec, Record, Tagged};
 use crate::ids::{ExternalId, JournalId, TransferId, TxTemplateId};
 use crate::types::flags::{Direction, Layer, TransferFlags};
 
@@ -12,7 +11,11 @@ use super::entry::Entry;
 
 /// A set of entries applied atomically. Its authority travels beside it
 /// (`Authorized`), never inside it.
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
+)]
 pub struct Transfer<V> {
     pub id: TransferId,
     pub journal_id: JournalId,
@@ -148,8 +151,21 @@ impl<V> Transfer<V> {
     }
 }
 
+/// A row of the transfers table, and the payload its owners sign
+/// standalone.
+impl<V: Codec> Record for Transfer<V> {
+    const VERSION: u8 = 1;
+}
+
+impl<V: Codec> Tagged for Transfer<V> {
+    const DOMAIN: &'static [u8] = b"cipher-clerk/transfer";
+}
+
+/// The version, then the fields in declaration order, the entries as a
+/// `u32` count and each entry.
 impl<V: Codec> Codec for Transfer<V> {
     fn encode(&self, out: &mut Vec<u8>) {
+        codec::put_version::<Self>(out);
         self.id.encode(out);
         self.journal_id.encode(out);
         self.tx_template_id.encode(out);
@@ -165,6 +181,7 @@ impl<V: Codec> Codec for Transfer<V> {
     }
 
     fn decode(input: &mut &[u8]) -> Option<Self> {
+        codec::version::<Self>(input)?;
         Some(Transfer {
             id: Codec::decode(input)?,
             journal_id: Codec::decode(input)?,

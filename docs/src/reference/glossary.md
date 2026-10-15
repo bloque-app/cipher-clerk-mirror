@@ -81,9 +81,9 @@ holder gives the public form (`ivk_pk`) to senders.
 **Journal.** Accounting scope. One journal, one set of accounts,
 one registrar, one timestamp clock.
 
-**Layer.** One of three balance partitions: `Settled`, `Pending`,
-`Encumbrance`. Kernel enforces zero-sum per `(ledger, layer)`
-independently.
+**Layer.** One of two balance partitions: `Settled`, and `Pending`,
+which only reservations write. Kernel enforces zero-sum per
+`(ledger, layer)` independently.
 
 **Ledger.** Disambiguation: in this codebase "ledger" can mean (a)
 a `LedgerState` storage backend, or (b) the `u32` currency / sub-

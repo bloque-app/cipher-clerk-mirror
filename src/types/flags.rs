@@ -1,43 +1,40 @@
-//! Balance partitions, entry direction, and per-account / per-transfer
-//! flags. All `Copy`, all `repr(u8)` or `repr(transparent)`, all stack-
-//! sized. The kernel's per-`(ledger, layer)` zero-sum invariant is
-//! enforced independently per [`Layer`].
+//! Balance layers, entry direction, and per-account and per-transfer
+//! flags. All `Copy`, all `repr(u8)` or `repr(transparent)`. The
+//! kernel's zero-sum invariant holds per `(ledger, layer)`.
 
-use rkyv::{Archive, Deserialize, Serialize};
-
-/// One of three balance partitions; the kernel enforces zero-sum on
-/// each independently.
+/// One of an account's two balances; the kernel enforces zero-sum on
+/// each on its own.
 ///
-/// - [`Layer::Settled`] — finalized, spendable balance.
-/// - [`Layer::Pending`] — reserved for a two-phase transfer; not
-///   spendable until [`TransferFlags::POST_PENDING_TRANSFER`].
-/// - [`Layer::Encumbrance`] — collateral / hold; reservable by
-///   off-kernel logic, never auto-released.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+/// - [`Layer::Settled`]: finalized balance.
+/// - [`Layer::Pending`]: the reservations of two-phase transfers, which
+///   only a `PENDING` transfer writes and only its post or void
+///   releases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(u8)]
 pub enum Layer {
     Settled = 0,
     Pending = 1,
-    Encumbrance = 2,
+    // 2 reserved.
 }
 
 impl Layer {
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 2;
 
     pub fn as_index(self) -> usize {
         self as usize
     }
 
-    /// Lossless u8 form for wire-byte encoding. Distinct from
-    /// `as_index() as u8` because it explicitly enumerates and won't
-    /// silently truncate if the enum ever grows past 256 variants — a
-    /// future change to Layer would require adding a match arm here.
+    /// The layer's byte in an encoding, matched explicitly so a new
+    /// layer needs its own.
     pub fn as_byte(self) -> u8 {
         match self {
             Layer::Settled => 0,
             Layer::Pending => 1,
-            Layer::Encumbrance => 2,
         }
     }
 }
@@ -45,8 +42,12 @@ impl Layer {
 /// Direction of a single [`super::Entry`]: debit (left side) or
 /// credit (right side). The kernel's zero-sum invariant counts debits
 /// negative and credits positive within each `(ledger, layer)` group.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(u8)]
 pub enum Direction {
     Debit = 0,
@@ -57,8 +58,12 @@ pub enum Direction {
 /// registrar; the kernel honors them on every transfer touching the
 /// account. Use the named constants and `|` to compose; `contains` to
 /// test.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct AccountFlags(pub u16);
 
@@ -95,8 +100,12 @@ impl core::ops::BitOr for AccountFlags {
 /// `VOID_PENDING_TRANSFER` referencing a prior `PENDING`) are checked
 /// at apply time and reported as `EventStatus` errors, not silent
 /// rejections.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct TransferFlags(pub u16);
 

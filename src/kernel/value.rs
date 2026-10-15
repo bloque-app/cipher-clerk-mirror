@@ -3,7 +3,6 @@
 use core::fmt::Debug;
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::codec::{Codec, take};
 use crate::error::EventStatus;
@@ -15,8 +14,8 @@ use crate::types::{Account, BalancePair, Direction, Entry, Layer};
 /// - zero-sum, once per event over its entries;
 /// - deltas, through `add` and `sub`, where `None` is
 ///   [`EventStatus::OverflowsBalance`];
-/// - negativity, once per event over the nets of every flagged account
-///   it touches (see [`NetKind`]).
+/// - negativity, once per event over the available balance of every
+///   flagged account it touches (see [`Net`]).
 pub trait ValueModel: Codec + Clone + PartialEq + Debug {
     /// What the model needs beside an event's amounts to check them:
     /// one per event, logged with it and never stored with a record.
@@ -48,31 +47,21 @@ pub trait ValueModel: Codec + Clone + PartialEq + Debug {
     ) -> Result<(), EventStatus>;
 }
 
-/// What the non-negativity rule holds on a flagged account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NetKind {
-    /// What the account can spend: its Settled net less the holds of
-    /// pending reservations against it. A pending entry on the
-    /// account's reducing side holds its amount until it is posted or
-    /// voided; a pending entry on its normal side counts only once
-    /// posted.
-    Available,
-    /// The Encumbrance layer's net: collateral kept apart from what the
-    /// account can spend, moved only by ordinary entries.
-    Encumbered,
-}
-
-/// A flagged account's balances after an event's deltas, and which of
-/// its two nets the rule checks.
+/// A flagged account's balances after an event's deltas: the rule
+/// holds its available balance, what it can spend, non-negative.
+///
+/// The available balance is the Settled net less the holds of pending
+/// reservations against it. A pending entry on the account's reducing
+/// side holds its amount until it is posted or voided; a pending entry
+/// on its normal side counts only once posted.
 #[derive(Debug)]
 pub struct Net<'a, V> {
     pub account: AccountId,
-    pub kind: NetKind,
     pub normal: Direction,
     pub balances: &'a [BalancePair<V>; Layer::COUNT],
-    /// Some delta of the event lowered this net, so it may have fallen.
-    /// A post or void never lowers `Available`: the hold was taken when
-    /// the pending was created.
+    /// Some delta of the event lowered the available balance, so it may
+    /// have fallen. A post or void never lowers it: the hold was taken
+    /// when the pending was created.
     pub reduced: bool,
 }
 
@@ -91,38 +80,29 @@ impl<'a, V> Net<'a, V> {
 }
 
 impl Net<'_, Value> {
-    /// The net the rule checks, in the currency's smallest unit.
+    /// The available balance, in the currency's smallest unit.
     pub fn value(&self) -> i128 {
-        match self.kind {
-            NetKind::Available => {
-                let pending = self.pair(Layer::Pending);
-                let held = match self.reducing() {
-                    Direction::Debit => pending.dr,
-                    Direction::Credit => pending.cr,
-                };
-                self.pair(Layer::Settled).net(self.normal) - i128::from(held.0)
-            }
-            NetKind::Encumbered => self.pair(Layer::Encumbrance).net(self.normal),
-        }
+        available(self.balances, self.normal)
     }
 }
 
+/// The Settled net on the `normal` side, less the holds on the other.
+fn available(balances: &[BalancePair<Value>; Layer::COUNT], normal: Direction) -> i128 {
+    let pending = &balances[Layer::Pending.as_index()];
+    let held = match normal {
+        Direction::Debit => pending.cr,
+        Direction::Credit => pending.dr,
+    };
+    balances[Layer::Settled.as_index()].net(normal) - i128::from(held.0)
+}
+
 /// A plain amount in its currency's smallest unit.
-#[derive(
-    Archive,
-    Serialize,
-    Deserialize,
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
 )]
-#[rkyv(derive(Debug, PartialEq, Eq))]
 #[repr(transparent)]
 pub struct Value(pub u64);
 
@@ -210,5 +190,12 @@ impl Account<Value> {
     /// This account's balance on `layer`, on its normal side.
     pub fn net(&self, layer: Layer) -> i128 {
         self.balance(layer).net(self.normal_balance)
+    }
+
+    /// What the account can spend: its Settled net less the holds of
+    /// the reservations against it, the balance the kernel keeps
+    /// non-negative on a flagged account.
+    pub fn available(&self) -> i128 {
+        available(&self.balances, self.normal_balance)
     }
 }

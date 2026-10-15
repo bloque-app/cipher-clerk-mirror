@@ -22,7 +22,7 @@ mod value;
 pub use apply::apply_batch;
 pub use authority::{Authority, Authorized, TransferEvent, needs_owner};
 pub use create_account::apply_account_creations;
-pub use value::{Net, NetKind, Value, ValueModel};
+pub use value::{Net, Value, ValueModel};
 
 pub use crate::error::{EventResult, EventStatus};
 pub use crate::state::{LedgerState, PendingStatus};

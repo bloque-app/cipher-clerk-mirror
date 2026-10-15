@@ -152,7 +152,7 @@ fn a_plain_value_is_eight_little_endian_bytes() {
 struct Listed(u64);
 
 #[derive(Clone, Debug, PartialEq)]
-struct Expected(Vec<(AccountId, NetKind, bool)>);
+struct Expected(Vec<(AccountId, bool)>);
 
 impl Codec for Listed {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -167,10 +167,9 @@ impl Codec for Listed {
 impl Codec for Expected {
     fn encode(&self, out: &mut Vec<u8>) {
         (self.0.len() as u32).encode(out);
-        for (account, kind, reduced) in &self.0 {
+        for (account, reduced) in &self.0 {
             account.encode(out);
-            out.push(*kind as u8);
-            out.push(u8::from(*reduced));
+            reduced.encode(out);
         }
     }
 
@@ -178,18 +177,7 @@ impl Codec for Expected {
         let count = u32::decode(input)?;
         let mut nets = Vec::new();
         for _ in 0..count {
-            let account = AccountId::decode(input)?;
-            let kind = match codec::take(input)? {
-                [0] => NetKind::Available,
-                [1] => NetKind::Encumbered,
-                _ => return None,
-            };
-            let reduced = match codec::take(input)? {
-                [0] => false,
-                [1] => true,
-                _ => return None,
-            };
-            nets.push((account, kind, reduced));
+            nets.push((AccountId::decode(input)?, bool::decode(input)?));
         }
         Some(Expected(nets))
     }
@@ -217,10 +205,7 @@ impl ValueModel for Listed {
     }
 
     fn check_non_negative(nets: &[Net<'_, Self>], witness: &Expected) -> Result<(), EventStatus> {
-        let nets: Vec<_> = nets
-            .iter()
-            .map(|n| (n.account, n.kind, n.reduced))
-            .collect();
+        let nets: Vec<_> = nets.iter().map(|n| (n.account, n.reduced)).collect();
         if nets == witness.0 {
             Ok(())
         } else {
@@ -235,7 +220,7 @@ fn a_witness_travels_per_event_and_meets_the_layers_it_reduced() {
     let move_ = |id: u8, debit, credit, reduced| Authorized {
         event: transfer(id, debit, credit, Listed(40)),
         authority: by(&[ALICE, BANK]),
-        witness: Expected(vec![(WALLET, NetKind::Available, reduced)]),
+        witness: Expected(vec![(WALLET, reduced)]),
     };
     let wrong = move_(2, WALLET, RESERVE, false);
     assert_eq!(
@@ -308,8 +293,7 @@ fn the_kernel_reports_which_nets_each_event_reduced() {
             .with_flags(flag)
     };
     let (debit, credit) = (Direction::Debit, Direction::Credit);
-    let (available, encumbered) = (NetKind::Available, NetKind::Encumbered);
-    let event = |t, owners: &[Owner], nets: &[(AccountId, NetKind, bool)]| Authorized {
+    let event = |t, owners: &[Owner], nets: &[(AccountId, bool)]| Authorized {
         event: t,
         authority: by(owners),
         witness: Expected(nets.to_vec()),
@@ -325,7 +309,7 @@ fn the_kernel_reports_which_nets_each_event_reduced() {
                 &[(&reserve, debit), (&wallet, credit)],
             ),
             &[BANK],
-            &[(WALLET, available, false)],
+            &[(WALLET, false)],
         ),
         // A hold lowers what the wallet may spend; the payee's credit
         // counts only once posted.
@@ -337,19 +321,19 @@ fn the_kernel_reports_which_nets_each_event_reduced() {
                 &[(&wallet, debit), (&dave, credit)],
             ),
             &[ALICE],
-            &[(WALLET, available, true), (dave_id, available, false)],
+            &[(WALLET, true), (dave_id, false)],
         ),
         // A post releases the hold and settles it: nothing falls. A
         // witness claiming otherwise is refused, so the post is checked.
         event(
             finalize(3, 2, TransferFlags::POST_PENDING_TRANSFER),
             &[CAROL],
-            &[(WALLET, available, true), (dave_id, available, false)],
+            &[(WALLET, true), (dave_id, false)],
         ),
         event(
             finalize(4, 2, TransferFlags::POST_PENDING_TRANSFER),
             &[CAROL],
-            &[(WALLET, available, false), (dave_id, available, false)],
+            &[(WALLET, false), (dave_id, false)],
         ),
         event(
             on(
@@ -359,40 +343,19 @@ fn the_kernel_reports_which_nets_each_event_reduced() {
                 &[(&wallet, debit), (&dave, credit)],
             ),
             &[ALICE],
-            &[(WALLET, available, true), (dave_id, available, false)],
+            &[(WALLET, true), (dave_id, false)],
         ),
         // A void gives the hold back.
         event(
             finalize(6, 5, TransferFlags::VOID_PENDING_TRANSFER),
             &[CAROL],
-            &[(WALLET, available, false), (dave_id, available, false)],
-        ),
-        // Encumbrance is a net of its own.
-        event(
-            on(
-                7,
-                Layer::Encumbrance,
-                TransferFlags::NONE,
-                &[(&reserve, debit), (&wallet, credit)],
-            ),
-            &[BANK],
-            &[(WALLET, encumbered, false)],
-        ),
-        event(
-            on(
-                8,
-                Layer::Encumbrance,
-                TransferFlags::NONE,
-                &[(&wallet, debit), (&reserve, credit)],
-            ),
-            &[ALICE, BANK],
-            &[(WALLET, encumbered, true)],
+            &[(WALLET, false), (dave_id, false)],
         ),
     ];
 
     let results = apply_batch(&mut ledger, &events, 100);
 
-    let mut expected = [EventStatus::Created; 8];
+    let mut expected = [EventStatus::Created; 6];
     expected[2] = EventStatus::InvalidWitness;
     assert_eq!(statuses(&results), expected);
 }

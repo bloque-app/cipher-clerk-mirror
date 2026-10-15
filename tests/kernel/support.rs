@@ -13,10 +13,10 @@ pub use cipher_clerk::helpers::MemLedger;
 pub use cipher_clerk::ids::{AccountId, ExternalId, JournalId, Owner, TransferId, TxTemplateId};
 pub use cipher_clerk::kernel::{
     Account, AccountFlags, Authority, Authorized, BalancePair, Direction, Entry, EventResult,
-    EventStatus, Journal, Layer, LedgerState, Net, NetKind, PendingStatus, Transfer,
-    TransferBuilder, TransferEvent, TransferFlags, Value, ValueModel, apply_account_creations,
-    apply_batch,
+    EventStatus, Journal, Layer, LedgerState, Net, PendingStatus, Transfer, TransferBuilder,
+    TransferEvent, TransferFlags, Value, ValueModel, apply_account_creations, apply_batch,
 };
+pub use cipher_clerk::state::Marker;
 
 /// Instantiates each named generic test once per value model.
 macro_rules! spec {

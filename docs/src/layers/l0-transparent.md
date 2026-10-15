@@ -41,22 +41,20 @@ So issuance needs the bank, a payment between wallets needs only the
 payer, and a withdrawal needs the user and the bank. The host builds
 an `Authority` per event; the kernel never checks a signature.
 
-## The three balance layers
+## The two balance layers
 
-Every account holds three independent `BalancePair`s, one per
-`Layer`:
+Every account holds two independent `BalancePair`s, one per `Layer`:
 
 - **Settled** — finalized balance. The default.
 - **Pending** — reservations of two-phase transfers, until posted or
-  voided.
-- **Encumbrance** — collateral; moved by application entries, never
-  auto-released.
+  voided. Only a `PENDING` transfer writes it.
 
 The kernel enforces zero-sum per `(ledger, layer)` independently. On
 an account flagged `BALANCE_MUST_NOT_BE_NEGATIVE`, a reservation on
 its reducing side **holds** its amount: what the account can spend is
-its Settled net less those holds, and that, like the Encumbrance net,
-never falls below zero.
+its Settled net less those holds, and that never falls below zero.
+Collateral is an account of its own, or a reservation; a parallel
+book is another `ledger`.
 
 ## A two-phase example
 

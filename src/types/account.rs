@@ -1,9 +1,8 @@
 //! Account record and its per-layer balance pair.
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
 
-use crate::codec::Codec;
+use crate::codec::{self, Codec, Record, Tagged};
 use crate::conventions::{AccountCode, Currency};
 #[cfg(feature = "signing")]
 use crate::conventions::{AccountKind, Holder, UserMayNotHold};
@@ -14,7 +13,11 @@ use crate::types::flags::{AccountFlags, Direction, Layer};
 /// One layer's balance as separate debit and credit running sums.
 /// Keeping the sides apart, instead of a signed net, keeps each update
 /// an addition; the net is read against the account's normal side.
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
+)]
 pub struct BalancePair<V> {
     pub dr: V,
     pub cr: V,
@@ -50,7 +53,11 @@ impl<V: Codec> Codec for BalancePair<V> {
 /// Created by [`crate::kernel::apply_account_creations`] under the
 /// journal's registrar; the kernel updates `balances` and `timestamp`
 /// on every transfer that touches it.
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
+)]
 pub struct Account<V> {
     pub id: AccountId,
     pub journal_id: JournalId,
@@ -149,8 +156,21 @@ impl<V: ValueModel> Account<V> {
     }
 }
 
+/// A row of the accounts table, and the payload an owner signs to
+/// create one standalone.
+impl<V: Codec> Record for Account<V> {
+    const VERSION: u8 = 1;
+}
+
+impl<V: Codec> Tagged for Account<V> {
+    const DOMAIN: &'static [u8] = b"cipher-clerk/account";
+}
+
+/// The version, then the fields in declaration order, each balance
+/// pair debit then credit.
 impl<V: Codec> Codec for Account<V> {
     fn encode(&self, out: &mut Vec<u8>) {
+        codec::put_version::<Self>(out);
         self.id.encode(out);
         self.journal_id.encode(out);
         self.owner.encode(out);
@@ -166,6 +186,7 @@ impl<V: Codec> Codec for Account<V> {
     }
 
     fn decode(input: &mut &[u8]) -> Option<Self> {
+        codec::version::<Self>(input)?;
         Some(Account {
             id: Codec::decode(input)?,
             journal_id: Codec::decode(input)?,
@@ -174,11 +195,7 @@ impl<V: Codec> Codec for Account<V> {
             code: Codec::decode(input)?,
             flags: Codec::decode(input)?,
             normal_balance: Codec::decode(input)?,
-            balances: [
-                Codec::decode(input)?,
-                Codec::decode(input)?,
-                Codec::decode(input)?,
-            ],
+            balances: [Codec::decode(input)?, Codec::decode(input)?],
             timestamp: Codec::decode(input)?,
             user_data: Codec::decode(input)?,
         })

@@ -95,11 +95,9 @@ flagged accounts that both receive and make reservations.
   account a pending entry on the reducing side holds its amount until
   posted or voided, and one on the normal side counts only once posted.
   The kernel keeps the available balance (the Settled net less the
-  holds) and the Encumbrance layer's own net non-negative, checked when
-  a pending is created and when it is posted or voided, with `reduced`
-  taken from the deltas. Encumbrance is a bucket of its own, moved only
-  by ordinary entries: it neither holds against nor adds to what the
-  account can spend.
+  holds) non-negative, checked when a pending is created and when it is
+  posted or voided, with `reduced` taken from the deltas. (The
+  Encumbrance layer, a bucket of its own beside it, went with D3.)
 
 ## Decisions
 
@@ -184,10 +182,26 @@ flagged accounts that both receive and make reservations.
     build omits it.
   - `Authority` and `Authorized` get their encoding here, for the
     host's log of inputs, with the optional account set in
-    `Authority` (`docs/kernel-v2.md`, "Left for D3").
+    `Authority`.
   - D3 considers dropping the Encumbrance layer if no consumer names
     a use: holds against a balance are pending reservations, and
     Encumbrance is a parallel book.
+  - **Done** (`docs/kernel-v2.md`, "Encodings"):
+    - a record leads with its version byte, and its nested values
+      carry none; what is hashed or signed is a domain tag naming it,
+      then the record, so a layout change bumps the version, never the
+      tag;
+    - pinned in `tests/encodings.rs`: `Account`, `Transfer`, `Entry`,
+      `Journal`, `EventResult`, the `PendingStatus` and `Marker` rows,
+      `Authority`, `Authorized`, the signing payloads and every
+      `EventStatus` number;
+    - `Authority` gains its account set (`limited_to`): control is
+      "owner held, and the account named when a set is present";
+    - **the Encumbrance layer is dropped:** nothing could move Settled
+      funds into it, no consumer named a use, and collateral is an
+      account or a reservation. Its byte stays reserved;
+    - rkyv is behind `transport`, off by default; the CLI stores
+      `Codec` rows.
 - **D4: no roots or witnesses in the library.**
   - Remove:
     - `state_root`;
@@ -331,7 +345,7 @@ In this order, with each step updating the docs it invalidates:
    - `IMPORTED` under the host marker;
    - the `signatures` helper.
 5. **D3:** encodings with version bytes, domain tags and pinned
-   vectors; rkyv behind `transport`.
+   vectors; rkyv behind `transport`. *Done.*
 6. **D5 and D6:**
    - the conventions;
    - `Payment` and both halves' transfers;

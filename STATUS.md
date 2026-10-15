@@ -50,11 +50,11 @@ breaking release; v0.1.1's refusals below are soundness fixes.
 
 - **Kernel (v2, `docs/kernel-v2.md`)** — `apply_batch` and
   `apply_account_creations` over per-event `Authority`, with the
-  authority rule, the host marker for `IMPORTED` and the registrar
-  for creation; every entry's `ledger` and `code` equal to its
-  account's; per-`(ledger, layer)` zero-sum; holds and non-negative
-  available and encumbered nets on flagged accounts; three balance
-  layers (Settled / Pending / Encumbrance); kernel-stamped
+  authority rule, an optional account set narrowing it, the host
+  marker for `IMPORTED` and the registrar for creation; every entry's
+  `ledger` and `code` equal to its account's; per-`(ledger, layer)`
+  zero-sum; holds and a non-negative available balance on flagged
+  accounts; two balance layers (Settled / Pending); kernel-stamped
   strictly-monotonic timestamps; linked chains with atomic rollback;
   voiding via mirror entries with double-void protection; two-phase
   transfers the payee captures or releases, which expire after their
@@ -66,8 +66,11 @@ breaking release; v0.1.1's refusals below are soundness fixes.
   (`docs/confidential-value.md`).
 - **Types** — `Account`, `Transfer`, `Entry`, `Journal`, `BalancePair`,
   generic over the value model, with canonical `Codec` encodings
-  (`codec`) and rkyv derives for transports. Closed `EventStatus`
-  taxonomy with a `transient()` classifier.
+  (`codec`): each record leads with a version byte, what is signed is
+  a domain tag then the record, and `tests/encodings.rs` pins every
+  layout and status number. rkyv derives only with the `transport`
+  feature. Closed `EventStatus` taxonomy with a `transient()`
+  classifier.
 - **Signatures** (feature: `signatures`) — `Signed<T>`, the edge
   helper that turns Schnorr signatures into an `Authority`.
 - **Crypto** — `AuthKey`, `Signature` (Schnorr-on-Ristretto with

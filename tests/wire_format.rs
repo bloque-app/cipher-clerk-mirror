@@ -1,10 +1,14 @@
-//! The records archive and round-trip through rkyv, the transport
-//! encoding, as well as their canonical `Codec` rows.
+//! With the `transport` feature, the records archive and round-trip
+//! through rkyv for transports that speak it, as well as through their
+//! canonical `Codec` rows.
+
+#![cfg(feature = "transport")]
 
 use cipher_clerk::codec;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::Value;
 use cipher_clerk::types::{Account, AccountFlags, Direction, Entry, Layer, Transfer};
+use cipher_clerk::{EventResult, EventStatus};
 
 fn sample_account() -> Account<Value> {
     Account::new(
@@ -60,9 +64,13 @@ fn transfer_roundtrips() {
 }
 
 #[test]
-fn flags_compose() {
-    let f = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE | AccountFlags::CLOSED;
-    assert!(f.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
-    assert!(f.contains(AccountFlags::CLOSED));
-    assert!(!AccountFlags::CLOSED.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
+fn event_result_roundtrips() {
+    let r = EventResult {
+        timestamp: 9,
+        status: EventStatus::Unauthorized,
+    };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&r).unwrap();
+    let back = rkyv::from_bytes::<EventResult, rkyv::rancor::Error>(&bytes).unwrap();
+    assert_eq!(r, back);
+    assert_eq!(codec::from_bytes(&codec::to_bytes(&r)), Some(r));
 }

@@ -2,7 +2,6 @@
 //! amount.
 
 use alloc::vec::Vec;
-use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::codec::Codec;
 use crate::ids::AccountId;
@@ -16,7 +15,14 @@ use super::account::Account;
 /// `ledger` and `code` are the client's labels: zero-sum groups entries
 /// by `(ledger, layer)`, and the kernel refuses an entry whose labels
 /// differ from its account's (`EntryLedgerMismatch`).
-#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+///
+/// An entry only ever travels inside its transfer, whose version fixes
+/// its layout, so its encoding carries no version of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
+)]
 pub struct Entry<V> {
     pub account_id: AccountId,
     pub direction: Direction,
@@ -62,6 +68,7 @@ impl<V> Entry<V> {
     }
 }
 
+/// The fields in declaration order.
 impl<V: Codec> Codec for Entry<V> {
     fn encode(&self, out: &mut Vec<u8>) {
         self.account_id.encode(out);

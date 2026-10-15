@@ -9,20 +9,18 @@ use crate::ids::JournalId;
 use crate::state::LedgerState;
 use crate::types::{Account, AccountFlags, BalancePair, Direction, Entry, Layer};
 
-use super::value::{Net, NetKind, ValueModel};
+use super::value::{Net, ValueModel};
 
 pub(crate) fn require(holds: bool, otherwise: EventStatus) -> Result<(), EventStatus> {
     if holds { Ok(()) } else { Err(otherwise) }
 }
 
-/// How an event moved one of an account's nets.
+/// How an event moved an account's available balance.
 #[derive(Clone, Copy, Default)]
 struct Moved {
     touched: bool,
     reduced: bool,
 }
-
-const NETS: [NetKind; 2] = [NetKind::Available, NetKind::Encumbered];
 
 /// Each distinct account an event's entries name, read once, in order
 /// of first appearance.
@@ -30,8 +28,8 @@ pub(crate) struct Touched<V> {
     pub(crate) accounts: Vec<Account<V>>,
     /// The index into `accounts` of each entry's account.
     pub(crate) slots: Vec<usize>,
-    /// Per account, how the event moved each of [`NETS`].
-    moved: Vec<[Moved; 2]>,
+    /// Per account, how the event moved its available balance.
+    moved: Vec<Moved>,
 }
 
 impl<V: ValueModel> Touched<V> {
@@ -54,7 +52,7 @@ impl<V: ValueModel> Touched<V> {
             };
             slots.push(slot);
         }
-        let moved = vec![[Moved::default(); 2]; accounts.len()];
+        let moved = vec![Moved::default(); accounts.len()];
         Ok(Self {
             accounts,
             slots,
@@ -105,10 +103,10 @@ impl<V: ValueModel> Touched<V> {
     }
 
     /// Applies entry `entry`'s deltas: `amount` onto (`add`) or off its
-    /// `side` of each listed layer. Each delta raises or lowers one of
-    /// the account's nets; a net is reduced when the entry's deltas on
-    /// it sum to a fall, so a post, which releases a hold and settles
-    /// the same amount, leaves `Available` unreduced.
+    /// `side` of each listed layer. Each delta raises or lowers the
+    /// account's available balance, or leaves it; it is reduced when the
+    /// entry's deltas sum to a fall, so a post, which releases a hold and
+    /// settles the same amount, leaves it unreduced.
     pub(crate) fn apply(
         &mut self,
         entry: usize,
@@ -119,7 +117,7 @@ impl<V: ValueModel> Touched<V> {
         let slot = self.slots[entry];
         let account = &mut self.accounts[slot];
         let normal_side = side == account.normal_balance;
-        let mut effect = [0i8; 2];
+        let mut effect = 0i8;
         for &(layer, add) in deltas {
             let pair = &mut account.balances[layer.as_index()];
             let value = match side {
@@ -135,20 +133,17 @@ impl<V: ValueModel> Touched<V> {
             // Adding to the normal side, or taking from the other,
             // raises a layer's net.
             let raises = if add == normal_side { 1 } else { -1 };
-            let (net, change) = match layer {
-                Layer::Settled => (0, raises),
+            effect += match layer {
+                Layer::Settled => raises,
                 // Only holds on the reducing side count against what
                 // the account can spend.
-                Layer::Pending if normal_side => (0, 0),
-                Layer::Pending => (0, raises),
-                Layer::Encumbrance => (1, raises),
+                Layer::Pending if normal_side => 0,
+                Layer::Pending => raises,
             };
-            self.moved[slot][net].touched = true;
-            effect[net] += change;
         }
-        for (moved, effect) in self.moved[slot].iter_mut().zip(effect) {
-            moved.reduced |= effect < 0;
-        }
+        let moved = &mut self.moved[slot];
+        moved.touched |= !deltas.is_empty();
+        moved.reduced |= effect < 0;
         Ok(())
     }
 
@@ -164,29 +159,25 @@ impl<V: ValueModel> Touched<V> {
         Ok(())
     }
 
-    /// Every net the event moved on a flagged account, after the deltas.
+    /// The available balance of every flagged account the event moved,
+    /// after the deltas.
     pub(crate) fn flagged_nets(&self) -> Vec<Net<'_, V>> {
-        let mut nets = Vec::new();
-        for (account, moved) in self.accounts.iter().zip(&self.moved) {
-            if !account
-                .flags
-                .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
-            {
-                continue;
-            }
-            for (kind, moved) in NETS.into_iter().zip(moved) {
-                if moved.touched {
-                    nets.push(Net {
-                        account: account.id,
-                        kind,
-                        normal: account.normal_balance,
-                        balances: &account.balances,
-                        reduced: moved.reduced,
-                    });
-                }
-            }
-        }
-        nets
+        self.accounts
+            .iter()
+            .zip(&self.moved)
+            .filter(|(account, moved)| {
+                moved.touched
+                    && account
+                        .flags
+                        .contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE)
+            })
+            .map(|(account, moved)| Net {
+                account: account.id,
+                normal: account.normal_balance,
+                balances: &account.balances,
+                reduced: moved.reduced,
+            })
+            .collect()
     }
 
     /// Stamps every touched account and hands it back for writing.

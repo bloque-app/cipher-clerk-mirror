@@ -187,3 +187,11 @@ spec!(
     an_imported_void_keeps_its_timestamp,
     an_imported_finalization_needs_the_host,
 );
+
+#[test]
+fn flags_compose() {
+    let f = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE | AccountFlags::CLOSED;
+    assert!(f.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
+    assert!(f.contains(AccountFlags::CLOSED));
+    assert!(!AccountFlags::CLOSED.contains(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE));
+}

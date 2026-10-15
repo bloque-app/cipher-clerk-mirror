@@ -1,8 +1,8 @@
 # The v0.2 kernel surface
 
-The kernel's public shape under D1, D2 and D4 of
-`docs/viability-plan.md`. It uses only `core` and `alloc`, and builds
-for `riscv32imac-unknown-none-elf`.
+The kernel's public shape under D1 to D4 of `docs/viability-plan.md`.
+It uses only `core` and `alloc`, and builds for
+`riscv32imac-unknown-none-elf`.
 
 ## `ValueModel`: the amount seam (D1)
 
@@ -22,9 +22,8 @@ pub trait ValueModel: Codec + Clone + PartialEq + Debug {
     fn check_non_negative(nets: &[Net<'_, Self>], w: &Self::Witness) -> Result<(), EventStatus>;
 }
 
-pub enum NetKind { Available, Encumbered }
-pub struct Net<'a, V> {            // a net of a flagged account, after the deltas
-    pub account: AccountId, pub kind: NetKind, pub normal: Direction,
+pub struct Net<'a, V> {            // a flagged account's available balance, after the deltas
+    pub account: AccountId, pub normal: Direction,
     pub balances: &'a [BalancePair<V>; Layer::COUNT],
     pub reduced: bool,             // some delta of the event lowered it
 }
@@ -33,12 +32,11 @@ pub struct Net<'a, V> {            // a net of a flagged account, after the delt
 - **The kernel touches amounts only through the model:**
   - zero-sum, once per event, over all its entries;
   - deltas, through `add` and `sub`; `None` is `OverflowsBalance`;
-  - negativity, once per event, over the nets of every flagged
-    account it touches.
-- **`Witness: Codec` now:** the host logs every input with its
-  witness, so the first VOS use encodes it, and a bound added later
-  would change every implementor. `Codec` is the seed of D3's shared
-  encoding.
+  - negativity, once per event, over the available balance of every
+    flagged account it touches.
+- **`Witness: Codec`:** the host logs every input with its witness,
+  so the first VOS use encodes it, and a bound added later would
+  change every implementor.
 - **A fixed width** keeps records that hold values at fixed layouts.
 - **Naming:** the type keeps `Value`, which users write; the trait is
   `ValueModel`, as the plan calls an instance a model.
@@ -54,24 +52,18 @@ pub struct Net<'a, V> {            // a net of a flagged account, after the delt
 
 ## Holds: what a flagged account may spend (F26)
 
-An account flagged `BALANCE_MUST_NOT_BE_NEGATIVE` keeps two nets
-non-negative, as TigerBeetle does:
+An account flagged `BALANCE_MUST_NOT_BE_NEGATIVE` keeps its available
+balance non-negative, as TigerBeetle does: **the Settled net less the
+holds against it.** A pending entry on the account's reducing side (a
+debit of a credit-normal account, a credit of a debit-normal one)
+holds its amount from the moment the pending is created until it is
+posted or voided. A pending entry on the normal side counts only once
+posted. In `Value`, `available = settled.net(normal) − pending[reducing
+side]`, which `Account::available` reads.
 
-- **`Available`: the Settled net less the holds against it.** A pending
-  entry on the account's reducing side (a debit of a credit-normal
-  account, a credit of a debit-normal one) holds its amount from the
-  moment the pending is created until it is posted or voided. A
-  pending entry on the normal side counts only once posted. In
-  `Value`, `available = settled.net(normal) − pending[reducing side]`.
-- **`Encumbered`: the Encumbrance layer's own net.** Encumbrance is
-  collateral moved only by ordinary entries, with no kernel release, so
-  it is a bucket of its own: it neither holds against nor adds to what
-  the account can spend. A hold on spendable funds is a pending
-  transfer.
-
-The check runs when an event touches a net: a transfer or a pending
-over the layers its entries name, a post or void over the Pending and
-Settled layers it moves. `reduced` comes from the deltas, summed per
+The check runs when an event touches the balance: a transfer or a
+pending over the layer its entries name, a post or void over the
+Pending and Settled layers it moves. `reduced` comes from the deltas, summed per
 entry: a post releases a hold and settles the same amount, so it leaves
 `Available` where it was; a void raises it. **No post or void reduces a
 net:** the hold was taken, and checked, when the pending was created.
@@ -100,9 +92,14 @@ reservation that a post or void will release. So:
 
 ```rust
 pub type Owner = [u8; 32];         // crate::ids
-pub struct Authority { owners: Vec<Owner>, host: bool }  // sorted, unique, never zero
-// Authority::of(ids), ::host(), .with_host(), .is_host(), .owners()
-// .controls(&account) for an account, .holds(&id) for a registrar
+pub struct Authority {             // sets sorted, unique, never zero
+    owners: Vec<Owner>,
+    accounts: Option<Vec<AccountId>>,  // when present, the only accounts it acts for
+    host: bool,
+}
+// Authority::of(ids), ::host(), .with_host(), .limited_to(accounts)
+// .controls(&account) for an account, .holds(&id) for a registrar,
+// .reaches(&id) for the account set; .is_host(), .owners(), .accounts()
 
 pub struct Authorized<T, W = ()> { pub event: T, pub authority: Authority, pub witness: W }
 pub type TransferEvent<V> = Authorized<Transfer<V>, V::Witness>;
@@ -120,10 +117,13 @@ pub fn apply_account_creations<S: LedgerState>(
   `signatures` helper.
 - **`Authority::of` drops the zero id,** so a zero registrar the host
   wrote by mistake matches no one.
-- **`controls` takes the account record,** so an optional account set
-  ("this app may move A but not B") lands inside it with D3: control
-  becomes "owner held, and the account named when a set is present".
-  Amount limits ("up to 100") stay an agent guard, not a kernel rule.
+- **An account set narrows it** ("this app may move A but not B", when
+  one identity owns both): `controls(&account)` is "the owner held,
+  and the account named when a set is present". `limited_to` narrows,
+  and narrowing again keeps the accounts in both sets, so it never
+  widens. An account creation under a narrowed authority names the new
+  account. Amount limits ("up to 100") stay an agent guard, not a
+  kernel rule.
 - **The host marker** allows only the host-only operations: `IMPORTED`,
   and voiding an expired reservation. It confers no owner, so a
   mislabelled client input never gains every account; the host names
@@ -245,7 +245,8 @@ pub trait LedgerState {
   never returns `None`, which the kernel would take for a missing row:
   a wrong result, not a refusal.
 - **The bookkeeping sets** (external ids, voided, pending status) are
-  methods, so the host commits them in its maps.
+  methods, so the host commits them in its maps: a `Marker` row per
+  member of a set, a `PendingStatus` row per reservation.
 - **One model per store,** as an associated type. **The host writes
   journals;** the kernel only reads them.
 - **`StagedLedger` stays** for chain rollback; the host stages
@@ -273,10 +274,53 @@ pub trait LedgerState {
   - `timestamp` goes, to the transfer's;
   - `ledger` and `code` stay: the client's labels, which zero-sum
     groups by and F2's check compares with the account.
-- **Each record has one `Codec` encoding:** fields in declaration
-  order, integers little-endian, an `Option` as `0` or `1` and the
-  value, a `Vec` as a `u32` count and the items. D3 adds version bytes
-  and domain tags. The rkyv derives stay for transports that speak it.
+- **Two layers, Settled and Pending:** the Encumbrance layer is gone
+  (D3). Zero-sum per layer meant nothing could move Settled funds into
+  it, so it was a parallel book, not collateral set aside from a
+  balance; every hold against a balance is a pending reservation, and
+  no consumer used it. Collateral is an account of its own, and a
+  parallel book is another `ledger`. Its byte, 2, stays reserved.
+
+## Encodings (D3)
+
+Every record a host stores, logs, hashes or signs, and every message
+or statement that leaves a space, has one `Codec` encoding:
+
+- **A record leads with its version byte** (`codec::Record`). The
+  values inside one carry none: its version fixes their layout, so a
+  row never mixes versions.
+
+  | Record | Version | Where |
+  |---|---|---|
+  | `Account<V>` | 1 | the accounts table; signed standalone |
+  | `Transfer<V>` | 1 | the transfers table; signed standalone |
+  | `Journal` | 1 | the journals table, which the host writes |
+  | `EventResult` | 1 | the host's log of outcomes |
+  | `PendingStatus` | 1 | the pending-status set |
+  | `Marker` | 1 | a member of the external-id or voided set |
+  | `Authorized<T, W>` | 1 | the host's log of inputs |
+
+- **Inside a record:** fields in declaration order; integers
+  little-endian; a `bool` as `0` or `1`; an `Option` as `0`, or `1` and
+  the value; a `Vec` as a `u32` count and the items; a status as its
+  `u32` number; an `Entry` as its six fields; an `Authority` as its
+  owners, its optional account set and its host marker.
+- **What is hashed or signed is a domain tag, then the record**
+  (`codec::Tagged`, `codec::tagged`): `cipher-clerk/account` and
+  `cipher-clerk/transfer`. The tag names what the bytes are and the
+  version byte after it their layout, so a layout change bumps the
+  version and never the tag. No tag is a prefix of another.
+- **Decoding refuses bytes encoding never makes:** another version, a
+  truncation, a trailing byte, an unknown status or lifecycle code, an
+  authority's set out of order, repeated or holding the zero id.
+  Readers are bounded takes off the front of the input, the voucher
+  parser's style: a forged count runs out of input rather than
+  allocating.
+- **rkyv is off the hashed, signed and stored paths** (F17). Its
+  derives stay behind the `transport` feature, off by default, for
+  transports that speak it; the CLI stores `Codec` rows.
+- `tests/encodings.rs` pins each record byte for byte, with a version
+  other than its own refused, and every status number.
 
 ## Where the witness travels
 
@@ -300,8 +344,10 @@ pub trait LedgerState {
 
 ## Statuses
 
-`EventStatus`, numbered as listed in the code; numbers of retired
-statuses stay reserved, and D3 pins the rest.
+`EventStatus`, numbered as listed in the code. Each number is part of
+the encoding and pinned (`tests/encodings.rs`); numbers of retired
+statuses stay reserved. `EventStatus::ALL` lists every status, and
+`code`/`from_code` convert.
 - **Fields:** `IdMustNotBeZero`, `JournalIdMustNotBeZero`,
   `LedgerMustNotBeZero`, `EntriesMustNotBeEmpty`, `InvalidOwner`.
 - **Existence:** `AccountNotFound`, `TransferNotFound`,
@@ -341,9 +387,9 @@ Gone:
 ## The `signatures` helper
 
 Feature `signatures`; the kernel never calls it. `Signed<T>` carries an
-event and `(AuthKey, Signature)` pairs over its signing payload, a
-domain tag (`cipher-clerk/transfer/v2`, `cipher-clerk/account/v2`)
-followed by the event's `Codec` encoding. `Signed::authority` verifies
+event and `(AuthKey, Signature)` pairs over its signing payload, the
+event's domain tag (`cipher-clerk/transfer`, `cipher-clerk/account`)
+followed by its `Codec` encoding, version byte first. `Signed::authority` verifies
 every pair, refuses the identity key (F13), and returns the authority
 of the keys that signed; which owners the event needs is the kernel's
 rule, so the signers follow no order.
@@ -354,18 +400,6 @@ which the signature therefore covers (F15 in the standalone path). To
 recompute a stored transfer's payload, a verifier zeroes its timestamp
 unless it is `IMPORTED`.
 
-## Left for D3
-
-- **`Authority` and `Authorized` need a `Codec` encoding** for the
-  host's log, which records each input with its authority and witness.
-  Their fields are private, so it can land with D3's versioned
-  encodings, together with the optional account set in `Authority`.
-- **The Encumbrance layer may go.** Every use of a hold against a
-  balance is now a pending reservation, and zero-sum per layer makes
-  Encumbrance a parallel book rather than funds set aside from Settled.
-  It stays while the corpus uses it; D3 considers dropping it if no
-  consumer names a use.
-
 ## Its tests
 
 `tests/kernel/` states every rule above once, as functions generic over
@@ -374,4 +408,5 @@ for), and `spec!` runs each for `Value`. A second model adds one line
 to `spec!`. Beside the rules they pin the surface: the exact point keys
 a transfer reads and writes on a key-value store holding `Codec` rows,
 one authority form, one value width, and a witness that is not `()`
-meeting the nets an event reduced.
+meeting the nets an event reduced. `tests/encodings.rs` pins the
+encodings.

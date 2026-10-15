@@ -9,11 +9,11 @@ Quick map for contributors. For detailed API docs, run
 |---|---|
 | `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`, `Authority`, the `ValueModel` seam and `Value`. |
 | `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`, generic over the value model. |
-| `codec` | The canonical `Codec` encoding of values and records. |
+| `codec` | The canonical `Codec` encoding of values and records: a record leads with its version byte (`Record`), and what is hashed or signed is its domain tag, then the record (`Tagged`). |
 | `crypto` | Schnorr-on-Ristretto (`Signature`, `verify_signature`), Pedersen commits (`Amount`) for the note pool, blake2b helpers. |
 | `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.) and `Owner`. |
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
-| `state` | The `LedgerState` trait and `PendingStatus`. |
+| `state` | The `LedgerState` trait, and its bookkeeping rows `PendingStatus` and `Marker`. |
 | `batch` | `TransferBatch` collector. |
 | `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
 

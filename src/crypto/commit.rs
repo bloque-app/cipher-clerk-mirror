@@ -1,5 +1,4 @@
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
-use rkyv::{Archive, Deserialize, Serialize};
 
 /// A confidential amount: 32 bytes on the wire that hide the underlying
 /// integer value. Two amounts can be added or subtracted as a single
@@ -10,8 +9,12 @@ use rkyv::{Archive, Deserialize, Serialize};
 /// need to know that to use the library — construct one with
 /// `Amount::new` or `Amount::commit`, store/transfer it as bytes, and
 /// the kernel handles the rest.)
-#[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[rkyv(derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "transport",
+    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize),
+    rkyv(derive(Debug, PartialEq, Eq))
+)]
 #[repr(transparent)]
 pub struct Amount(pub [u8; 32]);
 

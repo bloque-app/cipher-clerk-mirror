@@ -1,6 +1,8 @@
 //! The authority rule: every entry needs its account owner's authority,
 //! except a credit to a credit-normal account. `IMPORTED` needs the
-//! host marker, and account creation the journal's registrar.
+//! host marker, and account creation the journal's registrar. An
+//! authority limited to an account set acts only for the accounts it
+//! names.
 
 use super::support::*;
 
@@ -330,7 +332,87 @@ fn account_creation_is_authorized_against_the_registrar<V: Model>() {
     );
 }
 
+fn a_limited_authority_acts_only_for_the_accounts_it_names<V: Model>() {
+    let Bank {
+        mut book,
+        reserve,
+        wallet,
+        bob_wallet,
+        ..
+    } = bank::<V>();
+    let savings = book.open(ALICE, Direction::Credit, AccountFlags::NONE);
+    let fund = |book: &mut Book<V>, to: &Account<V>| book.pay(&reserve, to, 100);
+    let funds = vec![
+        (fund(&mut book, &wallet), by(&[BANK])),
+        (fund(&mut book, &savings), by(&[BANK])),
+    ];
+    assert_eq!(statuses(&book.apply(funds)), [EventStatus::Created; 2]);
+    // An app Alice granted her wallet, and not her savings.
+    let app = by(&[ALICE]).limited_to([wallet.id]);
+    let from_wallet = book.pay(&wallet, &bob_wallet, 10);
+    let from_savings = book.pay(&savings, &bob_wallet, 10);
+    let reservation = book
+        .builder()
+        .debit(&bob_wallet, Layer::Pending, V::amount(5))
+        .credit(&savings, Layer::Pending, V::amount(5))
+        .flags(TransferFlags::PENDING)
+        .timeout(TIMEOUT)
+        .build();
+    let capture = book.finalize(reservation.id, TransferFlags::POST_PENDING_TRANSFER);
+
+    let results = book.apply(vec![
+        (from_wallet, app.clone()),
+        (from_savings, app.clone()),
+        (reservation, by(&[BOB])),
+        // The payee's capture names her savings, which the app may not
+        // act for.
+        (capture.clone(), app.clone()),
+        (capture, by(&[ALICE])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::Unauthorized,
+            EventStatus::Created,
+            EventStatus::Unauthorized,
+            EventStatus::Created,
+        ]
+    );
+    assert_eq!(book.net(savings.id, Layer::Settled), 105);
+    // Narrowing again never widens.
+    let narrower = app.clone().limited_to([wallet.id, savings.id]);
+    assert_eq!(narrower.accounts(), Some(&[wallet.id][..]));
+    assert!(!app.limited_to([savings.id]).controls(&wallet));
+}
+
+fn a_limited_registrar_creates_only_the_accounts_it_names<V: Model>() {
+    let mut book = Book::<V>::new();
+    let open = |book: &mut Book<V>| {
+        Account::<V>::new(book.id(), book.journal, ALICE, USD, 1u16, Direction::Credit)
+    };
+    let (named, other) = (open(&mut book), open(&mut book));
+    let registrar = by(&[REGISTRAR]).limited_to([named.id]);
+
+    let results = apply_account_creations(
+        &mut book.ledger,
+        &[
+            Authorized::new(other, registrar.clone()),
+            Authorized::new(named, registrar),
+        ],
+        10,
+    );
+
+    assert_eq!(
+        statuses(&results),
+        [EventStatus::Unauthorized, EventStatus::Created]
+    );
+}
+
 spec!(
+    a_limited_authority_acts_only_for_the_accounts_it_names,
+    a_limited_registrar_creates_only_the_accounts_it_names,
     a_credit_cannot_drain_a_debit_normal_account,
     a_deposit_needs_the_owner_of_the_asset_it_debits,
     a_push_payment_needs_only_the_payer_and_a_withdrawal_both_sides,

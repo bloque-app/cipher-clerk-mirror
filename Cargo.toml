@@ -16,6 +16,10 @@ members = ["cli"]
 
 [features]
 default = []
+# rkyv derives on the records, ids and flags, for transports that speak
+# rkyv. Every hashed, signed or stored form is the `Codec` encoding, so
+# the default build omits rkyv.
+transport = ["dep:rkyv"]
 # Off-VM helpers: signing, commitment generation, hash-to-curve. Pulls in rand.
 signing = ["dep:rand_core", "rand_core/getrandom"]
 # Edge helper turning Schnorr-signed events into kernel authorities, for
@@ -64,7 +68,7 @@ roadmap = ["viewing-keys", "settlement", "notes"]
 pvm-precompile = ["dep:zkpvm-precompiles"]
 
 [dependencies]
-rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck", "little_endian", "pointer_width_32"] }
+rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck", "little_endian", "pointer_width_32"], optional = true }
 curve25519-dalek = { version = "4.1", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
 blake2 = { version = "0.10", default-features = false }
 zeroize = { version = "1", default-features = false }

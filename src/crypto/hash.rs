@@ -4,8 +4,8 @@ use blake2::{Blake2b, Digest};
 pub type Blake2b256 = Blake2b<U32>;
 pub type Blake2b512 = Blake2b<U64>;
 
-/// Domain-separated 32-byte blake2b hash. Useful for hashing rkyv
-/// archived bytes into Merkle node hashes or message digests.
+/// Domain-separated 32-byte blake2b hash, over the domain tag and then
+/// each part in order.
 pub fn blake2b_256(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     #[cfg(feature = "pvm-precompile")]
     {

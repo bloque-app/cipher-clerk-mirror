@@ -20,9 +20,29 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   and writes over its value model, with no oracle. Records are generic
   over the model: `Account.owner` and `Journal.registrar` are
   `Owner = [u8; 32]`, `Transfer` loses `signatures`, and `Entry` is
-  `{ account_id, direction, layer, amount, ledger, code }`. Each record
-  has a canonical `Codec` encoding (`codec`); the rkyv derives stay
-  for transports.
+  `{ account_id, direction, layer, amount, ledger, code }`.
+- **Explicit encodings (D3).** Every record a host stores, logs, hashes
+  or signs has one `Codec` layout that leads with its version byte
+  (`codec::Record`): `Account`, `Transfer`, `Journal`, `EventResult`,
+  the `PendingStatus` and `Marker` bookkeeping rows, and `Authorized`;
+  the values nested in them (`Entry`, `BalancePair`, `Authority`)
+  carry none. What is signed is a domain tag, then the record
+  (`codec::Tagged`): the `signatures` payloads are now
+  `cipher-clerk/transfer` and `cipher-clerk/account` followed by the
+  versioned encoding, replacing `…/transfer/v2` and `…/account/v2`.
+  `EventStatus` gains `ALL`, `code` and `from_code`, and encodes as its
+  `u32` number. `tests/encodings.rs` pins every layout and status
+  number.
+- **rkyv behind `transport` (D3, F17).** The rkyv derives on records,
+  ids, flags, statuses and keys need the new `transport` feature, off
+  by default; nothing hashed, signed or stored goes through rkyv. The
+  CLI stores `Codec` rows.
+- **Two balance layers (D3).** The Encumbrance layer goes: zero-sum per
+  layer meant nothing could move Settled funds into it, so it was a
+  parallel book that no consumer used. `Layer` is `Settled` or
+  `Pending` (byte 2 reserved), `Account.balances` holds two pairs, and
+  `NetKind` goes: `Net` is a flagged account's available balance.
+  `Account::available` reads it.
 - **Authority comes from the host, per event (D2).** `apply_batch`
   takes `Authorized<Transfer<V>, V::Witness>` events and
   `apply_account_creations` takes `Authorized<Account<V>>`; both return
@@ -75,6 +95,11 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
 
 ### Added
 
+- **`Authority::limited_to`:** an optional account set, so an
+  authority acts for an account only when it holds the owner and names
+  the account; narrowing never widens, and account creation under a
+  narrowed registrar names the new account. `Authority` and
+  `Authorized` encode, for the host's log of inputs.
 - **`signatures`** (feature): `Signed<T>` turns Schnorr signatures over
   a domain-tagged canonical payload into an `Authority`, refusing the
   identity key (F13). The kernel never calls it.

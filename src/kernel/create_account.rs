@@ -16,7 +16,8 @@ use super::invariants::require;
 /// The kernel checks, in order: the id, journal and ledger are nonzero
 /// and the timestamp zero; the owner is nonzero; the balances are zero,
 /// since creation cannot mint; the id is new; the journal exists; the
-/// authority holds its registrar.
+/// authority holds its registrar and, when limited to an account set,
+/// names the new account.
 pub fn apply_account_creations<S: LedgerState>(
     state: &mut S,
     events: &[Authorized<Account<S::Value>>],
@@ -66,7 +67,7 @@ fn create<S: LedgerState>(
         .get_journal(&a.journal_id)
         .ok_or(EventStatus::JournalNotFound)?;
     require(
-        input.authority.holds(&journal.registrar),
+        input.authority.holds(&journal.registrar) && input.authority.reaches(&a.id),
         EventStatus::Unauthorized,
     )?;
     state.put_account(Account {

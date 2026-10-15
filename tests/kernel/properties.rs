@@ -13,7 +13,7 @@ use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use super::support::*;
 
 const OWNERS: [Owner; 5] = [BANK, ALICE, BOB, CAROL, MALLORY];
-const LAYERS: [Layer; 3] = [Layer::Settled, Layer::Pending, Layer::Encumbrance];
+const LAYERS: [Layer; 2] = [Layer::Settled, Layer::Pending];
 const NEVER_NEGATIVE: AccountFlags = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
 
 /// The accounts every property draws from: `(owner, normal, ledger,
@@ -80,43 +80,27 @@ fn check<S: Strategy>(
 }
 
 fn layer(i: u8) -> Layer {
-    LAYERS[usize::from(i) % 3]
-}
-
-/// A layer an ordinary transfer may write: the Pending layer is a
-/// reservation's.
-fn plain_layer(i: u8) -> Layer {
-    [Layer::Settled, Layer::Encumbrance][usize::from(i) % 2]
+    LAYERS[usize::from(i) % 2]
 }
 
 // ----- zero-sum -----
 
 /// Debit/credit pairs on any two accounts, and now and then a stray
 /// entry or a mislabelled one; a reservation, all on the Pending
-/// layer, or an ordinary transfer on the other two.
+/// layer, or an ordinary transfer, all on Settled.
 #[derive(Clone, Debug)]
 struct Shape {
-    /// Debit account, credit account, their layers, amount.
-    pairs: Vec<(usize, usize, u8, u8, u64)>,
-    stray: Option<(usize, bool, u8, u64)>,
+    /// Debit account, credit account, amount.
+    pairs: Vec<(usize, usize, u64)>,
+    stray: Option<(usize, bool, u64)>,
     mislabel: bool,
     pending: bool,
 }
 
 fn shapes() -> impl Strategy<Value = Shape> {
     (
-        prop::collection::vec(
-            (
-                0..8usize,
-                0..8usize,
-                0..3u8,
-                prop::option::weighted(0.2, 0..3u8),
-                0..1_000u64,
-            )
-                .prop_map(|(d, c, l, other, a)| (d, c, l, other.unwrap_or(l), a)),
-            1..=3,
-        ),
-        prop::option::weighted(0.15, (0..8usize, any::<bool>(), 0..3u8, 1..1_000u64)),
+        prop::collection::vec((0..8usize, 0..8usize, 0..1_000u64), 1..=3),
+        prop::option::weighted(0.15, (0..8usize, any::<bool>(), 1..1_000u64)),
         prop::bool::weighted(0.1),
         prop::bool::weighted(0.2),
     )
@@ -129,36 +113,29 @@ fn shapes() -> impl Strategy<Value = Shape> {
 }
 
 fn shaped<V: Model>(book: &mut Book<V>, accounts: &[Account<V>], shape: &Shape) -> Transfer<V> {
-    let layer = |i| {
-        if shape.pending {
-            Layer::Pending
-        } else {
-            plain_layer(i)
-        }
+    let layer = if shape.pending {
+        Layer::Pending
+    } else {
+        Layer::Settled
     };
     let mut t = book.builder();
     if shape.pending {
         t = t.flags(TransferFlags::PENDING).timeout(TIMEOUT);
     }
-    for &(d, c, dl, cl, amount) in &shape.pairs {
-        t = t.debit(&accounts[d], layer(dl), V::amount(amount)).credit(
+    for &(d, c, amount) in &shape.pairs {
+        t = t.debit(&accounts[d], layer, V::amount(amount)).credit(
             &accounts[c],
-            layer(cl),
+            layer,
             V::amount(amount),
         );
     }
-    if let Some((i, debit, l, amount)) = shape.stray {
+    if let Some((i, debit, amount)) = shape.stray {
         let direction = if debit {
             Direction::Debit
         } else {
             Direction::Credit
         };
-        t = t.entry(Entry::on(
-            &accounts[i],
-            direction,
-            layer(l),
-            V::amount(amount),
-        ));
+        t = t.entry(Entry::on(&accounts[i], direction, layer, V::amount(amount)));
     }
     let mut t = t.build();
     if shape.mislabel {
@@ -219,7 +196,7 @@ fn zero_sum_holds_per_currency_and_layer<V: Model>() {
 
 #[derive(Clone, Debug)]
 enum Op {
-    Pay(usize, usize, u8, u64),
+    Pay(usize, usize, u64),
     Reserve(usize, usize, u64),
     Finalize(usize, bool),
 }
@@ -227,7 +204,7 @@ enum Op {
 /// Operations within one currency, so they balance.
 fn ops() -> impl Strategy<Value = Op> {
     prop_oneof![
-        3 => (0..IN_USD, 0..IN_USD, 0..3u8, 1..200u64).prop_map(|(d, c, l, a)| Op::Pay(d, c, l, a)),
+        3 => (0..IN_USD, 0..IN_USD, 1..200u64).prop_map(|(d, c, a)| Op::Pay(d, c, a)),
         2 => (0..IN_USD, 0..IN_USD, 1..200u64).prop_map(|(d, c, a)| Op::Reserve(d, c, a)),
         2 => (any::<usize>(), any::<bool>()).prop_map(|(k, post)| Op::Finalize(k, post)),
     ]
@@ -241,10 +218,10 @@ fn operation<V: Model>(
     op: &Op,
 ) -> Option<Transfer<V>> {
     Some(match *op {
-        Op::Pay(d, c, l, a) => book
+        Op::Pay(d, c, a) => book
             .builder()
-            .debit(&accounts[d], plain_layer(l), V::amount(a))
-            .credit(&accounts[c], plain_layer(l), V::amount(a))
+            .debit(&accounts[d], Layer::Settled, V::amount(a))
+            .credit(&accounts[c], Layer::Settled, V::amount(a))
             .build(),
         Op::Reserve(d, c, a) => book
             .builder()
@@ -265,9 +242,9 @@ fn operation<V: Model>(
     })
 }
 
-/// Whether a flagged account's nets are all non-negative.
+/// Whether a flagged account's available balance is non-negative.
 fn covered<V: Model>(book: &Book<V>, id: AccountId) -> bool {
-    book.available(id) >= 0 && book.net(id, Layer::Encumbrance) >= 0
+    book.available(id) >= 0
 }
 
 fn flagged_nets_never_fall_below_zero<V: Model>() {
@@ -313,7 +290,7 @@ fn flagged_nets_never_fall_below_zero<V: Model>() {
 // ----- two-phase -----
 
 /// Plain balances: per account and layer, `[dr, cr]`.
-type Plain = BTreeMap<[u8; 16], [[u128; 2]; 3]>;
+type Plain = BTreeMap<[u8; 16], [[u128; 2]; Layer::COUNT]>;
 
 fn plain_balances<V: Model>(book: &Book<V>) -> Plain {
     book.ledger
@@ -374,10 +351,10 @@ fn the_two_phase_lifecycle_matches_its_reference<V: Model>() {
             };
             let status = book.apply(vec![(t.clone(), authority)])[0].status;
             match op {
-                Op::Pay(_, _, l, _) => {
+                Op::Pay(..) => {
                     prop_assert_eq!(status, EventStatus::Created);
                     for e in &plain {
-                        move_plain(&mut expected, e, plain_layer(*l), true);
+                        move_plain(&mut expected, e, Layer::Settled, true);
                     }
                 }
                 Op::Reserve(..) => {
@@ -551,8 +528,9 @@ fn the_authority_rule_holds_for_any_shape_and_authority<V: Model>() {
         prop::collection::vec((0..IN_USD, 0..IN_USD, 0..100u64), 1..=3),
         prop::bool::weighted(0.2),
         0..32u8,
+        prop::option::weighted(0.3, 0..64u8),
     );
-    check(256, strategy, |(pairs, closing_credit, mask)| {
+    check(256, strategy, |(pairs, closing_credit, mask, named)| {
         let (mut book, accounts) = universe::<V>(false);
         let mut t = book.builder();
         for &(d, c, amount) in &pairs {
@@ -564,13 +542,22 @@ fn the_authority_rule_holds_for_any_shape_and_authority<V: Model>() {
             t = t.flags(TransferFlags::CLOSING_CREDIT);
         }
         let t = t.build();
-        let authority = owners_in(mask);
-        let owner = |e: &Entry<V>| book.account(e.account_id);
+        // Now and then limited to the accounts whose bits are set.
+        let in_set = |i: usize| named.is_none_or(|bits| bits >> i & 1 == 1);
+        let authority = match named {
+            None => owners_in(mask),
+            Some(_) => owners_in(mask)
+                .limited_to((0..IN_USD).filter(|&i| in_set(i)).map(|i| accounts[i].id)),
+        };
+        let index = |e: &Entry<V>| accounts.iter().position(|a| a.id == e.account_id).unwrap();
+        let acts_for = |e: &Entry<V>| {
+            let a = book.account(e.account_id);
+            authority.holds(&a.owner) && in_set(index(e))
+        };
         let allowed = t.entries.iter().all(|e| {
-            let a = owner(e);
-            !owner_needed(e.direction, a.normal_balance, closing_credit)
-                || authority.holds(&a.owner)
-        }) && t.entries.iter().any(|e| authority.holds(&owner(e).owner));
+            let a = book.account(e.account_id);
+            !owner_needed(e.direction, a.normal_balance, closing_credit) || acts_for(e)
+        }) && t.entries.iter().any(acts_for);
 
         let status = book.apply(vec![(t, authority)])[0].status;
 
@@ -740,7 +727,7 @@ fn wild<V: Model>(
     let entry = (
         prop::sample::select(ids),
         any::<bool>(),
-        0..3u8,
+        0..2u8,
         any::<u64>(),
         prop::sample::select(vec![USD, EUR, 0]),
         0..3u16,
