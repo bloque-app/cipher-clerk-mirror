@@ -191,3 +191,43 @@ fn finalize_unknown_pending_is_rejected() {
     let r = cipher_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 1_000_000);
     assert_eq!(r[0].status, EventStatus::TransferNotFound);
 }
+
+#[test]
+fn void_of_cannot_end_a_pending() {
+    let (mut ledger, mut oracle, journal, alice, alice_kp, bob, bob_kp) = opened_pair();
+    let amount = oracle.commit(100);
+    let pending = Transfer::builder(journal)
+        .debit(&alice, Layer::Pending, amount)
+        .credit(&bob, Layer::Pending, amount)
+        .flags(TransferFlags::PENDING)
+        .signed_with(&[(&alice, &alice_kp.secret)]);
+    let pending_id = pending.id;
+    let r = cipher_clerk::apply_batch(&mut ledger, &[pending], &mut oracle, 1_000_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+
+    // The payee mirror-voids the pending. Accepted, it would reverse the
+    // entries yet leave the pending postable.
+    let mirror = Transfer::builder(journal)
+        .voiding(pending_id)
+        .credit(&alice, Layer::Pending, amount)
+        .debit(&bob, Layer::Pending, amount)
+        .signed_with(&[(&bob, &bob_kp.secret)]);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[mirror], &mut oracle, 2_000_000);
+    assert_eq!(r[0].status, EventStatus::PendingFinalizationMustNotVoid);
+    assert!(!ledger.voided.contains(&pending_id.0));
+
+    // It ends by its own post.
+    let post = Transfer::draft(TransferId::random(), journal, vec![])
+        .finalizing(pending_id)
+        .with_flags(TransferFlags::POST_PENDING_TRANSFER)
+        .signed_by(&[&alice_kp.secret]);
+    let r = cipher_clerk::apply_batch(&mut ledger, &[post], &mut oracle, 3_000_000);
+    assert_eq!(r[0].status, EventStatus::Created);
+    let b = &ledger.accounts[&bob.id.0];
+    assert_eq!(b.balance(Layer::Settled).cr, amount);
+    assert_eq!(b.balance(Layer::Pending), &BalancePair::ZERO);
+    assert_eq!(
+        ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Posted
+    );
+}

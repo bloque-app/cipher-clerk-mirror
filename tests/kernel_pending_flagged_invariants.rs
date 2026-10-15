@@ -591,13 +591,15 @@ struct Book {
     slots: [[[Side; 2]; Layer::COUNT]; ACCOUNTS],
 }
 
-/// A two-entry transfer of `value` from `from` to `to` on `layer`.
+/// A two-entry transfer of `value` from `from` to `to` on `layer`, and
+/// whether it is a `PENDING` transfer.
 #[derive(Clone)]
 struct Moved {
     id: TransferId,
     from: usize,
     to: usize,
     layer: Layer,
+    pending: bool,
     value: u64,
     amount: Amount,
     blinding: Scalar,
@@ -652,9 +654,10 @@ proptest! {
     /// Each event's status matches the plaintext book's prediction: a
     /// transfer is refused when it leaves a flagged layer it touches
     /// negative, and a post when it leaves the Settled layer of a flagged
-    /// account it moves against its normal side negative. The kernel's
-    /// balances equal the book's, which opens them, and no flagged
-    /// account's Settled or Encumbrance layer is ever negative.
+    /// account it moves against its normal side negative; a mirror void of
+    /// a pending is refused. The kernel's balances equal the book's, which
+    /// opens them, and no flagged account's Settled or Encumbrance layer
+    /// is ever negative.
     #[test]
     fn no_sequence_leaves_a_flagged_settled_or_encumbrance_layer_negative(
         ops in prop::collection::vec(op(), 1..32),
@@ -692,7 +695,6 @@ proptest! {
             let mut next = book.clone();
             let mut touched: Vec<(usize, Layer)> = Vec::new();
             let mut created = None;
-            let mut is_pending = false;
             let mut finalized = None;
             let mut mirrored = None;
             let (event, expected, parties) = match op {
@@ -704,8 +706,8 @@ proptest! {
                     let amount = oracle.commit(value);
                     let blinding =
                         Scalar::from_canonical_bytes(oracle.openings[&amount.0].1.0).unwrap();
-                    is_pending = kind == 1;
-                    let flags = if is_pending { TransferFlags::PENDING } else { TransferFlags::NONE };
+                    let pending = kind == 1;
+                    let flags = if pending { TransferFlags::PENDING } else { TransferFlags::NONE };
                     let t = Transfer::builder(journal)
                         .debit(&accounts[from], layer, amount)
                         .credit(&accounts[to], layer, amount)
@@ -716,6 +718,7 @@ proptest! {
                         from,
                         to,
                         layer,
+                        pending,
                         value,
                         amount,
                         blinding,
@@ -776,7 +779,10 @@ proptest! {
                     next.change(m.to, m.layer, Direction::Debit, &m, true);
                     touched.extend([(m.from, m.layer), (m.to, m.layer)]);
                     mirrored = Some(m.id);
-                    (t, None, [m.from, m.to])
+                    let expected = m
+                        .pending
+                        .then_some(EventStatus::PendingFinalizationMustNotVoid);
+                    (t, expected, [m.from, m.to])
                 }
             };
             let expected = expected.unwrap_or_else(|| {
@@ -791,7 +797,7 @@ proptest! {
             if expected == EventStatus::Created {
                 book = next;
                 if let Some(m) = created {
-                    if is_pending {
+                    if m.pending {
                         outstanding.push(m.clone());
                     }
                     applied.push(m);

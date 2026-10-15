@@ -206,8 +206,8 @@ fn apply_one<L: LedgerState, W: Oracle>(
 
     // ----- void semantics -----
     // If this is a void, validate the original transfer exists, isn't
-    // already voided, and that this transfer's entries mirror it
-    // (same accounts/ledger/layer/amount, flipped directions).
+    // already voided, isn't a pending, and that this transfer's entries
+    // mirror it (same accounts/ledger/layer/amount, flipped directions).
     if let Some(orig_id) = event.void_of {
         let original = match state.get_transfer(&orig_id, oracle) {
             Some(t) => t,
@@ -215,6 +215,11 @@ fn apply_one<L: LedgerState, W: Oracle>(
         };
         if state.transfer_voided(&orig_id, oracle) {
             return EventStatus::TransferAlreadyVoided;
+        }
+        // A pending ends only by its own post or void. A mirror void
+        // would reverse its entries yet leave it pending, still postable.
+        if original.flags.contains(TransferFlags::PENDING) {
+            return EventStatus::PendingFinalizationMustNotVoid;
         }
         if original.journal_id != event.journal_id {
             return EventStatus::AccountsMustHaveSameJournal;

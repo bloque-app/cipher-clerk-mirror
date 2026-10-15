@@ -44,7 +44,8 @@ fixes.
   via the witness oracle, three balance layers (Settled / Pending /
   Encumbrance), kernel-stamped strictly-monotonic timestamps, linked
   chains with atomic rollback, voiding via mirror entries with
-  double-void protection, idempotency via `external_id`,
+  double-void protection (a pending ends only by its own post or
+  void), idempotency via `external_id`,
   `BALANCE_MUST_NOT_BE_NEGATIVE` flag (checked on transfers and, on
   Settled, on pending posts), `CLOSING_DEBIT` /
   `CLOSING_CREDIT`, `IMPORTED` for replay-from-history.

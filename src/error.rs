@@ -41,6 +41,8 @@ pub enum EventStatus {
     PendingTransferNotMarkedPending = 31,
     PendingFlagRequiresPendingLayer = 32,
     PendingFinalizationMustHaveNoEntries = 33,
+    /// A post or void carries `void_of`, or a `void_of` names a `PENDING`
+    /// transfer: a pending ends only by its own post or void.
     PendingFinalizationMustNotVoid = 34,
 
     // ----- cross-field consistency -----
