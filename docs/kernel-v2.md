@@ -292,7 +292,11 @@ pub trait LedgerState {
     its transfer's id and its position;
   - `timestamp` goes, to the transfer's;
   - `ledger` and `code` stay: the client's labels, which zero-sum
-    groups by and F2's check compares with the account.
+    groups by and F2's check compares with the account;
+  - `layer` stays, though with two layers it is now implied: an entry
+    is on the Pending layer exactly when its transfer is `PENDING`.
+    Keeping it costs one validated byte, and dropping it would change
+    zero-sum's grouping and every entry constructor for nothing sound.
 - **Two layers, Settled and Pending:** the Encumbrance layer is gone
   (D3). Zero-sum per layer meant nothing could move Settled funds into
   it, so it was a parallel book, not collateral set aside from a
@@ -548,7 +552,8 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   the same start to a later anchor, once B has credited it, reconciles.
   Which cuts spaces settle at (for instance, holding new sends near a
   boundary until the peer acknowledges every payment of the window) is
-  VOS's protocol.
+  VOS's protocol: it decides *when* a window closes, and the JAM
+  agent's last settled anchor decides *from where* (below).
 - **Pseudo-accounts stay cumulative.** A space books what the JAM
   agent moved in accounts of its own (its reserve, a receivable from
   the agent), never back into its pseudo-accounts: an entry that
@@ -559,6 +564,54 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   signature over a number it chose (F5), with no sequence (F10). What a
   space proves now is its window's net, bound to its anchors, in the
   proof VOS's attestable method makes.
+- **`settlement` stays behind its feature.** It is sound as a pure
+  function, so it could be a default module; nothing turns on it, and
+  the feature keeps the default build to what every host needs.
+
+## What the agents must enforce
+
+The window statement is safe only beside rules the library cannot
+check, because they need state across statements, the transport, or
+policy. The Clerk agent in each space and the JAM settlement agent
+carry them:
+
+- **The sender is the transport's** (Clerk agent). `receive` takes the
+  space the agent-pair transport authenticated and refuses a message
+  claiming another source; the agent passes the authenticated origin,
+  never a field of the message.
+- **Windows are consecutive per pair** (JAM agent). For each
+  `(A, B, currency)` the agent keeps the last settled `anchor_j`, and
+  accepts a pair of statements only if their `anchor_i.window` is that
+  window. `reconcile` is stateless: without the rule, a pair that
+  settled windows 1 to 3 could present 2 to 3 and move the aggregates
+  a second time. The agent also checks each anchor's root against the
+  space's anchor sequence.
+- **Window numbers follow one schedule** (VOS). An anchor's window is a
+  number on a shared schedule derived from JAM time, never a counter
+  each space keeps, or two spaces' "window 7" would name unrelated
+  spans.
+- **No void of a payment** (Clerk agent). Voiding a sent payment
+  mirrors it as a credit to the payer and a debit of `outgoing_to(B)`,
+  which A's operator alone may authorize after B has credited the
+  recipient, shrinking A's window against B's. The agent refuses
+  `void_of` on any transfer that touches a pseudo-account; a reversal
+  is a payment the other way.
+- **B's exposure is a window's worth of credits** (Clerk agent). B
+  credits a spendable balance on A's word until the window settles, so
+  a fabricated or unbacked payment costs B what it credited. The agent
+  bounds it with a per-peer exposure cap, or holds inbound credits as
+  reservations until the window reconciles. Under the payee-consent
+  rule only the recipient (or, once expired, the payer or the host)
+  posts a reservation, so "post on settlement" needs the host to post a
+  reservation it created itself, or the credit to land in a suspense
+  account first; the agent's design decides, and may feed one kernel
+  rule back.
+- **An undeliverable payment goes to suspense and bounces** (Clerk
+  agent). A payment B cannot credit (its recipient closed or missing)
+  is received into a suspense account instead, so `incoming_from(A)`
+  still grows and the windows match, and is returned as a new payment
+  from B to the payer. A library `bounce` helper can follow once the
+  suspense account's convention is fixed.
 
 ## Predicates over an account row (D6)
 

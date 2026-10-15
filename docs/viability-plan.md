@@ -268,6 +268,16 @@ flagged accounts that both receive and make reservations.
     And pseudo-accounts stay cumulative: a space books what the JAM
     agent moved in other accounts, since an entry clearing a
     pseudo-account would count as a payment in the next window.
+  - **From the review of phase 2c,** fixed: `receive` binds the
+    transport's authenticated sender; pseudo-accounts refuse pushes
+    (`CREDITS_NEED_OWNER`), so no user can wedge a window; their ids
+    include the journal, and a window sums a space's journals. Recorded
+    for the Clerk and JAM agents, which the library cannot enforce
+    (`docs/kernel-v2.md`, "What the agents must enforce"): consecutive
+    windows per pair from the last settled anchor; window numbers on
+    one JAM-derived schedule; no void of a payment; B's exposure,
+    bounded by a cap or by holding inbound credits; undeliverable
+    payments to suspense, bounced as payments.
   - This resolves F4, F5, F6, F10 and F11. Pseudo-accounts are credited
     by the agent on an authenticated message, never by an operator
     signature (F9).
