@@ -79,6 +79,7 @@ pub fn statuses(results: &[EventResult]) -> Vec<EventStatus> {
 }
 
 /// One journal on the reference store, registered by [`REGISTRAR`].
+#[derive(Clone)]
 pub struct Book<V> {
     pub ledger: MemLedger<V>,
     pub journal: JournalId,
@@ -150,6 +151,18 @@ impl<V: Model> Book<V> {
         }
     }
 
+    /// What a flagged account can spend: its Settled net less the holds
+    /// of pending reservations on its reducing side.
+    pub fn available(&self, id: AccountId) -> i128 {
+        let account = &self.ledger.accounts[&id.0];
+        let pending = account.balance(Layer::Pending);
+        let held = match account.normal_balance {
+            Direction::Debit => &pending.cr,
+            Direction::Credit => &pending.dr,
+        };
+        self.net(id, Layer::Settled) - i128::from(V::plain(held))
+    }
+
     /// A builder for a transfer in this journal with a fresh id.
     pub fn builder(&mut self) -> TransferBuilder<V> {
         TransferBuilder::new(self.id(), self.journal)
@@ -200,4 +213,14 @@ impl<V: Model> Book<V> {
     pub fn submit(&mut self, transfer: Transfer<V>, owners: &[Owner]) -> EventStatus {
         self.apply(vec![(transfer, by(owners))])[0].status
     }
+}
+
+/// The bank's cash, debit-normal and owned by [`BANK`], and Alice's
+/// wallet, credit-normal: neither flagged. Paying from cash to the
+/// wallet needs the bank alone.
+pub fn pair<V: Model>() -> (Book<V>, Account<V>, Account<V>) {
+    let mut book = Book::new();
+    let cash = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let wallet = book.open(ALICE, Direction::Credit, AccountFlags::NONE);
+    (book, cash, wallet)
 }

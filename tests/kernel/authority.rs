@@ -172,6 +172,27 @@ fn an_event_nobody_authorized_is_refused<V: Model>() {
     assert_eq!(book.submit(nothing, &[ALICE]), EventStatus::Created);
 }
 
+fn an_account_stored_with_the_zero_owner_answers_to_no_one<V: Model>() {
+    let Bank {
+        mut book, wallet, ..
+    } = bank::<V>();
+    // Stored directly, as a ledger written before creation refused the
+    // zero owner could hold it.
+    let id = book.id();
+    let orphan = Account::new(id, book.journal, [0; 32], USD, 1u16, Direction::Debit);
+    book.ledger.put_account(orphan.clone());
+    let drain = book.pay(&orphan, &wallet, 100);
+
+    let results = book.apply(vec![
+        (drain.clone(), Authority::of([[0; 32]])),
+        (drain, Authority::of(OWNERS_ALL).with_host()),
+    ]);
+
+    assert_eq!(statuses(&results), [EventStatus::Unauthorized; 2]);
+}
+
+const OWNERS_ALL: [Owner; 6] = [REGISTRAR, BANK, ALICE, BOB, CAROL, MALLORY];
+
 fn imports_need_the_host_and_closing_credits_the_creditor<V: Model>() {
     let Bank {
         mut book,
@@ -315,6 +336,7 @@ spec!(
     a_push_payment_needs_only_the_payer_and_a_withdrawal_both_sides,
     a_debit_cannot_spend_another_owners_deposit,
     an_event_nobody_authorized_is_refused,
+    an_account_stored_with_the_zero_owner_answers_to_no_one,
     imports_need_the_host_and_closing_credits_the_creditor,
     the_value_model_checks_sums_nets_and_range,
     account_creation_is_authorized_against_the_registrar,

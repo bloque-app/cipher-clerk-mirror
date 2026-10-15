@@ -1,0 +1,345 @@
+//! Two-phase transfers: a `PENDING` reservation on the Pending layer,
+//! then a post that settles it or a void that releases it. The payer's
+//! authority creates the reservation; the payee's captures or releases
+//! it. On a flagged account a reservation holds what it may spend.
+
+use super::support::*;
+
+fn reserve<V: Model>(
+    book: &mut Book<V>,
+    from: &Account<V>,
+    to: &Account<V>,
+    amount: u64,
+) -> Transfer<V> {
+    book.builder()
+        .debit(from, Layer::Pending, V::amount(amount))
+        .credit(to, Layer::Pending, V::amount(amount))
+        .flags(TransferFlags::PENDING)
+        .build()
+}
+
+fn a_post_moves_the_reservation_to_settled<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 100);
+    let pending_id = pending.id;
+
+    assert_eq!(book.submit(pending, &[BANK]), EventStatus::Created);
+    assert_eq!(book.net(cash.id, Layer::Pending), 100);
+    assert_eq!(book.net(cash.id, Layer::Settled), 0);
+    assert_eq!(
+        book.ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Pending
+    );
+
+    let post = book.finalize(pending_id, TransferFlags::POST_PENDING_TRANSFER);
+    assert_eq!(book.submit(post, &[ALICE]), EventStatus::Created);
+    assert_eq!(book.net(cash.id, Layer::Pending), 0);
+    assert_eq!(book.net(cash.id, Layer::Settled), 100);
+    assert_eq!(book.net(wallet.id, Layer::Settled), 100);
+    assert_eq!(
+        book.ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Posted
+    );
+}
+
+fn a_void_releases_the_reservation_without_settling<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 100);
+    let void = book.finalize(pending.id, TransferFlags::VOID_PENDING_TRANSFER);
+    let pending_id = pending.id;
+
+    let results = book.apply(vec![(pending, by(&[BANK])), (void, by(&[ALICE]))]);
+
+    assert_eq!(statuses(&results), [EventStatus::Created; 2]);
+    for layer in [Layer::Pending, Layer::Settled] {
+        assert_eq!(book.net(cash.id, layer), 0);
+        assert_eq!(book.net(wallet.id, layer), 0);
+    }
+    assert_eq!(
+        book.ledger.pending_statuses[&pending_id.0],
+        PendingStatus::Voided
+    );
+}
+
+fn a_pending_is_finalized_once<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let posted = reserve(&mut book, &cash, &wallet, 100);
+    let voided = reserve(&mut book, &cash, &wallet, 100);
+    let mut events = vec![(posted.clone(), by(&[BANK])), (voided.clone(), by(&[BANK]))];
+    for (pending, first) in [
+        (&posted, TransferFlags::POST_PENDING_TRANSFER),
+        (&voided, TransferFlags::VOID_PENDING_TRANSFER),
+    ] {
+        events.push((book.finalize(pending.id, first), by(&[ALICE])));
+        for again in [
+            TransferFlags::POST_PENDING_TRANSFER,
+            TransferFlags::VOID_PENDING_TRANSFER,
+        ] {
+            events.push((book.finalize(pending.id, again), by(&[ALICE])));
+        }
+    }
+
+    let results = book.apply(events);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::Created,
+            EventStatus::Created,
+            EventStatus::PendingTransferAlreadyPosted,
+            EventStatus::PendingTransferAlreadyPosted,
+            EventStatus::Created,
+            EventStatus::PendingTransferAlreadyVoided,
+            EventStatus::PendingTransferAlreadyVoided,
+        ]
+    );
+    assert_eq!(book.net(wallet.id, Layer::Settled), 100);
+}
+
+fn the_payee_captures_or_releases_and_the_payer_cannot<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 100);
+    let post = book.finalize(pending.id, TransferFlags::POST_PENDING_TRANSFER);
+    let void = book.finalize(pending.id, TransferFlags::VOID_PENDING_TRANSFER);
+
+    let results = book.apply(vec![
+        // The payer's authority creates the reservation.
+        (pending.clone(), by(&[ALICE])),
+        (pending, by(&[BANK])),
+        // The payer cannot take it back, nor settle it for the payee.
+        (void.clone(), by(&[BANK])),
+        (post.clone(), by(&[BANK])),
+        (post, by(&[ALICE])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Unauthorized,
+            EventStatus::Created,
+            EventStatus::Unauthorized,
+            EventStatus::Unauthorized,
+            EventStatus::Created,
+        ]
+    );
+    assert_eq!(
+        book.submit(void, &[ALICE]),
+        EventStatus::PendingTransferAlreadyPosted
+    );
+}
+
+fn a_reservation_holds_what_a_flagged_account_may_spend<V: Model>() {
+    let mut book = Book::<V>::new();
+    let never_negative = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
+    let cash = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let wallet = book.open(ALICE, Direction::Credit, never_negative);
+    let dave = book.open(CAROL, Direction::Credit, never_negative);
+    let fund = book.pay(&cash, &wallet, 100);
+    assert_eq!(book.submit(fund, &[BANK]), EventStatus::Created);
+
+    let hold = reserve(&mut book, &wallet, &dave, 70);
+    let too_much = reserve(&mut book, &wallet, &dave, 31);
+    let spend = book.pay(&wallet, &dave, 31);
+    let rest = book.pay(&wallet, &dave, 30);
+    let hold_id = hold.id;
+    let results = book.apply(vec![
+        (hold, by(&[ALICE])),
+        // 70 of her 100 are held: neither another hold nor a spend may
+        // reach them.
+        (too_much, by(&[ALICE])),
+        (spend, by(&[ALICE])),
+        (rest, by(&[ALICE])),
+    ]);
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::BalanceMustNotBeNegative,
+            EventStatus::BalanceMustNotBeNegative,
+            EventStatus::Created,
+        ]
+    );
+    assert_eq!(book.available(wallet.id), 0);
+
+    // Posting settles what was held; her available balance stays 0.
+    let post = book.finalize(hold_id, TransferFlags::POST_PENDING_TRANSFER);
+    assert_eq!(book.submit(post, &[CAROL]), EventStatus::Created);
+    assert_eq!(book.net(wallet.id, Layer::Settled), 0);
+    assert_eq!(book.available(wallet.id), 0);
+    assert_eq!(book.net(dave.id, Layer::Settled), 100);
+}
+
+fn a_void_gives_back_what_its_reservation_held<V: Model>() {
+    let mut book = Book::<V>::new();
+    let cash = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let wallet = book.open(
+        ALICE,
+        Direction::Credit,
+        AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE,
+    );
+    let dave = book.open(CAROL, Direction::Credit, AccountFlags::NONE);
+    let fund = book.pay(&cash, &wallet, 50);
+    let hold = reserve(&mut book, &wallet, &dave, 50);
+    let void = book.finalize(hold.id, TransferFlags::VOID_PENDING_TRANSFER);
+    let spend = book.pay(&wallet, &dave, 50);
+
+    let results = book.apply(vec![
+        (fund, by(&[BANK])),
+        (hold, by(&[ALICE])),
+        (spend.clone(), by(&[ALICE])),
+        (void, by(&[CAROL])),
+        (spend, by(&[ALICE])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::Created,
+            EventStatus::BalanceMustNotBeNegative,
+            EventStatus::Created,
+            EventStatus::Created,
+        ]
+    );
+}
+
+/// F26: before holds, a reservation funded a spend that was never
+/// received. The bank reserved 100 for Alice, Alice reserved 100 for
+/// Dave against it, Alice posted hers, and the bank voided its own:
+/// every event was accepted, and Alice's wallet settled at −100.
+fn a_reservation_cannot_fund_a_spend_before_it_is_posted<V: Model>() {
+    let mut book = Book::<V>::new();
+    let never_negative = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
+    let reserve_account = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let alice = book.open(ALICE, Direction::Credit, never_negative);
+    let dave = book.open(CAROL, Direction::Credit, never_negative);
+    let direct = book.pay(&alice, &dave, 100);
+    let incoming = reserve(&mut book, &reserve_account, &alice, 100);
+    let onward = reserve(&mut book, &alice, &dave, 100);
+    let incoming_id = incoming.id;
+    let onward_id = onward.id;
+
+    let results = book.apply(vec![
+        (direct, by(&[ALICE])),
+        (incoming, by(&[BANK])),
+        // Her Pending net would be 0, but a credit not yet posted holds
+        // nothing she can spend.
+        (onward.clone(), by(&[ALICE])),
+    ]);
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::BalanceMustNotBeNegative,
+            EventStatus::Created,
+            EventStatus::BalanceMustNotBeNegative,
+        ]
+    );
+    let post_onward = book.finalize(onward_id, TransferFlags::POST_PENDING_TRANSFER);
+    assert_eq!(
+        book.submit(post_onward, &[CAROL]),
+        EventStatus::TransferNotFound
+    );
+
+    // Once the bank's reservation is posted, the money is hers.
+    let post_incoming = book.finalize(incoming_id, TransferFlags::POST_PENDING_TRANSFER);
+    let results = book.apply(vec![(post_incoming, by(&[ALICE])), (onward, by(&[ALICE]))]);
+    assert_eq!(statuses(&results), [EventStatus::Created; 2]);
+    assert_eq!(book.available(alice.id), 0);
+    assert!(book.net(alice.id, Layer::Settled) >= 0);
+}
+
+fn a_reservation_against_a_flagged_asset_needs_cover<V: Model>() {
+    // The mirror case: a credit reserved on a flagged debit-normal
+    // account holds against its Settled net, which is 0.
+    let mut book = Book::<V>::new();
+    let asset = book.open(
+        BANK,
+        Direction::Debit,
+        AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE,
+    );
+    let liability = book.open(ALICE, Direction::Credit, AccountFlags::NONE);
+    let pending = reserve(&mut book, &liability, &asset, 100);
+
+    assert_eq!(
+        book.submit(pending, &[ALICE, BANK]),
+        EventStatus::BalanceMustNotBeNegative
+    );
+}
+
+fn finalization_is_checked_before_anything_moves<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 10);
+    let settled = book.pay(&cash, &wallet, 10);
+    let without_id = book
+        .builder()
+        .flags(TransferFlags::POST_PENDING_TRANSFER)
+        .build();
+    let with_entries = Transfer {
+        entries: settled.entries.clone(),
+        ..book.finalize(pending.id, TransferFlags::POST_PENDING_TRANSFER)
+    };
+    let voiding = book
+        .finalize(pending.id, TransferFlags::VOID_PENDING_TRANSFER)
+        .voiding(settled.id);
+    let nowhere = book.id();
+    let unknown = book.finalize(nowhere, TransferFlags::POST_PENDING_TRANSFER);
+    let not_pending = book.finalize(settled.id, TransferFlags::POST_PENDING_TRANSFER);
+    let both = book.finalize(
+        pending.id,
+        TransferFlags::POST_PENDING_TRANSFER | TransferFlags::VOID_PENDING_TRANSFER,
+    );
+    let pending_and_post = Transfer {
+        flags: TransferFlags::PENDING | TransferFlags::POST_PENDING_TRANSFER,
+        ..reserve(&mut book, &cash, &wallet, 10)
+    };
+    let on_settled = Transfer {
+        flags: TransferFlags::PENDING,
+        ..book.pay(&cash, &wallet, 10)
+    };
+
+    let mut events = vec![(pending, by(&[BANK])), (settled, by(&[BANK]))];
+    events.extend(
+        [
+            without_id,
+            with_entries,
+            voiding,
+            unknown,
+            not_pending,
+            both,
+            pending_and_post,
+            on_settled,
+        ]
+        .into_iter()
+        .map(|t| (t, by(&[ALICE, BANK]))),
+    );
+    let results = book.apply(events);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::Created,
+            EventStatus::PendingIdMustBeSet,
+            EventStatus::PendingFinalizationMustHaveNoEntries,
+            EventStatus::PendingFinalizationMustNotVoid,
+            EventStatus::TransferNotFound,
+            EventStatus::PendingTransferNotMarkedPending,
+            EventStatus::PendingFlagRequiresPendingLayer,
+            EventStatus::PendingFlagRequiresPendingLayer,
+            EventStatus::PendingFlagRequiresPendingLayer,
+        ]
+    );
+}
+
+spec!(
+    a_post_moves_the_reservation_to_settled,
+    a_void_releases_the_reservation_without_settling,
+    a_pending_is_finalized_once,
+    the_payee_captures_or_releases_and_the_payer_cannot,
+    a_reservation_holds_what_a_flagged_account_may_spend,
+    a_void_gives_back_what_its_reservation_held,
+    a_reservation_cannot_fund_a_spend_before_it_is_posted,
+    a_reservation_against_a_flagged_asset_needs_cover,
+    finalization_is_checked_before_anything_moves,
+);

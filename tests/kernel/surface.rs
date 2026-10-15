@@ -265,3 +265,128 @@ fn a_witness_travels_per_event_and_meets_the_layers_it_reduced() {
         ]
     );
 }
+
+#[test]
+fn the_kernel_reports_which_nets_each_event_reduced() {
+    let never_negative = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
+    let dave_id = AccountId([4; 16]);
+    let mut ledger = MemLedger::<Listed>::new();
+    ledger.put_journal(Journal::new(JOURNAL, REGISTRAR, 1));
+    let reserve = Account::new(RESERVE, JOURNAL, BANK, USD, 1u16, Direction::Debit);
+    let wallet = Account::new(WALLET, JOURNAL, ALICE, USD, 1u16, Direction::Credit)
+        .with_flags(never_negative);
+    let dave = Account::new(dave_id, JOURNAL, CAROL, USD, 1u16, Direction::Credit)
+        .with_flags(never_negative);
+    let created = apply_account_creations(
+        &mut ledger,
+        &[reserve.clone(), wallet.clone(), dave.clone()]
+            .map(|a| Authorized::new(a, by(&[REGISTRAR]))),
+        10,
+    );
+    assert_eq!(statuses(&created), [EventStatus::Created; 3]);
+
+    let on = |id: u8, layer, flags, pairs: &[(&Account<Listed>, Direction)]| Transfer {
+        flags,
+        ..Transfer::draft(
+            TransferId([id; 16]),
+            JOURNAL,
+            pairs
+                .iter()
+                .map(|(a, d)| Entry::on(a, *d, layer, Listed(10)))
+                .collect(),
+        )
+    };
+    let finalize = |id: u8, pending: u8, flag| {
+        Transfer::draft(TransferId([id; 16]), JOURNAL, vec![])
+            .finalizing(TransferId([pending; 16]))
+            .with_flags(flag)
+    };
+    let (debit, credit) = (Direction::Debit, Direction::Credit);
+    let (available, encumbered) = (NetKind::Available, NetKind::Encumbered);
+    let event = |t, owners: &[Owner], nets: &[(AccountId, NetKind, bool)]| Authorized {
+        event: t,
+        authority: by(owners),
+        witness: Expected(nets.to_vec()),
+    };
+    let pending = TransferFlags::PENDING;
+    let events = [
+        // Funding only grows the wallet.
+        event(
+            on(
+                1,
+                Layer::Settled,
+                TransferFlags::NONE,
+                &[(&reserve, debit), (&wallet, credit)],
+            ),
+            &[BANK],
+            &[(WALLET, available, false)],
+        ),
+        // A hold lowers what the wallet may spend; the payee's credit
+        // counts only once posted.
+        event(
+            on(
+                2,
+                Layer::Pending,
+                pending,
+                &[(&wallet, debit), (&dave, credit)],
+            ),
+            &[ALICE],
+            &[(WALLET, available, true), (dave_id, available, false)],
+        ),
+        // A post releases the hold and settles it: nothing falls. A
+        // witness claiming otherwise is refused, so the post is checked.
+        event(
+            finalize(3, 2, TransferFlags::POST_PENDING_TRANSFER),
+            &[CAROL],
+            &[(WALLET, available, true), (dave_id, available, false)],
+        ),
+        event(
+            finalize(4, 2, TransferFlags::POST_PENDING_TRANSFER),
+            &[CAROL],
+            &[(WALLET, available, false), (dave_id, available, false)],
+        ),
+        event(
+            on(
+                5,
+                Layer::Pending,
+                pending,
+                &[(&wallet, debit), (&dave, credit)],
+            ),
+            &[ALICE],
+            &[(WALLET, available, true), (dave_id, available, false)],
+        ),
+        // A void gives the hold back.
+        event(
+            finalize(6, 5, TransferFlags::VOID_PENDING_TRANSFER),
+            &[CAROL],
+            &[(WALLET, available, false), (dave_id, available, false)],
+        ),
+        // Encumbrance is a net of its own.
+        event(
+            on(
+                7,
+                Layer::Encumbrance,
+                TransferFlags::NONE,
+                &[(&reserve, debit), (&wallet, credit)],
+            ),
+            &[BANK],
+            &[(WALLET, encumbered, false)],
+        ),
+        event(
+            on(
+                8,
+                Layer::Encumbrance,
+                TransferFlags::NONE,
+                &[(&wallet, debit), (&reserve, credit)],
+            ),
+            &[ALICE, BANK],
+            &[(WALLET, encumbered, true)],
+        ),
+    ];
+
+    let results = apply_batch(&mut ledger, &events, 100);
+
+    let mut expected = [EventStatus::Created; 8];
+    expected[2] = EventStatus::InvalidWitness;
+    assert_eq!(statuses(&results), expected);
+}

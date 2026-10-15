@@ -1,0 +1,222 @@
+//! The `signatures` edge helper: Schnorr-signed events become kernel
+//! authorities for a standalone host. The kernel never sees a
+//! signature.
+
+#![cfg(all(feature = "signatures", feature = "helpers"))]
+
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+use curve25519_dalek::scalar::Scalar;
+
+use cipher_clerk::codec;
+use cipher_clerk::crypto::{AuthKey, Keypair, Signature};
+use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId, TxTemplateId};
+use cipher_clerk::kernel_v2::helpers::MemLedger;
+use cipher_clerk::kernel_v2::{
+    Account, Direction, Entry, EventStatus, Layer, Transfer, Value, apply_account_creations,
+    apply_batch,
+};
+use cipher_clerk::signatures::{ACCOUNT_DOMAIN, Signable, SignatureError, Signed, TRANSFER_DOMAIN};
+
+/// A journal whose registrar is a key, an asset account owned by the
+/// bank's key and a wallet owned by Alice's.
+struct Standalone {
+    ledger: MemLedger,
+    registrar: Keypair,
+    bank: Keypair,
+    cash: Account<Value>,
+    wallet: Account<Value>,
+}
+
+fn standalone() -> Standalone {
+    let mut ledger = MemLedger::new();
+    let registrar = Keypair::generate();
+    let journal = ledger.bootstrap_journal(registrar.public, 1);
+    let bank = Keypair::generate();
+    let alice = Keypair::generate();
+    let cash = Account::asset(journal, bank.public, 840u32, 1u16);
+    let wallet = Account::liability(journal, alice.public, 840u32, 1u16);
+    let creations: Vec<_> = [cash.clone(), wallet.clone()]
+        .into_iter()
+        .map(|a| Signed::sign(a, &[&registrar.secret]).authorize().unwrap())
+        .collect();
+    let results = apply_account_creations(&mut ledger, &creations, 10);
+    assert!(results.iter().all(|r| r.status == EventStatus::Created));
+    Standalone {
+        ledger,
+        registrar,
+        bank,
+        cash,
+        wallet,
+    }
+}
+
+fn issue(s: &Standalone, amount: u64) -> Transfer<Value> {
+    Transfer::builder(s.cash.journal_id)
+        .debit(&s.cash, Layer::Settled, Value(amount))
+        .credit(&s.wallet, Layer::Settled, Value(amount))
+        .build()
+}
+
+#[test]
+fn a_transfer_signed_by_its_owners_is_applied() {
+    let mut s = standalone();
+    let event = Signed::sign(issue(&s, 100), &[&s.bank.secret])
+        .authorize()
+        .unwrap();
+
+    let results = apply_batch(&mut s.ledger, &[event], 1_000);
+
+    assert_eq!(results[0].status, EventStatus::Created);
+    assert_eq!(s.ledger.accounts[&s.wallet.id.0].net(Layer::Settled), 100);
+}
+
+#[test]
+fn signatures_by_other_keys_or_none_authorize_nothing() {
+    let mut s = standalone();
+    let attacker = Keypair::generate();
+    let by_attacker = Signed::sign(issue(&s, 50), &[&attacker.secret]);
+    let unsigned = Signed {
+        event: issue(&s, 50),
+        signatures: vec![],
+    };
+
+    // Each verifies, as the attacker's own or no signature at all; the
+    // kernel then finds the bank's authority missing.
+    let events = [by_attacker, unsigned].map(|signed| signed.authorize().unwrap());
+    let results = apply_batch(&mut s.ledger, &events, 1_000);
+
+    assert!(
+        results
+            .iter()
+            .all(|r| r.status == EventStatus::Unauthorized)
+    );
+}
+
+#[test]
+fn a_signature_covers_every_field_including_user_data() {
+    let s = standalone();
+    let mut signed = Signed::sign(issue(&s, 100).with_user_data([0xAA; 32]), &[&s.bank.secret]);
+    signed.event.user_data = [0xBB; 32];
+
+    assert_eq!(
+        signed.authority(),
+        Err(SignatureError::InvalidSignature {
+            signer: s.bank.public
+        })
+    );
+}
+
+#[test]
+fn one_bad_signature_refuses_the_whole_event() {
+    let s = standalone();
+    let alice = Keypair::generate();
+    let mut signed = Signed::sign(issue(&s, 100), &[&s.bank.secret, &alice.secret]);
+    signed.signatures[1].1 = Signature::ZERO;
+
+    assert_eq!(
+        signed.authority(),
+        Err(SignatureError::InvalidSignature {
+            signer: alice.public
+        })
+    );
+}
+
+/// `(R = s·G, s)` verifies under the identity key for every message.
+fn forged() -> Signature {
+    let s = Scalar::from(7u64);
+    Signature {
+        r: (&s * RISTRETTO_BASEPOINT_TABLE).compress().to_bytes(),
+        s: s.to_bytes(),
+    }
+}
+
+#[test]
+fn the_identity_key_signs_nothing() {
+    let mut s = standalone();
+    // An account whose owner bytes are the identity's, stored directly
+    // as a ledger written before creation refused them could hold it.
+    let orphan = Account::new(
+        AccountId([9; 16]),
+        s.cash.journal_id,
+        [0; 32],
+        840u32,
+        1u16,
+        Direction::Debit,
+    );
+    s.ledger.accounts.insert(orphan.id.0, orphan.clone());
+    let drain = Transfer::builder(orphan.journal_id)
+        .debit(&orphan, Layer::Settled, Value(100))
+        .credit(&s.wallet, Layer::Settled, Value(100))
+        .build();
+    let signed = Signed {
+        event: drain,
+        signatures: vec![(AuthKey([0; 32]), forged())],
+    };
+
+    assert_eq!(signed.authority(), Err(SignatureError::IdentityKey));
+}
+
+#[test]
+fn account_creation_follows_the_registrars_signature() {
+    let mut s = standalone();
+    let attacker = Keypair::generate();
+    let journal = s.cash.journal_id;
+    let fresh = || Account::liability(journal, Keypair::generate().public, 840u32, 1u16);
+    let events = [
+        Signed::sign(fresh(), &[&attacker.secret]),
+        Signed::sign(fresh(), &[&s.registrar.secret]),
+    ]
+    .map(|signed| signed.authorize().unwrap());
+
+    let results = apply_account_creations(&mut s.ledger, &events, 20);
+
+    let statuses: Vec<_> = results.iter().map(|r| r.status).collect();
+    assert_eq!(statuses, [EventStatus::Unauthorized, EventStatus::Created]);
+}
+
+fn sample_transfer() -> Transfer<Value> {
+    Transfer::new(
+        TransferId([5; 16]),
+        JournalId([2; 16]),
+        TxTemplateId([6; 16]),
+        vec![Entry::debit(
+            AccountId([1; 16]),
+            Layer::Settled,
+            Value(7),
+            840,
+            100,
+        )],
+    )
+    .with_external_id(ExternalId([8; 32]))
+}
+
+#[test]
+fn the_signing_payloads_are_a_domain_tag_and_the_canonical_encoding() {
+    let t = sample_transfer();
+    let payload = t.signing_payload();
+    assert_eq!(payload, t.clone().signing_payload());
+    assert_eq!(payload, [TRANSFER_DOMAIN, &codec::to_bytes(&t)].concat());
+    // tag, three ids, the external id, the correlation id, two absent
+    // ids, flags, timestamp, one entry, user data.
+    let entry = 16 + 1 + 1 + 8 + 4 + 2;
+    let expected = TRANSFER_DOMAIN.len() + 16 * 3 + 33 + 16 + 1 + 1 + 2 + 8 + 4 + entry + 32;
+    assert_eq!(payload.len(), expected);
+
+    let account = Account::<Value>::new(
+        AccountId([1; 16]),
+        JournalId([2; 16]),
+        [3; 32],
+        840u32,
+        100u16,
+        Direction::Debit,
+    );
+    let payload = account.signing_payload();
+    assert_eq!(
+        payload,
+        [ACCOUNT_DOMAIN, &codec::to_bytes(&account)].concat()
+    );
+    // tag, two ids, owner, ledger, code, flags, normal side, three
+    // balance pairs, timestamp, user data.
+    let expected = ACCOUNT_DOMAIN.len() + 16 * 2 + 32 + 4 + 2 + 2 + 1 + 3 * 16 + 8 + 32;
+    assert_eq!(payload.len(), expected);
+}
