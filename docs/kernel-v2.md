@@ -527,6 +527,12 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   Which cuts spaces settle at (for instance, holding new sends near a
   boundary until the peer acknowledges every payment of the window) is
   VOS's protocol.
+- **Pseudo-accounts stay cumulative.** A space books what the JAM
+  agent moved in accounts of its own (its reserve, a receivable from
+  the agent), never back into its pseudo-accounts: an entry that
+  cleared `outgoing_to(B)` would count in the next window as a payment
+  from B, and both statements would net it, so the agent would move it
+  back. Only payments move pseudo-accounts.
 - **`SettlementClaim` is gone in its favour:** a claim was a clerk's
   signature over a number it chose (F5), with no sequence (F10). What a
   space proves now is its window's net, bound to its anchors, in the

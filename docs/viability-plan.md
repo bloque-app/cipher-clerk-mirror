@@ -265,6 +265,9 @@ flagged accounts that both receive and make reservations.
     **Open:** the nets cancel only at a consistent cut; a payment in
     flight at a boundary makes the window fail to reconcile until a
     later anchor covers its credit. The cut rule is VOS's protocol.
+    And pseudo-accounts stay cumulative: a space books what the JAM
+    agent moved in other accounts, since an entry clearing a
+    pseudo-account would count as a payment in the next window.
   - This resolves F4, F5, F6, F10 and F11. Pseudo-accounts are credited
     by the agent on an authenticated message, never by an operator
     signature (F9).
