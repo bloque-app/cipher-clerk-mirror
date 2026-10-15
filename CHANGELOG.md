@@ -7,6 +7,21 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
+## Unreleased
+
+### Known issue — F25 (kernel authority)
+
+The kernel requires a signature from each **debited** account only. A
+credit to a debit-normal account (an asset, such as a bank's cash
+account) lowers its balance, yet needs no signature from its owner: a
+user can debit their own wallet and credit the bank's cash account,
+recording a withdrawal the bank never agreed to. Fixing it in 0.1
+would change which accounts sign a transfer, so 0.1 keeps it. Until
+v2's rule (every entry needs its owner, except a credit to a
+credit-normal account), the host must not apply a transfer that
+credits a debit-normal account without that account's owner's
+approval, and must not give users debit-normal accounts.
+
 ## v0.1.1
 
 ### Soundness fixes — the design and implementation review of 2026-10-15

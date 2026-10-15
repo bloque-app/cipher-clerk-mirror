@@ -17,7 +17,10 @@ The design and implementation review of 2026-10-15 found critical
 flaws in the privacy stack and one in the kernel (F2, fixed in
 v0.1.1); the self-audit's "no fundamental soundness flaws" is
 withdrawn (see [docs/self-audit.md](docs/self-audit.md)). F26, a
-pending post overdrawing a flagged account, is fixed in v0.1.2.
+pending post overdrawing a flagged account, is fixed in v0.1.2. F25
+is open in 0.1: a credit to a debit-normal account needs no signature
+from its owner, so a host must approve such credits itself and must
+not give users debit-normal accounts (see the CHANGELOG's v0.1.2).
 Build on the transparent kernel only. These modules must not hold
 real value:
 
