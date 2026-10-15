@@ -464,6 +464,59 @@ pub fn receive(here, payment, incoming, recipient, id) -> Result<Transfer, Payme
 - **B trusts A until the window settles:** the windows over both
   spaces' pseudo-accounts net the sum (`settlement`).
 
+## Settlement windows (D5)
+
+Feature `settlement`; pure functions over rows.
+
+```rust
+pub struct Anchor { pub window: u64, pub root: [u8; 32] }  // a point of a space's root chain
+pub struct NetFlow {                        // version 1, tag cipher-clerk/net-flow
+    pub from_space: SpaceId, pub to_space: SpaceId, pub currency: u32,
+    pub anchor_i: Anchor, pub anchor_j: Anchor,
+    pub net: i128,                          // positive: from_space owes to_space
+}
+pub fn window(space: SpaceId, anchor_i: Anchor, rows_at_i: &[Account<Value>],
+              anchor_j: Anchor, rows_at_j: &[Account<Value>]) -> Result<NetFlow, WindowError>;
+pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
+```
+
+- **The statement:** what `space` owes its peer over the window is how
+  much more `outgoing_to(peer)` grew than `incoming_from(peer)` on the
+  Settled layer, between the rows read at `anchor_i` and at `anchor_j`.
+- **No free inputs.** `space` and the two anchors are what the host
+  binds: the space whose state it read and the anchors it read the
+  rows against. Everything else comes from the rows: `to_space` from
+  their `user_data`, `currency` from their `ledger`, the direction of
+  each from its `code`.
+- **Rows that disagree are refused:** not a pseudo-account, or a decoy
+  whose id does not derive from what it claims (`NotAPseudoAccount`);
+  not one outgoing and one incoming row at each anchor
+  (`RowsIncomplete`); another peer or currency, or an account whose
+  journal or owner changed between the anchors (`RowsDisagree`); a row
+  at `anchor_j` older than at `anchor_i` (`RowsOutOfOrder`); a peer
+  that is the space itself (`SameSpace`); and anchors whose windows do
+  not increase (`AnchorsOutOfOrder`).
+- **An anchor names its window,** so two spaces' statements, each over
+  its own root chain, can be paired. Its root is what the JAM agent
+  checks against the space's anchor sequence.
+- **`reconcile` is the JAM agent's bilateral check:** each statement's
+  destination is the other's source, the currency agrees, both cover
+  the same windows, and the nets cancel (`checked_add` to zero). The
+  agent then moves the net between the spaces' aggregates, and must
+  refuse one that would take an aggregate below zero, the backstop of
+  the tier-1 trust boundary.
+- **The nets cancel only at a consistent cut.** A payment A sent before
+  its `anchor_j` that B credited after its own leaves the two statements
+  apart by its amount, and `reconcile` refuses them; the window from
+  the same start to a later anchor, once B has credited it, reconciles.
+  Which cuts spaces settle at (for instance, holding new sends near a
+  boundary until the peer acknowledges every payment of the window) is
+  VOS's protocol.
+- **`SettlementClaim` is gone in its favour:** a claim was a clerk's
+  signature over a number it chose (F5), with no sequence (F10). What a
+  space proves now is its window's net, bound to its anchors, in the
+  proof VOS's attestable method makes.
+
 ## Its tests
 
 `tests/kernel/` states every rule above once, as functions generic over
@@ -474,4 +527,5 @@ a transfer reads and writes on a key-value store holding `Codec` rows,
 one authority form, one value width, and a witness that is not `()`
 meeting the nets an event reduced. `tests/encodings.rs` pins the
 encodings; `tests/payments.rs` runs payments between two spaces' stores
-and pins the message and its ids.
+and pins the message and its ids; `tests/settlement.rs` computes and
+reconciles their windows and pins the `NetFlow`.

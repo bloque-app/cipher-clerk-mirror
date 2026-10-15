@@ -10,103 +10,11 @@ use proptest::prelude::*;
 
 use cipher_clerk::codec::{self, Record, Tagged};
 use cipher_clerk::conventions::{INCOMING, OUTGOING, client_external_id};
-use cipher_clerk::helpers::MemLedger;
 use cipher_clerk::payment::{self, PaymentError};
 use cipher_clerk::prelude::*;
-use cipher_clerk::{apply_account_creations, apply_batch};
 
-const SPACE_A: SpaceId = [0xA0; 32];
-const SPACE_B: SpaceId = [0xB0; 32];
-const SPACE_C: SpaceId = [0xC0; 32];
-const REGISTRAR: Owner = [0xEE; 32];
-const OPERATOR: Owner = [0x0E; 32];
-const ALICE: Owner = [0xA1; 32];
-const BOB: Owner = [0xB1; 32];
-const USD: u32 = 840;
-const EUR: u32 = 978;
-
-/// One space's ledger: a journal, the operator's reserve, a user's
-/// wallet and its pseudo-accounts with each peer.
-struct Space {
-    id: SpaceId,
-    ledger: MemLedger,
-    journal: JournalId,
-    ids: u8,
-    clock: u64,
-}
-
-impl Space {
-    fn new(id: SpaceId) -> Self {
-        let mut ledger = MemLedger::new();
-        let journal = JournalId([id[0]; 16]);
-        ledger.put_journal(Journal::new(journal, REGISTRAR, 1));
-        Self {
-            id,
-            ledger,
-            journal,
-            ids: 0,
-            clock: 1_000,
-        }
-    }
-
-    fn tick(&mut self) -> u64 {
-        self.clock += 1_000;
-        self.clock
-    }
-
-    fn fresh<T: From<[u8; 16]>>(&mut self) -> T {
-        self.ids += 1;
-        let mut id = [self.id[0]; 16];
-        id[15] = self.ids;
-        T::from(id)
-    }
-
-    fn create(&mut self, account: Account<Value>) -> Account<Value> {
-        let ts = self.tick();
-        let results = apply_account_creations(
-            &mut self.ledger,
-            &[Authorized::new(account.clone(), Authority::of([REGISTRAR]))],
-            ts,
-        );
-        assert_eq!(results[0].status, EventStatus::Created);
-        self.account(account.id)
-    }
-
-    fn open(&mut self, owner: Owner, normal: Direction, currency: u32) -> Account<Value> {
-        let account = Account::new(self.fresh(), self.journal, owner, currency, 1u16, normal);
-        self.create(account)
-    }
-
-    /// The pseudo-accounts with `peer` in `currency`: what this space
-    /// owes it, and what it owes this space.
-    fn peer_with(&mut self, peer: SpaceId, currency: u32) -> (Account<Value>, Account<Value>) {
-        let outgoing = PseudoAccount::outgoing_to(peer, currency).open(self.journal, OPERATOR);
-        let incoming = PseudoAccount::incoming_from(peer, currency).open(self.journal, OPERATOR);
-        (self.create(outgoing), self.create(incoming))
-    }
-
-    fn account(&self, id: AccountId) -> Account<Value> {
-        self.ledger.accounts[&id.0].clone()
-    }
-
-    fn apply(&mut self, transfer: Transfer<Value>, owners: &[Owner]) -> EventStatus {
-        let ts = self.tick();
-        let event = Authorized::new(transfer, Authority::of(owners.iter().copied()));
-        apply_batch(&mut self.ledger, &[event], ts)[0].status
-    }
-
-    /// A wallet for `owner` holding `amount`, issued from the reserve.
-    fn funded(&mut self, owner: Owner, currency: u32, amount: u64) -> Account<Value> {
-        let reserve = self.open(OPERATOR, Direction::Debit, currency);
-        let wallet = self.open(owner, Direction::Credit, currency);
-        let issue = TransferBuilder::new(self.fresh(), self.journal)
-            .debit(&reserve, Layer::Settled, Value(amount))
-            .credit(&wallet, Layer::Settled, Value(amount))
-            .build();
-        assert_eq!(self.apply(issue, &[OPERATOR]), EventStatus::Created);
-        self.account(wallet.id)
-    }
-}
+mod spaces;
+use spaces::*;
 
 /// Space A with Alice holding 1000, space B with Bob's empty wallet,
 /// each peered with the other in USD.

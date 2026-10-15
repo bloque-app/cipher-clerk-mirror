@@ -83,7 +83,8 @@ byte, so every replica that applies a batch reaches the same state.
 | `notes` | Shielded pool, nullifiers | L2 graph privacy (prototype) |
 | `fmd-experimental` | Fuzzy Message Detection | L3 metadata |
 | `stealth-experimental` | Diversifier-based addresses | L3 payee |
-| `settlement` | Bilateral net-flow claims | Inter-clerk settlement (prototype) |
+| `settlement` | `window`, `reconcile` | Settlement statements between spaces |
+| `transport` | rkyv derives on the records | Transports that speak rkyv |
 
 ## Constraints
 

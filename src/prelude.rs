@@ -13,7 +13,7 @@
 //! With roadmap features, the most-used types of each module:
 //! - `viewing-keys`: `SpendKey`, `IncomingViewingKey`, `EncryptedEnvelope`.
 //! - `notes`: `Note`, `Nullifier`, `NotePool`.
-//! - `settlement`: `SettlementClaim`.
+//! - `settlement`: `NetFlow`, `Anchor`.
 
 pub use crate::batch::TransferBatch;
 pub use crate::conventions::{
@@ -45,4 +45,4 @@ pub use crate::viewing_keys::{EncryptedEnvelope, IncomingViewingKey, SpendKey};
 pub use crate::notes::{Note, NotePool, Nullifier};
 
 #[cfg(feature = "settlement")]
-pub use crate::settlement::SettlementClaim;
+pub use crate::settlement::{Anchor, NetFlow};

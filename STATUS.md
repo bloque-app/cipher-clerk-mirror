@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **280 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
+| Tests | **295 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -41,7 +41,6 @@ These modules must not hold real value:
 | `notes` | Owner binding and nullifier uniqueness are interim checks with no spend proof; inside one clerk it hides nothing from the operator, who holds the pool key and sees every seal and open (F18); the pool is a prototype that rebuilds its tree on every insert (F21). |
 | `fmd` | An unaudited port whose need depends on an undecided note-discovery design. |
 | `stealth` | An unaudited port, and a note sent to a stealth address has owner `pk_d`, which no spend key matches, so it cannot be spent (F8). |
-| `settlement` | A claim's net flow is a self-reported number tied to no pseudo-account or state (F5), with no sequence against replay (F10). |
 
 ## Solid — kernel + types
 
@@ -86,6 +85,13 @@ breaking release; v0.1.1's refusals below are soundness fixes.
 - **Payments between spaces** (`payment`) — the `Payment` message and
   both halves' transfers (`send`, `receive`), deduplicated by
   `Payment::external_id` through the external-id set.
+- **Settlement between spaces** (feature: `settlement`) —
+  `settlement::window`, the statement of what a space owes a peer over
+  two anchors, derived from its pseudo-account rows with only the space
+  and the anchors bound by the host, whose public output is a pinned
+  `NetFlow`; `settlement::reconcile`, the JAM agent's bilateral check.
+  The proof that carries a statement, the anchors and the JAM agent's
+  aggregate are VOS's.
 - **State** — `LedgerState` of point reads and writes on single
   keys; the host owns roots, proofs and witnessed reads.
 - **Helpers** (feature: `helpers`) — `MemLedger`, the reference store,
@@ -102,14 +108,13 @@ Workspace member `cipherclerk-cli` (binary `cipherclerk`), CSV-backed
 state under `--path`. Subcommands:
 
 Surface restructured into top-level (everyday transparent) and grouped
-subcommands (advanced privacy / settlement / audit / diagnostics):
+subcommands (advanced privacy / audit / diagnostics):
 
 | Group | Commands |
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
 | Everyday | `deposit`, `transfer`, `pending` / `post` / `void`, `close`, `exchange [--fee]`, `balance`, `history` |
 | `shielded` | `seal`, `open`, `list` (local note pool) |
-| `settle` | `file`, `verify`, `reconcile` |
 | `audit` | `export` (fvk hex) |
 | `fmd` (experimental) | `clue-key`, `detection-key [--address <bech>]` (per-address compact form when set) |
 | `stealth` (experimental) | `address --index <i>` (Bech32m `cclerk1...` output) |
@@ -136,7 +141,6 @@ See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD additio
 | Feature | Capabilities |
 |---|---|
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips, zero keys refused), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto) with caller-supplied associated data and separate key and nonce domains (`…/envelope-key/v3`, `…/envelope-nonce/v3`). Key types zeroize on drop. `FullViewingKey`: `to_bytes` / `from_bytes`. |
-| `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. |
 | `notes` | `Note::commitment` (Pedersen, one blinding canonicality check on host and `pvm-precompile`), `Note::nullifier` (blake2b over the spend key and the commitment, `…/nullifier/v2`); `NotePool` with double-spend detection, append-only distinct commitments (a repeated one is refused), and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces owner binding, nullifier derivation, commitment binding, distinct output `rho`, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
 | `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). CLI: `fmd clue-key`, `fmd detection-key`. **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
 | `stealth-experimental` | Diversifier-based stealth addresses (Penumbra port to Ristretto255): `DiversifierKey`, `Diversifier`, **80-byte `Address(d, pk_d, ck_d)`** matching Penumbra's payment-address shape. `EncryptedNoteEnvelope::seal_note_to_address` uses the diversified basepoint `B_d` for the ephemeral keypair; receiver's `open_note(ivk)` is unchanged because ECDH collapses to `r * pk_d` regardless of basepoint. The bundled `ck_d` is a `CompactClueKey` derived per-address as `[scalar_from_wide(blake2b_512(domain, ivk_bytes, d))] · B`; receiver recovers via `IncomingViewingKey::compact_fmd_secret(d)`. **EXPERIMENTAL — implementation unaudited.** See [`docs/src/reference/stealth.md`](docs/src/reference/stealth.md). |
@@ -157,21 +161,22 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 256 tests total (workspace-wide, `--all-features`). Includes:
-  - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
-    flags, genesis, cross-feature, edge cases, replay,
-    pending-flagged invariants.
-  - `tests/wire_format_determinism.rs` — pinned domain tags + payload
-    layouts for every wire-stable record (Account / Transfer /
-    SettlementClaim / Note commitment / the notes spend statement's
-    public bytes).
-  - `tests/proptest_*` — shadow-ledger agreement, chain rollback,
-    determinism, fuzz inputs, notes seal/open invariants, settlement
-    bilateral reconcile.
-  - `tests/multi_currency_exchange.rs`,
-    `tests/notes_seal_open.rs` (now including multi-output `seal_many`),
-    `tests/convenience_helpers.rs`, `tests/coverage_gaps.rs` —
-    integration-level scenarios.
+- Workspace-wide with `--all-features`; the count is in the table at
+  the top. Includes:
+  - `tests/kernel/` — the kernel's specification, every rule stated
+    once and run per value model, with property tests for zero-sum,
+    negativity under holds, the two-phase lifecycle, voids, chains, the
+    authority rule with account sets, determinism and malformed input.
+  - `tests/encodings.rs` — every record's encoding pinned field by
+    field, other versions refused, every status number pinned.
+  - `tests/payments.rs` and `tests/settlement.rs` — payments and window
+    statements between two spaces' stores, with the message, its ids
+    and the `NetFlow` pinned.
+  - `tests/signatures.rs` — the `signatures` helper and its payloads.
+  - `tests/notes_seal_open.rs`, `tests/proptest_notes.rs`,
+    `tests/wire_format_determinism.rs` — the note pool.
+  - `tests/wire_format.rs`, `tests/proptest_fuzz_inputs.rs` — rkyv
+    round-trips and fuzzing, with `transport`.
 - Benchmarks: `benches/kernel.rs` (`required-features = ["helpers"]`)
   and `benches/fmd.rs` (`required-features = ["fmd-experimental"]`).
   The FMD bench is also a CT sanity check — at fixed precision the

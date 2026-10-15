@@ -8,7 +8,10 @@ Privacy-preserving flows mapped to the layer chapters:
 | L3 metadata | `fmd clue-key` / `fmd detection-key` |
 | L3 payee | `stealth address` |
 | Audit | `audit export` |
-| Settlement | `settle file` / `settle verify` / `settle reconcile` |
+
+Settlement between spaces is the library's `settlement::window` and
+`settlement::reconcile`, over the pseudo-accounts payments move
+through; the CLI has no command for it yet.
 
 ## Local note pool (L2)
 
@@ -58,21 +61,4 @@ cannot sign):
 
 ```sh
 cipherclerk -p clerkB audit export bob
-```
-
-## Settlement
-
-Bilateral net-flow reconciliation between two clerks:
-
-```sh
-cipherclerk -p clerkA settle file --peer <clerkB-pubkey> \
-    --window-start 1700000000 --window-end 1800000000 \
-    --out claim_a.bin
-
-cipherclerk -p clerkB settle file --peer <clerkA-pubkey> \
-    --window-start 1700000000 --window-end 1800000000 \
-    --out claim_b.bin
-
-# Verify two claims pair correctly:
-cipherclerk settle reconcile claim_a.bin claim_b.bin
 ```

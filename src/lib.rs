@@ -37,7 +37,8 @@
 //! - `signing`: key generation, signing and random ids, for off-VM
 //!   tooling. Pulls in `rand`.
 //! - `helpers`: `helpers::MemLedger`, the in-memory reference store.
-//! - `settlement`: bilateral net-flow claims. Not for value.
+//! - `settlement`: the window statement over a space's pseudo-accounts
+//!   and the bilateral check of two spaces' statements.
 //! - `viewing-keys`, `notes`, `fmd-experimental`,
 //!   `stealth-experimental`: the private tier, with viewing keys, the
 //!   note pool, fuzzy message detection and stealth addresses. Not for

@@ -56,9 +56,9 @@ cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(deposit, Authority::of(
 
 A `cipherclerk` binary lives in `cli/` with the full library surface
 behind a CSV-backed state file. Top-level commands cover everyday
-transparent operations; advanced privacy / settlement / audit /
-diagnostics are grouped under named subcommand verbs (`shielded`,
-`settle`, `audit`, `fmd`, `stealth`, `inspect`).
+transparent operations; advanced privacy / audit / diagnostics are
+grouped under named subcommand verbs (`shielded`, `audit`, `fmd`,
+`stealth`, `inspect`).
 
 ```sh
 cargo run -p cipherclerk-cli -- -p ./mystate init

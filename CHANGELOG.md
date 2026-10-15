@@ -80,10 +80,6 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   `RangeCheckFailed`, `BlindingMismatch`, `DuplicateEntryId`,
   `EntryTransferIdMismatch` and `InvalidAuthKey` go, their numbers
   reserved.
-- **`settlement`:** a claim's net flow is a plain `i128`, signed under
-  `cipher-clerk/settlement/v2`; reconciliation checks the two flows
-  sum to zero, and `reconcile_multi_peer` totals plain amounts per
-  currency (`sum_commits` goes).
 - **`notes`:** `seal`, `seal_many` and `open` run their transparent
   legs as kernel transfers under a caller-supplied `Authority`, on any
   `LedgerState<Value = Value>`, and report a refusal as
@@ -103,6 +99,15 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   recipient), refusing a payment for another space. Both carry
   `Payment::external_id`, a hash of the spaces and the sequence, so the
   external-id set credits each sequence once. `ids::SpaceId`.
+- **Settlement windows (D5):** `settlement::window(space, anchor_i,
+  rows_at_i, anchor_j, rows_at_j)` derives what a space owes a peer
+  over two anchors from its two pseudo-account rows at each, taking
+  only the space and the anchors from the host and refusing rows that
+  disagree; its public output is `NetFlow { from_space, to_space,
+  currency, anchor_i, anchor_j, net: i128 }`, version 1, tagged
+  `cipher-clerk/net-flow`. `Anchor { window, root }`.
+  `settlement::reconcile(a, b)` pairs two spaces' statements: the
+  spaces pair, the currency and windows agree, the nets cancel.
 - **`conventions::PseudoAccount`:** the pseudo-accounts `outgoing_to`
   and `incoming_from` a peer in a currency (codes `OUTGOING` = 500 and
   `INCOMING` = 501, the peer in `user_data`, the id derived from the
@@ -144,6 +149,13 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   claims are a credential format that belongs to VOS's attestation
   primitive; D6 brings back plain predicates over account rows. The
   CLI loses `prove` and `verify`.
+- **`SettlementClaim`**, with its signing payload
+  (`cipher-clerk/settlement/v2`), `SettlementError`,
+  `reconcile_multi_peer` and `AggregatedNetFlow`, in favour of the
+  window statement: a claim was a number its clerk chose (F5), with no
+  sequence (F10). `settlement` leaves the not-for-value list. The CLI
+  loses `settle file`, `settle verify` and `settle reconcile`, which
+  D8 replaces with a settled window.
 - **`settlement::proof`.** It only opened the claim's own commitment
   (F5). `SettlementClaim` keeps its signing payload, now written in
   place, byte for byte as before.

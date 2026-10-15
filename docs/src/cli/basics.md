@@ -3,8 +3,8 @@
 The `cipherclerk` binary drives the full library surface from the
 shell, backed by a state directory at `--path`. Everyday transparent
 operations live at the top level; advanced privacy and diagnostic
-flows are grouped under verb subcommands (`shielded`, `settle`,
-`audit`, `fmd`, `stealth`, `inspect`). The CLI holds every account's
+flows are grouped under verb subcommands (`shielded`, `audit`,
+`fmd`, `stealth`, `inspect`). The CLI holds every account's
 key, so it acts as their host: each command runs under exactly the
 authority of the owners the kernel's rule asks for. A showcase that
 grants every needed owner never meets `Unauthorized`; the rule itself
@@ -80,5 +80,5 @@ Each line is parsed as a regular subcommand. `:save` writes to
 disk, `:quit` exits with auto-save, `:exit` exits without saving,
 `:help` lists builtins.
 
-→ Privacy commands (shielded, FMD, stealth, audit, settlement) are
-in [Privacy commands](privacy.md).
+→ Privacy commands (shielded, FMD, stealth, audit) are in
+[Privacy commands](privacy.md).

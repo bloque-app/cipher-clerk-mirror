@@ -400,6 +400,8 @@ fn no_domain_tag_is_a_prefix_of_another() {
         cipher_clerk::payment::PAYMENT_EXTERNAL_ID_DOMAIN,
         cipher_clerk::conventions::PSEUDO_ACCOUNT_ID_DOMAIN,
         cipher_clerk::conventions::CLIENT_EXTERNAL_ID_DOMAIN,
+        #[cfg(feature = "settlement")]
+        <cipher_clerk::settlement::NetFlow as Tagged>::DOMAIN,
     ];
     for (i, a) in tags.iter().enumerate() {
         for (j, b) in tags.iter().enumerate() {

@@ -38,8 +38,8 @@ helpers = ["signing"]
 # Per-account viewing keys (cross-cutting; needed at L1+). Pulls
 # in chacha20poly1305 for the envelope AEAD.
 viewing-keys = ["dep:chacha20poly1305"]
-# Settlement aggregation: per-peer net-flow claims signed by the
-# claiming clerk.
+# Settlement between spaces: the window statement over a space's
+# pseudo-accounts, and the bilateral check of two spaces' statements.
 settlement = []
 # L2 — parallel notes-and-nullifiers pool for graph privacy.
 notes = ["viewing-keys"]

@@ -255,6 +255,16 @@ flagged accounts that both receive and make reservations.
   - **`settlement::reconcile(a, b)`** is the JAM agent's bilateral
     check: the pair's nets cancel per currency, and the spaces and
     anchors pair.
+  - **Done** (`docs/kernel-v2.md`, "Settlement windows"): `window`
+    takes the space and the two anchors from the host and everything
+    else from the rows, refusing rows that disagree or decoys; an
+    `Anchor` names its window, so `reconcile` checks both statements
+    cover the same windows; `NetFlow` is version 1, tagged and pinned.
+    `SettlementClaim` and `reconcile_multi_peer` are removed in its
+    favour, with the CLI's `settle` commands, which D8 replaces.
+    **Open:** the nets cancel only at a consistent cut; a payment in
+    flight at a boundary makes the window fail to reconcile until a
+    later anchor covers its credit. The cut rule is VOS's protocol.
   - This resolves F4, F5, F6, F10 and F11. Pseudo-accounts are credited
     by the agent on an authenticated message, never by an operator
     signature (F9).

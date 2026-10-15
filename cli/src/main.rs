@@ -209,7 +209,7 @@ struct Cli {
 /// Top-level commands. The flat surface (init, deposit, transfer, etc.)
 /// covers everyday transparent operations; advanced privacy and
 /// diagnostic surfaces are grouped into subcommands (`shielded`,
-/// `settle`, `audit`, `fmd`, `stealth`, `inspect`).
+/// `audit`, `fmd`, `stealth`, `inspect`).
 #[derive(Subcommand)]
 enum Cmd {
     /// Bootstrap a fresh journal in the ledger directory.
@@ -221,8 +221,7 @@ enum Cmd {
     /// Account management — create, share IVK pubkey.
     #[command(subcommand)]
     Account(AccountCmd),
-    /// Print the local clerk's signing pubkey. Hand to peer clerks so
-    /// they can verify the settlement claims we emit.
+    /// Print the journal registrar's public key.
     ClerkPubkey,
 
     // ---------- everyday transparent flows ----------
@@ -292,9 +291,6 @@ enum Cmd {
     /// Local note-pool ops (L2).
     #[command(subcommand)]
     Shielded(ShieldedCmd),
-    /// Bilateral settlement claims and reconciliation.
-    #[command(subcommand)]
-    Settle(SettleCmd),
     /// Audit-grade key handoff.
     #[command(subcommand)]
     Audit(AuditCmd),
@@ -356,31 +352,6 @@ enum ShieldedCmd {
     Open { commit_prefix: String, dest: String },
     /// List unspent and spent notes in the local pool.
     List,
-}
-
-/// Bilateral settlement claims between two clerks.
-#[derive(Subcommand)]
-enum SettleCmd {
-    /// Produce a signed settlement claim for net flow vs a peer
-    /// clerk in one currency.
-    File {
-        #[arg(long)]
-        peer: String,
-        #[arg(long, default_value = "USD", value_parser = parse_currency)]
-        currency: u32,
-        #[arg(long, default_value_t = 0)]
-        window_start: u64,
-        #[arg(long, default_value_t = u64::MAX)]
-        window_end: u64,
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// Verify a settlement claim file: signature + claim metadata.
-    Verify { path: PathBuf },
-    /// Reconcile two bilateral claims (e.g. mine vs the peer's).
-    /// Checks both signatures, peer↔claimant pairing, currency, and
-    /// window equivalence.
-    Reconcile { a: PathBuf, b: PathBuf },
 }
 
 /// Audit-grade key handoff.
@@ -540,18 +511,6 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         }
         Cmd::Shielded(ShieldedCmd::List) => notes_list(state)?,
 
-        Cmd::Settle(SettleCmd::File {
-            peer,
-            currency,
-            window_start,
-            window_end,
-            out,
-        }) => {
-            settle(state, &peer, currency, window_start, window_end, &out)?;
-        }
-        Cmd::Settle(SettleCmd::Verify { path }) => settle_verify(&path)?,
-        Cmd::Settle(SettleCmd::Reconcile { a, b }) => settle_reconcile(&a, &b)?,
-
         Cmd::Audit(AuditCmd::Export { name }) => account_audit_export(state, &name)?,
 
         Cmd::Fmd(FmdCmd::ClueKey { name, out }) => account_fmd_clue_key(state, &name, &out)?,
@@ -695,7 +654,6 @@ fn command_mutates_state(cmd: &Cmd) -> bool {
             | Cmd::ClerkPubkey
             | Cmd::Balance { .. }
             | Cmd::History { .. }
-            | Cmd::Settle(_)
             | Cmd::Audit(_)
             | Cmd::Fmd(_)
             | Cmd::Stealth(_)
@@ -892,25 +850,6 @@ fn deposit(state: &mut State, account: &str, amount: u64) -> Result<()> {
     Ok(())
 }
 
-/// Reserved name prefix for cross-clerk pseudo-accounts.
-const OUTGOING_PREFIX: &str = "outgoing-to-";
-const INCOMING_PREFIX: &str = "incoming-from-";
-
-/// Pseudo-account name for the local "outgoing to peer clerk" account.
-/// The peer clerk's pubkey is keyed by its first 12 hex chars to keep
-/// names readable.
-fn outgoing_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
-    let prefix = &hex::encode(peer_clerk_pub.0)[..12];
-    let cur_label = currency_display(currency);
-    format!("{OUTGOING_PREFIX}{prefix}-{cur_label}")
-}
-
-fn incoming_account_name(peer_clerk_pub: &AuthKey, currency: u32) -> String {
-    let prefix = &hex::encode(peer_clerk_pub.0)[..12];
-    let cur_label = currency_display(currency);
-    format!("{INCOMING_PREFIX}{prefix}-{cur_label}")
-}
-
 fn clerk_pubkey(state: &State) -> Result<()> {
     let registrar = state
         .registrar_secret
@@ -1036,101 +975,6 @@ fn account_stealth_address(state: &State, name: &str, index: u32) -> Result<()> 
     println!(
         "{}\n  account: {name}\n  index:   {index}\n  (EXPERIMENTAL — scheme unaudited)",
         addr.to_bech32()
-    );
-    Ok(())
-}
-
-fn parse_pubkey(label: &str, hex_str: &str) -> Result<AuthKey> {
-    let v = hex::decode(hex_str.trim()).context(format!("hex decode {label}"))?;
-    if v.len() != 32 {
-        bail!("{label}: expected 32-byte hex, got {} bytes", v.len());
-    }
-    let mut buf = [0u8; 32];
-    buf.copy_from_slice(&v);
-    Ok(AuthKey(buf))
-}
-
-fn settle(
-    state: &State,
-    peer_hex: &str,
-    currency: u32,
-    window_start: u64,
-    window_end: u64,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    use cipher_clerk::settlement::SettlementClaim;
-    let claimant_secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("ledger not initialized"))?;
-    let claimant_pub = claimant_secret.public_key();
-    let peer = parse_pubkey("peer", peer_hex)?;
-
-    // The local outgoing-to-peer (what we owe) and incoming-from-peer
-    // (what we are owed) accounts for this currency, if they exist.
-    // Either may be absent (one-way flow).
-    let settled = |name: String| {
-        state
-            .names
-            .get(&name)
-            .and_then(|id| state.ledger.accounts.get(&id.0))
-            .map_or(0, |a| a.net(Layer::Settled))
-    };
-    let net_flow = settled(outgoing_account_name(&peer, currency))
-        - settled(incoming_account_name(&peer, currency));
-
-    let claim = SettlementClaim::sign(
-        claimant_pub,
-        peer,
-        currency,
-        window_start,
-        window_end,
-        net_flow,
-        claimant_secret,
-    );
-    std::fs::write(out_path, claim.to_bytes()).context(format!("write {}", out_path.display()))?;
-    let cur_label = currency_display(currency);
-    println!(
-        "settlement claim → {}\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{window_start}, {window_end}]",
-        out_path.display(),
-        hex::encode(claimant_pub.0),
-        hex::encode(peer.0),
-    );
-    Ok(())
-}
-
-fn settle_verify(path: &std::path::Path) -> Result<()> {
-    use cipher_clerk::settlement::SettlementClaim;
-    let bytes = std::fs::read(path).context(format!("read {}", path.display()))?;
-    let claim =
-        SettlementClaim::from_bytes(&bytes).ok_or_else(|| anyhow!("malformed settlement claim"))?;
-    claim
-        .verify_signature()
-        .map_err(|e| anyhow!("settlement signature failed: {e:?}"))?;
-    let cur_label = currency_display(claim.currency);
-    println!(
-        "verified settlement claim:\n  claimant: {}\n  peer:     {}\n  currency: {cur_label}\n  window:   [{}, {}]",
-        hex::encode(claim.claimant_clerk.0),
-        hex::encode(claim.peer_clerk.0),
-        claim.window_start,
-        claim.window_end,
-    );
-    Ok(())
-}
-
-fn settle_reconcile(a_path: &std::path::Path, b_path: &std::path::Path) -> Result<()> {
-    use cipher_clerk::settlement::{SettlementClaim, reconcile};
-    let a_bytes = std::fs::read(a_path).context(format!("read {}", a_path.display()))?;
-    let b_bytes = std::fs::read(b_path).context(format!("read {}", b_path.display()))?;
-    let a = SettlementClaim::from_bytes(&a_bytes).ok_or_else(|| anyhow!("malformed claim A"))?;
-    let b = SettlementClaim::from_bytes(&b_bytes).ok_or_else(|| anyhow!("malformed claim B"))?;
-    reconcile(&a, &b).map_err(|e| anyhow!("reconcile failed: {e:?}"))?;
-    println!(
-        "reconciled bilateral claims:\n  A claimant: {}  owes peer {}\n  B claimant: {}  owes peer {}\n  (the two net flows cancel)",
-        hex::encode(a.claimant_clerk.0),
-        a.net_flow,
-        hex::encode(b.claimant_clerk.0),
-        b.net_flow,
     );
     Ok(())
 }
