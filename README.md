@@ -17,7 +17,7 @@ postponed (`docs/confidential-value.md`).
 
 ## Status
 
-- 300 tests passing across the workspace (`--all-features`).
+- 306 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
 - All crypto schemes are ports of published constructions; `*-experimental`

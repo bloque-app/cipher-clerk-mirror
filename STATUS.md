@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **300 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
+| Tests | **306 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
