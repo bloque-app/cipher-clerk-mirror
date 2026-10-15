@@ -17,17 +17,10 @@
 //! Negative-path tests show the verifier rejecting tampered envelopes
 //! and wrong-mode envelopes.
 
-#![cfg(all(
-    feature = "signing",
-    feature = "settlement",
-    feature = "notes",
-    feature = "disclosure"
-))]
+#![cfg(all(feature = "signing", feature = "settlement", feature = "notes"))]
 
 use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair};
-use cipher_clerk::ids::{AccountId, TransferId};
 use cipher_clerk::proof::{Mode, ProofError, signature};
-use cipher_clerk::types::Layer;
 
 #[test]
 fn settlement_proof_signature_round_trip() {
@@ -121,48 +114,6 @@ fn notes_proof_signature_round_trip() {
     let issuer = Keypair::generate();
     let proof = signature::sign(&public_bytes, &issuer.secret);
     signature::verify(&public_bytes, &issuer.public, &proof).expect("honest proof verifies");
-}
-
-#[test]
-fn disclosure_balance_at_least_round_trip() {
-    use cipher_clerk::disclosure::proof as dp;
-
-    let clerk = Keypair::generate();
-    let public = dp::balance_at_least::Public {
-        account: AccountId([4u8; 16]),
-        layer: Layer::Settled,
-        threshold: 100,
-        state_root: [9u8; 32],
-    };
-    let secret = dp::balance_at_least::Secret {
-        actual_balance: 250,
-    };
-    dp::balance_at_least::check(&public, &secret);
-    let public_bytes = dp::balance_at_least::public_bytes(&public);
-    let proof = signature::sign(&public_bytes, &clerk.secret);
-    signature::verify(&public_bytes, &clerk.public, &proof).expect("honest proof verifies");
-}
-
-#[test]
-fn disclosure_transfer_amount_equals_round_trip() {
-    use cipher_clerk::disclosure::proof as dp;
-
-    let clerk = Keypair::generate();
-    let value: u64 = 1234;
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    let amount_commit = Amount::commit(value, &blinding);
-
-    let public = dp::transfer_amount_equals::Public {
-        transfer_id: TransferId([5u8; 16]),
-        value,
-        amount_commit,
-        state_root: [9u8; 32],
-    };
-    let secret = dp::transfer_amount_equals::Secret { blinding };
-    dp::transfer_amount_equals::check(&public, &secret);
-    let public_bytes = dp::transfer_amount_equals::public_bytes(&public);
-    let proof = signature::sign(&public_bytes, &clerk.secret);
-    signature::verify(&public_bytes, &clerk.public, &proof).expect("honest proof verifies");
 }
 
 #[test]

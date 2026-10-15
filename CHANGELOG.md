@@ -23,6 +23,11 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   the `audit_handoff` and `cross_clerk_payment` examples and the
   v0.1 VOS integration and privacy-flow pages go with them.
   `settlement` no longer depends on it.
+- **`disclosure`** (feature removed). Its statements compared values
+  the prover supplied and read no ledger state (F5), and its signed
+  claims are a credential format that belongs to VOS's attestation
+  primitive; D6 brings back plain predicates over account rows. The
+  CLI loses `prove` and `verify`.
 
 ## v0.1.1
 

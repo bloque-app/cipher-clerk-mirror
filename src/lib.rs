@@ -28,9 +28,8 @@
 //!   [`helpers::MemOracle`]. Tests and showcase only — production
 //!   deployments implement [`LedgerState`] / [`Oracle`] against their
 //!   own storage.
-//! - `disclosure`, `settlement` — selective-disclosure proofs and
-//!   bilateral net-flow reconciliation; orthogonal to the L1–L3
-//!   ladder.
+//! - `settlement` — bilateral net-flow reconciliation; orthogonal to
+//!   the L1–L3 ladder.
 //!
 //! ## Design constraints
 //!
@@ -112,9 +111,6 @@ mod kernel_v2;
 // Visible only with the matching feature so default builds stay clean.
 #[cfg(feature = "viewing-keys")]
 pub mod viewing_keys;
-
-#[cfg(feature = "disclosure")]
-pub mod disclosure;
 
 #[cfg(feature = "settlement")]
 pub mod settlement;

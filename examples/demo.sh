@@ -8,7 +8,6 @@
 #   - pending / post / void (two-phase transfers)
 #   - exchange (4-entry cross-currency, per-(ledger, layer) zero-sum)
 #   - settle file / settle reconcile (bilateral net flow)
-#   - prove balance-at-least + verify (signed disclosure proof)
 #   - shielded seal / shielded open / shielded list (L2 note pool)
 #
 # Run from the repo root; uses /tmp/cipherclerk-demo as scratch.
@@ -74,28 +73,19 @@ $CC -p "$C2" settle file --peer "$CLERK1_PK" -o "$DEMO_DIR/c2-claim.bin"
 $CC -p "$C1" settle reconcile "$DEMO_DIR/c1-claim.bin" "$DEMO_DIR/c2-claim.bin"
 note "sum-of-commits is identity → claims cancel as expected"
 
-bold "10. Disclosure proof: alice's USD balance ≥ 100"
-$CC -p "$C1" prove balance-at-least alice 100 -o "$DEMO_DIR/bal-proof.bin"
-$CC -p "$C2" verify "$DEMO_DIR/bal-proof.bin" --clerk "$CLERK1_PK"
-note "verifier (clerk2) only learns the threshold check passes; not the actual balance"
-
-bold "11. Refuse to over-attest"
-$CC -p "$C1" prove balance-at-least alice 999999 -o "$DEMO_DIR/bad-proof.bin" \
-    || note "proof refused — local balance is below threshold"
-
-bold "12. L2 notes: seal alice's USD into a note for bob"
+bold "10. L2 notes: seal alice's USD into a note for bob"
 note "(both alice and bob are on clerk1 here for simplicity; cross-clerk note flows are a v0.2 piece)"
 $CC -p "$C1" account create internal-bob
 $CC -p "$C1" deposit internal-bob 0 >/dev/null   # ensure account exists
 $CC -p "$C1" shielded seal alice internal-bob 75
 $CC -p "$C1" shielded list
 
-bold "13. Open the note → internal-bob"
+bold "11. Open the note → internal-bob"
 COMMIT_PREFIX=$($CC -p "$C1" shielded list | awk 'NR==2 {print $1}')
 note "opening note prefix: $COMMIT_PREFIX"
 $CC -p "$C1" shielded open "$COMMIT_PREFIX" internal-bob
 
-bold "14. Final state"
+bold "12. Final state"
 echo "--- clerk1 ---"
 $CC -p "$C1" inspect accounts
 echo "--- clerk2 ---"

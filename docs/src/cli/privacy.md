@@ -8,7 +8,6 @@ Privacy-preserving flows mapped to the layer chapters:
 | L3 metadata | `fmd clue-key` / `fmd detection-key` |
 | L3 payee | `stealth address` |
 | Audit | `audit export` |
-| Disclosure | `prove ...`, `verify` |
 | Settlement | `settle file` / `settle verify` / `settle reconcile` |
 
 ## Local note pool (L2)
@@ -51,25 +50,6 @@ cipherclerk -p clerkB fmd detection-key bob --precision 8 --out dk.bin
 ```
 
 This uses the standard form (capability-separable per precision).
-
-## Disclosure proofs
-
-Selective disclosure: prove a specific claim about a transfer or
-balance without revealing the rest of the ledger.
-
-```sh
-# alice's USD balance is at least 1000:
-cipherclerk -p clerkA prove balance-at-least alice 1000 USD --out proof.bin
-
-# transfer X transferred exactly Y:
-cipherclerk -p clerkA prove transfer-amount-equals <id> 250 --out proof.bin
-
-# the aggregate of transfers matching a filter is in this window:
-cipherclerk -p clerkA prove aggregate-in-window ... --out proof.bin
-
-# Verifier:
-cipherclerk verify proof.bin
-```
 
 ## Audit
 

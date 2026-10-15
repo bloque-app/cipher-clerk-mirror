@@ -31,7 +31,6 @@ Quick map for contributors. For detailed API docs, run
 |---|---|---|
 | `viewing-keys` | `viewing_keys` | L1 — key hierarchy + ECDH-sealed envelopes |
 | `notes` | `notes` | L2 graph privacy |
-| `disclosure` | `disclosure` | Selective-disclosure proofs |
 | `settlement` | `settlement` | Bilateral net-flow reconciliation |
 | `fmd-experimental` | `fmd` | L3 metadata privacy |
 | `stealth-experimental` | `stealth` | L3 payee privacy |
@@ -42,8 +41,6 @@ Every privacy module ships a `proof` submodule with the
 `Public` / `Secret` / `check` / `public_bytes` shape:
 
 - `notes::proof`
-- `disclosure::proof::balance_at_least`, `::transfer_existed`,
-  `::transfer_amount_equals`, `::aggregate_in_window`
 - `settlement::proof`
 - `kernel::proof`
 

@@ -75,5 +75,5 @@ Each line is parsed as a regular subcommand. `:save` writes to
 disk, `:quit` exits with auto-save, `:exit` exits without saving,
 `:help` lists builtins.
 
-→ Privacy commands (cross-clerk, shielded, FMD, stealth, audit,
-disclosure, settlement) are in [Privacy commands](privacy.md).
+→ Privacy commands (shielded, FMD, stealth, audit, settlement) are
+in [Privacy commands](privacy.md).

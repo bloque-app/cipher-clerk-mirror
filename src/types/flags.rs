@@ -29,11 +29,10 @@ impl Layer {
         self as usize
     }
 
-    /// Lossless u8 form for wire-byte encoding (e.g. inside disclosure
-    /// proof public inputs). Distinct from `as_index() as u8` because
-    /// it explicitly enumerates and won't silently truncate if the
-    /// enum ever grows past 256 variants — a future change to Layer
-    /// would require adding a match arm here.
+    /// Lossless u8 form for wire-byte encoding. Distinct from
+    /// `as_index() as u8` because it explicitly enumerates and won't
+    /// silently truncate if the enum ever grows past 256 variants — a
+    /// future change to Layer would require adding a match arm here.
     pub fn as_byte(self) -> u8 {
         match self {
             Layer::Settled => 0,

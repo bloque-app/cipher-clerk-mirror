@@ -101,7 +101,6 @@ the changes into shared state.
 | `notes` | Shielded pool, nullifiers | L2 graph privacy |
 | `fmd-experimental` | Fuzzy Message Detection | L3 metadata |
 | `stealth-experimental` | Diversifier-based addresses | L3 payee |
-| `disclosure` | Selective-disclosure proofs | Audit / regulator handoff |
 | `settlement` | Bilateral net-flow reconciliation | Inter-clerk settlement |
 
 ## Constraints

@@ -9,15 +9,9 @@
 //! pinned strings below, and document in CHANGELOG. Don't update
 //! the constants without a domain-tag bump.
 
-#![cfg(all(
-    feature = "helpers",
-    feature = "settlement",
-    feature = "disclosure",
-    feature = "notes"
-))]
+#![cfg(all(feature = "helpers", feature = "settlement", feature = "notes"))]
 
 use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Signature};
-use cipher_clerk::disclosure::{prove_balance_at_least, prove_transfer_existed};
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::notes::Note;
 use cipher_clerk::prelude::*;
@@ -25,19 +19,6 @@ use cipher_clerk::settlement::SettlementClaim;
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Layer, Transfer, TransferFlags,
 };
-
-/// A SecretKey constructed from a fixed 32-byte canonical scalar.
-/// Same bytes everywhere → deterministic signatures? No — Schnorr
-/// signing uses an OsRng nonce, so signatures *vary*. Wire-format
-/// pin tests focus on payload bytes, not signature bytes.
-fn fixed_secret() -> SecretKey {
-    let bytes = [
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ];
-    SecretKey::from_bytes(bytes).expect("canonical scalar")
-}
 
 fn fixed_blinding() -> Blinding {
     // Canonical zero scalar — predictable across runs and platforms.
@@ -160,38 +141,6 @@ fn settlement_signing_payload_starts_with_domain_tag() {
     //         w_end(8) || net_flow(32)
     let expected = b"cipher-clerk/settlement/v1".len() + 32 + 32 + 4 + 8 + 8 + 32;
     assert_eq!(payload.len(), expected);
-}
-
-#[test]
-fn disclosure_balance_proof_layout_is_pinned() {
-    let clerk = fixed_secret();
-    let proof = prove_balance_at_least(
-        AccountId([0x11; 16]),
-        Layer::Settled,
-        100,
-        [0x22; 32],
-        &clerk,
-    );
-    assert!(
-        proof
-            .bytes
-            .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1")
-    );
-    let header_len = b"cipher-clerk/disclosure/balance-at-least/v1".len() + 16 + 1 + 8 + 32;
-    assert_eq!(proof.bytes.len(), header_len + 64); // + signature
-}
-
-#[test]
-fn disclosure_transfer_existed_layout_is_pinned() {
-    let clerk = fixed_secret();
-    let proof = prove_transfer_existed(TransferId([0x33; 16]), [0x44; 32], &clerk);
-    assert!(
-        proof
-            .bytes
-            .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1")
-    );
-    let header_len = b"cipher-clerk/disclosure/transfer-existed/v1".len() + 16 + 32;
-    assert_eq!(proof.bytes.len(), header_len + 64);
 }
 
 #[test]
@@ -323,62 +272,6 @@ fn kernel_proof_domain_tag_is_pinned() {
     assert_eq!(
         bytes.len(),
         b"cipher-clerk/kernel-proof/v1".len() + 32 * 4 + 8
-    );
-}
-
-#[test]
-fn disclosure_proof_domain_tags_are_pinned() {
-    use cipher_clerk::disclosure::proof as dp;
-
-    // balance_at_least
-    let p_bal = dp::balance_at_least::Public {
-        account: AccountId([0u8; 16]),
-        layer: Layer::Settled,
-        threshold: 0,
-        state_root: [0u8; 32],
-    };
-    assert!(
-        dp::balance_at_least::public_bytes(&p_bal)
-            .starts_with(b"cipher-clerk/disclosure/balance-at-least/v1")
-    );
-
-    // transfer_existed
-    let p_tx = dp::transfer_existed::Public {
-        transfer_id: TransferId([0u8; 16]),
-        state_root: [0u8; 32],
-    };
-    assert!(
-        dp::transfer_existed::public_bytes(&p_tx)
-            .starts_with(b"cipher-clerk/disclosure/transfer-existed/v1")
-    );
-
-    // transfer_amount_equals
-    let p_amt = dp::transfer_amount_equals::Public {
-        transfer_id: TransferId([0u8; 16]),
-        value: 0,
-        amount_commit: Amount([0u8; 32]),
-        state_root: [0u8; 32],
-    };
-    assert!(
-        dp::transfer_amount_equals::public_bytes(&p_amt)
-            .starts_with(b"cipher-clerk/disclosure/transfer-amount-equals/v2")
-    );
-
-    // aggregate_in_window
-    let p_agg = dp::aggregate_in_window::Public {
-        filter: dp::aggregate_in_window::Filter {
-            journal: None,
-            account: None,
-            direction: None,
-        },
-        t_lo: 0,
-        t_hi: 0,
-        claim: dp::aggregate_in_window::Claim::Equals(Amount([0u8; 32])),
-        state_root: [0u8; 32],
-    };
-    assert!(
-        dp::aggregate_in_window::public_bytes(&p_agg)
-            .starts_with(b"cipher-clerk/disclosure/aggregate/v1")
     );
 }
 

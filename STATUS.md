@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **359 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Tests | **331 passing** (lib + integration + property; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -33,7 +33,6 @@ These modules must not hold real value:
 | `fmd` | An unaudited port whose need depends on an undecided note-discovery design. |
 | `stealth` | An unaudited port, and a note sent to a stealth address has owner `pk_d`, which no spend key matches, so it cannot be spent (F8). |
 | `settlement` | A claim's net flow is a self-reported commitment tied to no pseudo-account or state (F5), with no sequence against replay (F10). |
-| `disclosure` | Each statement compares free secrets and reads no ledger state; `transfer_existed` checks nothing (F5). |
 
 ## Solid — kernel + types
 
@@ -90,7 +89,6 @@ subcommands (advanced privacy / settlement / audit / diagnostics):
 |---|---|
 | Bootstrap | `init`, `account create`, `account ivk-pk`, `clerk-pubkey` |
 | Everyday | `deposit`, `transfer`, `pending` / `post` / `void`, `close`, `exchange [--fee]`, `balance`, `history` |
-| Disclosure | `prove balance-at-least` / `prove transfer-existed` / `prove transfer-amount-equals`, `verify` |
 | `shielded` | `seal`, `open`, `list` (local note pool) |
 | `settle` | `file`, `verify`, `reconcile` |
 | `audit` | `export` (fvk hex) |
@@ -98,10 +96,6 @@ subcommands (advanced privacy / settlement / audit / diagnostics):
 | `stealth` (experimental) | `address --index <i>` (Bech32m `cclerk1...` output) |
 | `inspect` | `state-root`, `accounts` |
 | Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
-
-`cipherclerk verify` routes inner proofs through
-`proof::signature::verify` against the typed public-input bytes —
-external-mode verifiers slot in via a one-line substitution.
 
 End-to-end demo: `bash examples/demo.sh`.
 
@@ -132,8 +126,6 @@ Every privacy module ships a `proof` submodule with the
   derivation, (2) per-output commitment binding, (3) per-asset value
   balance, (4) Merkle membership of each spent note's commitment at
   `public.anchor` via `MerkleInclusionProof`.
-- **`disclosure::proof`** — four sub-modules: `balance_at_least`,
-  `transfer_existed`, `transfer_amount_equals`, `aggregate_in_window`.
 - **`kernel::proof`** — load-bearing state-transition circuit.
   `Secret<S, O>` generic over `S: LedgerState + Clone` and
   `O: Oracle + Clone`; `check` runs `apply_batch_refine`, applies the
@@ -142,16 +134,12 @@ Every privacy module ships a `proof` submodule with the
   state-root half of every other proof anchored at the same
   `(root_before, root_after)` pair.
 
-`disclosure/transfer-amount-equals` is at wire v2, with
-`amount_commit` included in the public bytes.
-
 See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) for the full pattern and
 [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD addition.
 
 | Feature | Capabilities |
 |---|---|
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips, zero keys refused), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto) with caller-supplied associated data and separate key and nonce domains (`…/envelope-key/v3`, `…/envelope-nonce/v3`). Key types zeroize on drop. `FullViewingKey`: `to_bytes` / `from_bytes`. |
-| `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals` (wire v2 with `amount_commit`), `prove_aggregate_in_window` — domain-separated wire bytes, self-describing parse via `kind()`. `disclosure::proof::{balance_at_least, transfer_existed, transfer_amount_equals, aggregate_in_window}` sub-modules ship the trait-light shape; CLI `verify` routes uniformly through `proof::signature::verify`. |
 | `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign bit. |
 | `notes` | `Note::commitment` (Pedersen, one blinding canonicality check on host and `pvm-precompile`), `Note::nullifier` (blake2b over the spend key and the commitment, `…/nullifier/v2`); `NotePool` with double-spend detection, append-only distinct commitments (a repeated one is refused), and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces owner binding, nullifier derivation, commitment binding, distinct output `rho`, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
 | `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). CLI: `fmd clue-key`, `fmd detection-key`. **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
@@ -173,13 +161,13 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 359 tests total (workspace-wide, `--all-features`). Includes:
+- 331 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
   - `tests/wire_format_determinism.rs` — pinned domain tags + payload
     layouts for every wire-stable record (Account / Transfer /
-    SettlementClaim / Disclosure shapes /
+    SettlementClaim /
     Note commitment / kernel proof / per-circuit proof public-bytes /
     `Mode` envelope tag).
   - `tests/proptest_*` — shadow-ledger agreement, chain rollback,

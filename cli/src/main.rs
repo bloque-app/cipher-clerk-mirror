@@ -278,17 +278,6 @@ enum Cmd {
         limit: usize,
     },
 
-    // ---------- selective disclosure ----------
-    /// Selective-disclosure proofs (one subcommand per claim shape).
-    #[command(subcommand)]
-    Prove(ProveCmd),
-    /// Verify a self-describing disclosure proof file.
-    Verify {
-        proof: PathBuf,
-        #[arg(long)]
-        clerk: String,
-    },
-
     // ---------- grouped advanced commands ----------
     /// Local note-pool ops (L2).
     #[command(subcommand)]
@@ -312,40 +301,6 @@ enum Cmd {
     /// Interactive shell. State is held in memory across commands;
     /// mutations are saved on `:save` or `:quit` (auto-saved on EOF).
     Repl,
-}
-
-#[derive(Subcommand)]
-enum ProveCmd {
-    /// "Account `<name>`'s settled-layer balance is ≥ threshold."
-    /// Refuses to sign if the balance is actually below threshold.
-    BalanceAtLeast {
-        /// Local account name.
-        name: String,
-        /// Threshold to claim against.
-        threshold: u64,
-        /// Output path for the proof file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// "Transfer `<id-prefix>` exists at the current state root."
-    TransferExisted {
-        /// Any unique prefix of the transfer id.
-        id_prefix: String,
-        /// Output path for the proof file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
-    /// "Transfer `<id-prefix>`'s underlying value equals N." Refuses
-    /// to sign if the local oracle's recorded opening doesn't match.
-    TransferAmountEquals {
-        /// Any unique prefix of the transfer id.
-        id_prefix: String,
-        /// Claimed plaintext value.
-        value: u64,
-        /// Output path for the proof file.
-        #[arg(long, short = 'o')]
-        out: PathBuf,
-    },
 }
 
 #[derive(Subcommand)]
@@ -558,25 +513,6 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
         Cmd::Balance { name } => show_balance(state, &name)?,
         Cmd::History { name, limit } => show_history(state, &name, limit)?,
 
-        Cmd::Prove(ProveCmd::BalanceAtLeast {
-            name,
-            threshold,
-            out,
-        }) => {
-            prove_balance_at_least(state, &name, threshold, &out)?;
-        }
-        Cmd::Prove(ProveCmd::TransferExisted { id_prefix, out }) => {
-            prove_transfer_existed_cli(state, &id_prefix, &out)?;
-        }
-        Cmd::Prove(ProveCmd::TransferAmountEquals {
-            id_prefix,
-            value,
-            out,
-        }) => {
-            prove_transfer_amount_equals_cli(state, &id_prefix, value, &out)?;
-        }
-        Cmd::Verify { proof, clerk } => verify_disclosure(&proof, &clerk)?,
-
         // ----- grouped advanced -----
         Cmd::Shielded(ShieldedCmd::Seal { from, to, amount }) => {
             seal_note(state, &from, &to, amount)?;
@@ -749,8 +685,6 @@ fn command_mutates_state(cmd: &Cmd) -> bool {
             | Cmd::ClerkPubkey
             | Cmd::Balance { .. }
             | Cmd::History { .. }
-            | Cmd::Prove(_)
-            | Cmd::Verify { .. }
             | Cmd::Settle(_)
             | Cmd::Audit(_)
             | Cmd::Fmd(_)
@@ -1505,225 +1439,6 @@ fn notes_list(state: &State) -> Result<()> {
         for nf in &state.note_pool.nullifiers {
             println!("  {}", hex::encode(nf));
         }
-    }
-    Ok(())
-}
-
-fn prove_balance_at_least(
-    state: &State,
-    name: &str,
-    threshold: u64,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    let account = state.account_by_name(name)?;
-    let balance = state.balance_value(account)?;
-    if balance < threshold as i64 {
-        bail!(
-            "refusing to attest: `{name}` settled balance is {balance}, below threshold {threshold}"
-        );
-    }
-    let secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-    let state_root = state.ledger.root();
-    let proof = cipher_clerk::disclosure::prove_balance_at_least(
-        account.id,
-        Layer::Settled,
-        threshold,
-        state_root,
-        secret,
-    );
-    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
-    println!(
-        "disclosure proof → {}\n  claim: balance(`{name}` @ Settled) ≥ {threshold}\n  state_root: {}\n  clerk:      {}",
-        out_path.display(),
-        hex::encode(state_root),
-        hex::encode(secret.public_key().0),
-    );
-    Ok(())
-}
-
-fn prove_transfer_existed_cli(
-    state: &State,
-    id_prefix: &str,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    let transfer = find_transfer_by_prefix(&state.ledger, id_prefix)?;
-    let secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-    let state_root = state.ledger.root();
-    let proof = cipher_clerk::disclosure::prove_transfer_existed(transfer.id, state_root, secret);
-    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
-    println!(
-        "disclosure proof → {}\n  claim: transfer {} exists\n  state_root: {}\n  clerk:      {}",
-        out_path.display(),
-        hex::encode(transfer.id.0),
-        hex::encode(state_root),
-        hex::encode(secret.public_key().0),
-    );
-    Ok(())
-}
-
-fn prove_transfer_amount_equals_cli(
-    state: &State,
-    id_prefix: &str,
-    value: u64,
-    out_path: &std::path::Path,
-) -> Result<()> {
-    let transfer = find_transfer_by_prefix(&state.ledger, id_prefix)?;
-    // Refuse to attest if any of the transfer's entry values doesn't
-    // match the claim. (For multi-entry transfers, all entries on the
-    // settled layer should share the same value.)
-    let mut found = false;
-    let mut amount_commit: Option<cipher_clerk::crypto::Amount> = None;
-    for entry in &transfer.entries {
-        if let Some((v, _)) = state.oracle.openings.get(&entry.amount.0).copied() {
-            if v != value {
-                bail!(
-                    "refusing to attest: transfer {}'s entry value is {v}, not {value}",
-                    hex::encode(transfer.id.0)
-                );
-            }
-            found = true;
-            amount_commit.get_or_insert(entry.amount);
-        }
-    }
-    if !found {
-        bail!("refusing to attest: no openings found for transfer entries");
-    }
-    let amount_commit = amount_commit.expect("found implies at least one entry");
-    let secret = state
-        .registrar_secret
-        .as_ref()
-        .ok_or_else(|| anyhow!("registrar secret missing"))?;
-    let state_root = state.ledger.root();
-    let proof = cipher_clerk::disclosure::prove_transfer_amount_equals(
-        transfer.id,
-        value,
-        amount_commit,
-        state_root,
-        secret,
-    );
-    std::fs::write(out_path, &proof.bytes).context(format!("write {}", out_path.display()))?;
-    println!(
-        "disclosure proof → {}\n  claim: transfer {} amount = {value}\n  state_root: {}\n  clerk:      {}",
-        out_path.display(),
-        hex::encode(transfer.id.0),
-        hex::encode(state_root),
-        hex::encode(secret.public_key().0),
-    );
-    Ok(())
-}
-
-/// Verify a disclosure proof file.
-///
-/// Routes through the new `proof::signature::verify` API:
-///
-/// 1. Read the legacy `DisclosureProof.bytes` (= public_bytes || sig_64).
-/// 2. Detect the claim shape via `DisclosureProof::kind`.
-/// 3. Parse the public inputs and rebuild the matching
-///    `disclosure::proof::*::Public` struct.
-/// 4. Compute `disclosure::proof::*::public_bytes(&public)`.
-/// 5. Build a `Proof { mode: Signature, bytes: sig_64 }` envelope.
-/// 6. Call `proof::signature::verify(&public_bytes, &clerk, &proof)`.
-///
-/// Same wire format as before — the new module's domain tags
-/// intentionally match the legacy ones, so a file produced by the
-/// legacy `prove_*` helpers verifies through the new envelope path
-/// without changes. An external runtime would just substitute step (5)
-/// to pass `Mode::External` bytes; everything else stays identical.
-fn verify_disclosure(proof_path: &std::path::Path, clerk_hex: &str) -> Result<()> {
-    use cipher_clerk::disclosure::proof as dp;
-    use cipher_clerk::disclosure::{DisclosureKind, DisclosureProof};
-    use cipher_clerk::proof::{Mode, Proof, signature};
-
-    let bytes = std::fs::read(proof_path).context(format!("read {}", proof_path.display()))?;
-    let proof_record = DisclosureProof { bytes };
-    let clerk = parse_pubkey("clerk", clerk_hex)?;
-
-    // The legacy file format is `public_bytes || sig_64` — the trailing
-    // 64 bytes are the signature.
-    if proof_record.bytes.len() < 64 {
-        bail!("disclosure proof file too short");
-    }
-    let sig_start = proof_record.bytes.len() - 64;
-    let sig_bytes = proof_record.bytes[sig_start..].to_vec();
-    let envelope = Proof {
-        mode: Mode::Signature,
-        bytes: sig_bytes,
-    };
-
-    match proof_record.kind() {
-        Some(DisclosureKind::BalanceAtLeast) => {
-            let (account, layer, threshold, state_root) = proof_record
-                .parse_balance_at_least()
-                .ok_or_else(|| anyhow!("malformed balance proof"))?;
-            let public = dp::balance_at_least::Public {
-                account,
-                layer,
-                threshold,
-                state_root,
-            };
-            let public_bytes = dp::balance_at_least::public_bytes(&public);
-            signature::verify(&public_bytes, &clerk, &envelope)
-                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
-            println!(
-                "verified balance-at-least:\n  account:    {}\n  layer:      {layer:?}\n  threshold:  {threshold}\n  state_root: {}\n  clerk:      {}",
-                hex::encode(account.0),
-                hex::encode(state_root),
-                hex::encode(clerk.0),
-            );
-        }
-        Some(DisclosureKind::TransferExisted) => {
-            let (tid, state_root) = proof_record
-                .parse_transfer_existed()
-                .ok_or_else(|| anyhow!("malformed transfer-existed proof"))?;
-            let public = dp::transfer_existed::Public {
-                transfer_id: tid,
-                state_root,
-            };
-            let public_bytes = dp::transfer_existed::public_bytes(&public);
-            signature::verify(&public_bytes, &clerk, &envelope)
-                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
-            println!(
-                "verified transfer-existed:\n  transfer:   {}\n  state_root: {}\n  clerk:      {}",
-                hex::encode(tid.0),
-                hex::encode(state_root),
-                hex::encode(clerk.0),
-            );
-        }
-        Some(DisclosureKind::TransferAmountEquals) => {
-            // Wire v2: legacy public bytes now match the new module's
-            // `transfer_amount_equals::public_bytes` exactly, so the
-            // verify path goes through the typed Public struct just
-            // like the other claim shapes.
-            let (tid, value, amount_commit, state_root) = proof_record
-                .parse_transfer_amount_equals()
-                .ok_or_else(|| anyhow!("malformed transfer-amount-equals proof"))?;
-            let public = dp::transfer_amount_equals::Public {
-                transfer_id: tid,
-                value,
-                amount_commit,
-                state_root,
-            };
-            let public_bytes = dp::transfer_amount_equals::public_bytes(&public);
-            signature::verify(&public_bytes, &clerk, &envelope)
-                .map_err(|e| anyhow!("verification FAILED: {e:?}"))?;
-            println!(
-                "verified transfer-amount-equals:\n  transfer:   {}\n  value:      {value}\n  amount_commit: {}\n  state_root: {}\n  clerk:      {}",
-                hex::encode(tid.0),
-                hex::encode(amount_commit.0),
-                hex::encode(state_root),
-                hex::encode(clerk.0),
-            );
-        }
-        Some(DisclosureKind::AggregateInWindow) => {
-            bail!("aggregate-in-window verification not yet wired into CLI");
-        }
-        None => bail!("unknown disclosure kind"),
     }
     Ok(())
 }
