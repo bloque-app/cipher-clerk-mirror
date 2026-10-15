@@ -121,6 +121,20 @@ fn apply_one<S: LedgerState>(
         !pending || t.entries.iter().all(|e| e.layer == Layer::Pending),
         EventStatus::PendingFlagRequiresPendingLayer,
     )?;
+    // The Pending layer belongs to the two-phase lifecycle: only a
+    // reservation writes it, and only its post or void releases it.
+    require(
+        pending || t.entries.iter().all(|e| e.layer != Layer::Pending),
+        EventStatus::PendingLayerRequiresPendingFlag,
+    )?;
+    require(
+        !pending || t.void_of.is_none(),
+        EventStatus::VoidMustNotBeTwoPhase,
+    )?;
+    require(
+        !pending || !closes(t),
+        EventStatus::ClosingRequiresNoPendingBalance,
+    )?;
     require(t.pending_id.is_none(), EventStatus::PendingIdMustNotBeSet)?;
     check_timestamp(t, &input.authority)?;
     // Without this, a transfer with no external id could be replayed:
@@ -140,6 +154,10 @@ fn apply_one<S: LedgerState>(
         require(
             original.journal_id == t.journal_id,
             EventStatus::AccountsMustHaveSameJournal,
+        )?;
+        require(
+            !is_two_phase(original.flags),
+            EventStatus::VoidMustNotBeTwoPhase,
         )?;
         check_void_mirrors(&t.entries, &original.entries)?;
     }
@@ -170,7 +188,7 @@ fn apply_one<S: LedgerState>(
             Direction::Credit => TransferFlags::CLOSING_CREDIT,
         };
         if t.flags.contains(closing) {
-            touched.close(i);
+            touched.close(i)?;
         }
     }
 
@@ -293,6 +311,19 @@ fn apply_finalize<S: LedgerState>(
         },
     );
     Ok(())
+}
+
+/// Whether `t` closes the accounts on either side.
+fn closes<V>(t: &Transfer<V>) -> bool {
+    t.flags.contains(TransferFlags::CLOSING_DEBIT)
+        || t.flags.contains(TransferFlags::CLOSING_CREDIT)
+}
+
+/// Whether `flags` mark a reservation or its post or void.
+fn is_two_phase(flags: TransferFlags) -> bool {
+    flags.contains(TransferFlags::PENDING)
+        || flags.contains(TransferFlags::POST_PENDING_TRANSFER)
+        || flags.contains(TransferFlags::VOID_PENDING_TRANSFER)
 }
 
 /// `IMPORTED` is a host-only operation with a caller-supplied

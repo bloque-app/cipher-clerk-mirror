@@ -80,6 +80,22 @@ Before v0.2 each layer was checked on its own, and finalization not at
 all, so a reservation could fund a spend that was never received (F26
 in the plan).
 
+## The Pending layer is the lifecycle's
+
+Holds are sound only if every Pending amount belongs to a live
+reservation that a post or void will release. So:
+- **only a `PENDING` transfer writes the Pending layer**, and it writes
+  nothing else (`PendingLayerRequiresPendingFlag`,
+  `PendingFlagRequiresPendingLayer`);
+- **a reservation ends only by its own post or void:** a void never
+  names a two-phase transfer, and a `PENDING` transfer voids nothing
+  (`VoidMustNotBeTwoPhase`). A mirror void would mark the reservation
+  voided while it stayed postable;
+- **an account holding reservations does not close**, on either side
+  of them, and a `PENDING` transfer closes nothing
+  (`ClosingRequiresNoPendingBalance`): a closed account takes no post
+  or void, so its reservations could never be settled or released.
+
 ## `Authority`: who each event acts for (D2)
 
 ```rust
@@ -271,15 +287,16 @@ statuses stay reserved, and D3 pins the rest.
   `PendingTransferNotMarkedPending`, `PendingTransferAlreadyPosted`,
   `PendingTransferAlreadyVoided`, `PendingFlagRequiresPendingLayer`,
   `PendingFinalizationMustHaveNoEntries`,
-  `PendingFinalizationMustNotVoid`.
+  `PendingFinalizationMustNotVoid`, `PendingLayerRequiresPendingFlag`.
 - **Consistency:** `AccountsMustHaveSameJournal`,
-  `EntryLedgerMismatch`, `VoidEntriesMustMirror`.
+  `EntryLedgerMismatch`, `VoidEntriesMustMirror`,
+  `VoidMustNotBeTwoPhase`.
 - **Authority:** `Unauthorized`, `ImportedRequiresHost`.
 - **Amounts and closing:** `UnbalancedTransfer`,
   `BalanceMustNotBeNegative`, `OverflowsBalance`, `InvalidWitness` (a
   missing or malformed proof, not a false statement),
   `BalancesMustBeZeroOnCreate`, `DebitAccountAlreadyClosed`,
-  `CreditAccountAlreadyClosed`.
+  `CreditAccountAlreadyClosed`, `ClosingRequiresNoPendingBalance`.
 - **Idempotency and chains:** `ExternalIdAlreadyUsed`,
   `LinkedEventFailed`, `LinkedChainOpen`.
 - **Timestamps:** `TimestampMustBeZero`,

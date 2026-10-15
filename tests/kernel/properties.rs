@@ -83,16 +83,24 @@ fn layer(i: u8) -> Layer {
     LAYERS[usize::from(i) % 3]
 }
 
+/// A layer an ordinary transfer may write: the Pending layer is a
+/// reservation's.
+fn plain_layer(i: u8) -> Layer {
+    [Layer::Settled, Layer::Encumbrance][usize::from(i) % 2]
+}
+
 // ----- zero-sum -----
 
 /// Debit/credit pairs on any two accounts, and now and then a stray
-/// entry or a mislabelled one.
+/// entry or a mislabelled one; a reservation, all on the Pending
+/// layer, or an ordinary transfer on the other two.
 #[derive(Clone, Debug)]
 struct Shape {
     /// Debit account, credit account, their layers, amount.
     pairs: Vec<(usize, usize, u8, u8, u64)>,
     stray: Option<(usize, bool, u8, u64)>,
     mislabel: bool,
+    pending: bool,
 }
 
 fn shapes() -> impl Strategy<Value = Shape> {
@@ -110,16 +118,28 @@ fn shapes() -> impl Strategy<Value = Shape> {
         ),
         prop::option::weighted(0.15, (0..8usize, any::<bool>(), 0..3u8, 1..1_000u64)),
         prop::bool::weighted(0.1),
+        prop::bool::weighted(0.2),
     )
-        .prop_map(|(pairs, stray, mislabel)| Shape {
+        .prop_map(|(pairs, stray, mislabel, pending)| Shape {
             pairs,
             stray,
             mislabel,
+            pending,
         })
 }
 
 fn shaped<V: Model>(book: &mut Book<V>, accounts: &[Account<V>], shape: &Shape) -> Transfer<V> {
+    let layer = |i| {
+        if shape.pending {
+            Layer::Pending
+        } else {
+            plain_layer(i)
+        }
+    };
     let mut t = book.builder();
+    if shape.pending {
+        t = t.flags(TransferFlags::PENDING);
+    }
     for &(d, c, dl, cl, amount) in &shape.pairs {
         t = t.debit(&accounts[d], layer(dl), V::amount(amount)).credit(
             &accounts[c],
@@ -223,8 +243,8 @@ fn operation<V: Model>(
     Some(match *op {
         Op::Pay(d, c, l, a) => book
             .builder()
-            .debit(&accounts[d], layer(l), V::amount(a))
-            .credit(&accounts[c], layer(l), V::amount(a))
+            .debit(&accounts[d], plain_layer(l), V::amount(a))
+            .credit(&accounts[c], plain_layer(l), V::amount(a))
             .build(),
         Op::Reserve(d, c, a) => book
             .builder()
@@ -356,7 +376,7 @@ fn the_two_phase_lifecycle_matches_its_reference<V: Model>() {
                 Op::Pay(_, _, l, _) => {
                     prop_assert_eq!(status, EventStatus::Created);
                     for e in &plain {
-                        move_plain(&mut expected, e, layer(*l), true);
+                        move_plain(&mut expected, e, plain_layer(*l), true);
                     }
                 }
                 Op::Reserve(..) => {

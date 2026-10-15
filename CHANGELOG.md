@@ -37,6 +37,14 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   checked on creation, post and void. v0.1.1 skipped the check on
   finalization, so a reservation could fund a spend that never
   arrived.
+- **The Pending layer is the two-phase lifecycle's:** only a `PENDING`
+  transfer writes it (`PendingLayerRequiresPendingFlag`); a void never
+  names a two-phase transfer and a reservation voids nothing
+  (`VoidMustNotBeTwoPhase`); an account holding reservations does not
+  close, and a reservation closes nothing
+  (`ClosingRequiresNoPendingBalance`). Before, the payer could close
+  its wallet under a live hold and strand the payee, and a mirror void
+  could mark a reservation voided while it stayed postable.
 - **`conventions::Holder`:** a user cannot open a debit-normal
   account; `Account::open` takes a `Holder` and returns a `Result`.
 - **Statuses:** `InvalidOwner`, `Unauthorized`, `ImportedRequiresHost`,

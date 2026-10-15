@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::error::EventStatus;
 use crate::ids::JournalId;
 use crate::state::LedgerState;
-use crate::types::{Account, AccountFlags, Direction, Entry, Layer};
+use crate::types::{Account, AccountFlags, BalancePair, Direction, Entry, Layer};
 
 use super::value::{Net, NetKind, ValueModel};
 
@@ -152,10 +152,16 @@ impl<V: ValueModel> Touched<V> {
         Ok(())
     }
 
-    /// Closes entry `entry`'s account.
-    pub(crate) fn close(&mut self, entry: usize) {
+    /// Closes entry `entry`'s account. A closed account takes no post
+    /// or void, so one holding reservations would strand their payees.
+    pub(crate) fn close(&mut self, entry: usize) -> Result<(), EventStatus> {
         let account = &mut self.accounts[self.slots[entry]];
+        require(
+            *account.balance(Layer::Pending) == BalancePair::zero(),
+            EventStatus::ClosingRequiresNoPendingBalance,
+        )?;
         account.flags = account.flags | AccountFlags::CLOSED;
+        Ok(())
     }
 
     /// Every net the event moved on a flagged account, after the deltas.

@@ -114,13 +114,13 @@ fn each_layer_balances_on_its_own<V: Model>() {
         .builder()
         .debit(&cash, Layer::Settled, V::amount(40))
         .credit(&wallet, Layer::Settled, V::amount(40))
-        .debit(&cash, Layer::Pending, V::amount(60))
-        .credit(&wallet, Layer::Pending, V::amount(60))
+        .debit(&cash, Layer::Encumbrance, V::amount(60))
+        .credit(&wallet, Layer::Encumbrance, V::amount(60))
         .build();
     let skewed = book
         .builder()
         .debit(&cash, Layer::Settled, V::amount(10))
-        .credit(&wallet, Layer::Pending, V::amount(10))
+        .credit(&wallet, Layer::Encumbrance, V::amount(10))
         .build();
 
     let results = book.apply(vec![(t, by(&[BANK])), (skewed, by(&[BANK]))]);
@@ -130,7 +130,7 @@ fn each_layer_balances_on_its_own<V: Model>() {
         [EventStatus::Created, EventStatus::UnbalancedTransfer]
     );
     assert_eq!(book.net(cash.id, Layer::Settled), 40);
-    assert_eq!(book.net(cash.id, Layer::Pending), 60);
+    assert_eq!(book.net(cash.id, Layer::Encumbrance), 60);
 }
 
 fn a_self_transfer_nets_to_zero<V: Model>() {

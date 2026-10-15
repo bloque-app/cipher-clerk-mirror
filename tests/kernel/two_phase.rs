@@ -332,6 +332,127 @@ fn finalization_is_checked_before_anything_moves<V: Model>() {
     );
 }
 
+fn only_a_reservation_writes_the_pending_layer<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let unflagged = book
+        .builder()
+        .debit(&cash, Layer::Pending, V::amount(10))
+        .credit(&wallet, Layer::Pending, V::amount(10))
+        .build();
+    let half = book
+        .builder()
+        .debit(&cash, Layer::Settled, V::amount(10))
+        .credit(&wallet, Layer::Settled, V::amount(10))
+        .debit(&cash, Layer::Pending, V::amount(5))
+        .credit(&wallet, Layer::Pending, V::amount(5))
+        .build();
+
+    let results = book.apply(vec![(unflagged, by(&[BANK])), (half, by(&[BANK]))]);
+
+    // Pending amounts with no reservation behind them would have no
+    // post or void to release them.
+    assert_eq!(
+        statuses(&results),
+        [EventStatus::PendingLayerRequiresPendingFlag; 2]
+    );
+    assert_eq!(book.net(cash.id, Layer::Pending), 0);
+}
+
+fn a_reservation_ends_only_by_its_post_or_void<V: Model>() {
+    let (mut book, cash, wallet) = pair::<V>();
+    let pending = reserve(&mut book, &cash, &wallet, 100);
+    let pending_id = pending.id;
+    // A void of the reservation would mark it voided and leave it
+    // postable, with its Pending amounts never released. Its exact
+    // mirror writes the Pending layer without being a reservation; on
+    // Settled it names a two-phase transfer; and a reservation voids
+    // nothing.
+    let mirror = pending.mirrored(book.id());
+    let settled_void = Transfer {
+        id: book.id(),
+        entries: mirror
+            .entries
+            .iter()
+            .map(|e| Entry {
+                layer: Layer::Settled,
+                ..e.clone()
+            })
+            .collect(),
+        ..mirror.clone()
+    };
+    let voiding_reservation = Transfer {
+        void_of: Some(pending_id),
+        ..reserve(&mut book, &wallet, &cash, 100)
+    };
+
+    assert_eq!(book.submit(pending, &[BANK]), EventStatus::Created);
+    let results = book.apply(vec![
+        (mirror, by(&[BANK, ALICE])),
+        (settled_void, by(&[BANK, ALICE])),
+        (voiding_reservation, by(&[BANK, ALICE])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::PendingLayerRequiresPendingFlag,
+            EventStatus::VoidMustNotBeTwoPhase,
+            EventStatus::VoidMustNotBeTwoPhase,
+        ]
+    );
+    assert!(!book.ledger.voided.contains(&pending_id.0));
+    let post = book.finalize(pending_id, TransferFlags::POST_PENDING_TRANSFER);
+    assert_eq!(book.submit(post, &[ALICE]), EventStatus::Created);
+    assert_eq!(book.net(wallet.id, Layer::Pending), 0);
+}
+
+fn an_account_holding_reservations_cannot_close<V: Model>() {
+    let mut book = Book::<V>::new();
+    let never_negative = AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE;
+    let cash = book.open(BANK, Direction::Debit, AccountFlags::NONE);
+    let wallet = book.open(ALICE, Direction::Credit, never_negative);
+    let dave = book.open(CAROL, Direction::Credit, never_negative);
+    let fund = book.pay(&cash, &wallet, 100);
+    let hold = reserve(&mut book, &wallet, &dave, 70);
+    let hold_id = hold.id;
+    // Closing would strand the reservation: a closed account takes no
+    // post or void. Neither the payer nor the payee may close.
+    let close_payer = book
+        .pay(&wallet, &dave, 30)
+        .with_flags(TransferFlags::CLOSING_DEBIT);
+    let close_payee = book
+        .pay(&dave, &wallet, 0)
+        .with_flags(TransferFlags::CLOSING_DEBIT);
+    let closing_reservation = Transfer {
+        flags: TransferFlags::PENDING | TransferFlags::CLOSING_DEBIT,
+        ..reserve(&mut book, &wallet, &dave, 10)
+    };
+
+    let results = book.apply(vec![
+        (fund, by(&[BANK])),
+        (hold, by(&[ALICE])),
+        (close_payer.clone(), by(&[ALICE])),
+        (close_payee, by(&[CAROL])),
+        (closing_reservation, by(&[ALICE])),
+    ]);
+    assert_eq!(
+        statuses(&results),
+        [
+            EventStatus::Created,
+            EventStatus::Created,
+            EventStatus::ClosingRequiresNoPendingBalance,
+            EventStatus::ClosingRequiresNoPendingBalance,
+            EventStatus::ClosingRequiresNoPendingBalance,
+        ]
+    );
+
+    // Once the reservation is released, the wallet closes.
+    let void = book.finalize(hold_id, TransferFlags::VOID_PENDING_TRANSFER);
+    let results = book.apply(vec![(void, by(&[CAROL])), (close_payer, by(&[ALICE]))]);
+    assert_eq!(statuses(&results), [EventStatus::Created; 2]);
+    assert!(book.account(wallet.id).flags.contains(AccountFlags::CLOSED));
+}
+
 spec!(
     a_post_moves_the_reservation_to_settled,
     a_void_releases_the_reservation_without_settling,
@@ -342,4 +463,7 @@ spec!(
     a_reservation_cannot_fund_a_spend_before_it_is_posted,
     a_reservation_against_a_flagged_asset_needs_cover,
     finalization_is_checked_before_anything_moves,
+    only_a_reservation_writes_the_pending_layer,
+    a_reservation_ends_only_by_its_post_or_void,
+    an_account_holding_reservations_cannot_close,
 );

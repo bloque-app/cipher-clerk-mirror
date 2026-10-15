@@ -54,6 +54,10 @@ pub enum EventStatus {
     PendingFlagRequiresPendingLayer = 32,
     PendingFinalizationMustHaveNoEntries = 33,
     PendingFinalizationMustNotVoid = 34,
+    /// An entry on the Pending layer outside a `PENDING` transfer: only
+    /// a reservation writes that layer, and only its post or void
+    /// releases it.
+    PendingLayerRequiresPendingFlag = 35,
 
     // ----- consistency -----
     AccountsMustHaveSameJournal = 40,
@@ -61,7 +65,11 @@ pub enum EventStatus {
     EntryLedgerMismatch = 41,
     // 42 reserved.
     VoidEntriesMustMirror = 43,
-    // 44 reserved; 60–64 reserved.
+    // 44 reserved.
+    /// A void of a two-phase transfer, or a `PENDING` transfer that
+    /// voids: a reservation ends by its own post or void.
+    VoidMustNotBeTwoPhase = 45,
+    // 60–64 reserved.
 
     // ----- amounts and closing -----
     UnbalancedTransfer = 80,
@@ -75,6 +83,10 @@ pub enum EventStatus {
     /// A value witness is missing or malformed, as opposed to proving a
     /// false statement.
     InvalidWitness = 88,
+    /// A close of an account holding reservations, which a closed
+    /// account could never post or void, or a `PENDING` transfer that
+    /// closes.
+    ClosingRequiresNoPendingBalance = 89,
 
     // ----- idempotency and chains -----
     ExternalIdAlreadyUsed = 100,
