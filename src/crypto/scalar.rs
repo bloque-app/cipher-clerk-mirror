@@ -75,7 +75,7 @@ impl Blinding {
         }
         #[cfg(feature = "pvm-precompile")]
         {
-            return Some(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(self.0).0);
+            Some(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(self.0).0)
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {
@@ -93,7 +93,7 @@ impl Blinding {
             // running dalek's u64-backend `montgomery_mul/sub/pack` chain
             // as PVM instructions (~60% of an Amount::commit trace).
             let canonical = zkpvm_precompiles::scalar_from_bytes_mod_order_wide(&buf);
-            return Self(canonical);
+            Self(canonical)
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {

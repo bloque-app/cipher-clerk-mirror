@@ -55,7 +55,7 @@ impl Amount {
             // trigger.  Output stays in compressed bytes too.
             let h = RistrettoPoint::from_bytes(PEDERSEN_H_COMPRESSED.to_bytes());
             let p = &v * &RISTRETTO_BASEPOINT_TABLE + &b * &h;
-            return Self(p.to_bytes());
+            Self(p.to_bytes())
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {
@@ -99,9 +99,9 @@ impl Amount {
 pub fn pedersen_h() -> RistrettoPoint {
     #[cfg(feature = "pvm-precompile")]
     {
-        return PEDERSEN_H_COMPRESSED
+        PEDERSEN_H_COMPRESSED
             .decompress()
-            .expect("PEDERSEN_H_COMPRESSED is a valid Ristretto encoding");
+            .expect("PEDERSEN_H_COMPRESSED is a valid Ristretto encoding")
     }
     #[cfg(not(feature = "pvm-precompile"))]
     {

@@ -62,9 +62,12 @@ use alloc::vec::Vec;
 
 #[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+#[cfg(not(feature = "pvm-precompile"))]
 use curve25519_dalek::scalar::Scalar;
 
-use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512, pedersen_h};
+#[cfg(not(feature = "pvm-precompile"))]
+use crate::crypto::pedersen_h;
+use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512};
 use crate::error::EventStatus;
 #[cfg(feature = "signing")]
 use crate::kernel::{Authority, Authorized, Value};
@@ -135,7 +138,7 @@ impl Note {
             let b: ZScalar = ZScalar::from_canonical_bytes_unchecked(self.blinding.0);
             let h = ZRP::from_bytes(super::crypto::commit::PEDERSEN_H_COMPRESSED.to_bytes());
             let p = &v * &G + &b * &h;
-            return Some(Amount(p.to_bytes()));
+            Some(Amount(p.to_bytes()))
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {

@@ -1,5 +1,7 @@
+use blake2::Blake2b;
+#[cfg(not(feature = "pvm-precompile"))]
+use blake2::Digest;
 use blake2::digest::consts::{U32, U64};
-use blake2::{Blake2b, Digest};
 
 pub type Blake2b256 = Blake2b<U32>;
 pub type Blake2b512 = Blake2b<U64>;
@@ -9,7 +11,7 @@ pub type Blake2b512 = Blake2b<U64>;
 pub fn blake2b_256(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     #[cfg(feature = "pvm-precompile")]
     {
-        return zkpvm_precompiles::blake2b_hash::<32>(domain, parts);
+        zkpvm_precompiles::blake2b_hash::<32>(domain, parts)
     }
     #[cfg(not(feature = "pvm-precompile"))]
     {
@@ -31,7 +33,7 @@ pub fn blake2b_256(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 pub fn blake2b_512(domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
     #[cfg(feature = "pvm-precompile")]
     {
-        return zkpvm_precompiles::blake2b_hash::<64>(domain, parts);
+        zkpvm_precompiles::blake2b_hash::<64>(domain, parts)
     }
     #[cfg(not(feature = "pvm-precompile"))]
     {
