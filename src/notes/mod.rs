@@ -94,8 +94,13 @@ impl Note {
     /// were stuffed into `Blinding(...)` instead of going through
     /// `Blinding::from_bytes` / `Blinding::random`). Without this
     /// check, two distinct ill-formed notes could collide on
-    /// `Amount::ZERO` and silently end up in the same pool slot.
+    /// `Amount::ZERO` and silently end up in the same pool slot. The
+    /// host and `pvm-precompile` builds share one canonicality check,
+    /// so both refuse the same blindings.
     pub fn commitment(&self) -> Option<Amount> {
+        if !crate::crypto::scalar::is_canonical_scalar(&self.blinding.0) {
+            return None;
+        }
         let parts: [&[u8]; 4] = [
             &self.asset_tag.to_le_bytes(),
             &self.value.to_le_bytes(),
@@ -105,19 +110,12 @@ impl Note {
         let wide = blake2b_512(NOTE_COMMIT_DOMAIN, &parts);
         #[cfg(feature = "pvm-precompile")]
         {
-            // Step 18: route the whole commitment through precompiles —
-            // shim's Scalar::from_bytes_mod_order_wide hits the wide-
-            // reduce ECALL; from_canonical_bytes_unchecked skips the
-            // dalek validation chain (Blinding's contract is canonical).
-            // Final result stays in compressed bytes (no into_dalek
-            // round-trip).
+            // The commitment runs through the precompiles: the shim's
+            // wide reduction is one ECALL, and the blinding was checked
+            // canonical above, so it skips dalek's validation chain.
             use zkpvm_precompiles::{
                 RISTRETTO_BASEPOINT_TABLE as G, RistrettoPoint as ZRP, Scalar as ZScalar,
             };
-            // Validate blinding's bit-7 is 0 (cheap canonicality guard).
-            if self.blinding.0[31] & 0x80 != 0 {
-                return None;
-            }
             let v: ZScalar = ZScalar::from_bytes_mod_order_wide(&wide);
             let b: ZScalar = ZScalar::from_canonical_bytes_unchecked(self.blinding.0);
             let h = ZRP::from_bytes(super::crypto::commit::PEDERSEN_H_COMPRESSED.to_bytes());
@@ -127,7 +125,7 @@ impl Note {
         #[cfg(not(feature = "pvm-precompile"))]
         {
             let v_scalar = Scalar::from_bytes_mod_order_wide(&wide);
-            let b_scalar = Scalar::from_canonical_bytes(self.blinding.0).into_option()?;
+            let b_scalar = Scalar::from_bytes_mod_order(self.blinding.0);
             let p = &v_scalar * RISTRETTO_BASEPOINT_TABLE + b_scalar * pedersen_h();
             Some(Amount::from_point(&p))
         }
@@ -535,6 +533,30 @@ mod tests {
         let mut alt = base.clone();
         alt.blinding = random_blinding();
         assert_ne!(c0.0, alt.commitment().unwrap().0);
+    }
+
+    #[test]
+    fn commitment_refuses_blindings_at_or_above_the_group_order() {
+        use crate::crypto::scalar::GROUP_ORDER_LE;
+        let owner = Keypair::generate();
+        let mut above = GROUP_ORDER_LE;
+        above[0] += 1;
+        let mut max_bit7_clear = [0xffu8; 32];
+        max_bit7_clear[31] = 0x7f;
+        let mut below = GROUP_ORDER_LE;
+        below[0] -= 1;
+        let note = |blinding: [u8; 32]| Note {
+            asset_tag: 840,
+            value: 100,
+            owner: owner.public,
+            blinding: Blinding(blinding),
+            rho: [3u8; 32],
+        };
+        // Each of these has bit 255 clear but is not below ℓ.
+        for bytes in [GROUP_ORDER_LE, above, max_bit7_clear] {
+            assert!(note(bytes).commitment().is_none(), "{bytes:02x?}");
+        }
+        assert!(note(below).commitment().is_some());
     }
 
     #[test]
