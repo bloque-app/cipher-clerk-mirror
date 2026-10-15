@@ -24,6 +24,14 @@
 //! account it names in its currency, from the sender's pseudo-account.
 //! A message whose `from_space` is not its sender is refused, so a third
 //! space cannot make B debit `incoming_from(A)`.
+//!
+//! **Pseudo-accounts are the space's side only.** Both halves run under
+//! the operator's authority, which owns every pseudo-account, so the
+//! payer and the recipient must be accounts a payment can move without
+//! it: a payer that is a pseudo-account would pay out of nothing, and a
+//! recipient that is one would move the pair's window on one side only.
+//! B credits only an account that takes a push (credit-normal, not
+//! refusing pushes), as the recipient's owner gives no authority.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -32,7 +40,7 @@ use crate::codec::{self, Codec, Record, Tagged};
 use crate::conventions::{Flow, PseudoAccount};
 use crate::crypto::blake2b_256;
 use crate::ids::{AccountId, ExternalId, SpaceId, TransferId};
-use crate::kernel::Value;
+use crate::kernel::{Value, needs_owner};
 use crate::types::{Account, Direction, Entry, Layer, Transfer};
 
 /// Domain tag of a payment's external id.
@@ -119,6 +127,12 @@ pub enum PaymentError {
     WrongPseudoAccount,
     /// An account's currency differs from the payment's.
     CurrencyMismatch,
+    /// The payer or the recipient is a pseudo-account, which only the
+    /// space's side of a payment moves.
+    PseudoAccountAsParty,
+    /// The recipient takes no push: it is debit-normal, or its credits
+    /// need its owner, whose authority B's half does not carry.
+    RecipientRefusesPushes,
     /// The recipient row is not the account the payment names.
     WrongRecipient,
     /// A payment of nothing.
@@ -132,7 +146,10 @@ pub enum PaymentError {
 /// The destination and the currency come from the `outgoing` row. The
 /// transfer needs the payer's authority and the operator's, since
 /// `outgoing_to` refuses pushes: the agent gives the operator's when it
-/// sends the message.
+/// sends the message. That authority covers every account the operator
+/// owns, so `payer` must be the client's own account: a pseudo-account
+/// is refused here, and any other operator account is the agent's to
+/// refuse.
 pub fn send(
     here: SpaceId,
     sequence: u64,
@@ -145,6 +162,9 @@ pub fn send(
     let pseudo = PseudoAccount::of(outgoing)
         .filter(|p| p.flow == Flow::Outgoing && p.journal == payer.journal_id)
         .ok_or(PaymentError::WrongPseudoAccount)?;
+    if PseudoAccount::of(payer).is_some() {
+        return Err(PaymentError::PseudoAccountAsParty);
+    }
     let payment = Payment {
         from_space: here,
         to_space: pseudo.peer,
@@ -164,8 +184,9 @@ pub fn send(
 /// Space `here`'s half of a payment it received from `sender`, the
 /// space the transport authenticated: the transfer that debits
 /// `incoming`, its `incoming_from(sender)` pseudo-account in the
-/// recipient's journal, and credits `recipient`. Applied under the operator's authority, it is refused
-/// as `ExternalIdAlreadyUsed` if the payment was credited before.
+/// recipient's journal, and credits `recipient`, which must take a
+/// push. Applied under the operator's authority, it is refused as
+/// `ExternalIdAlreadyUsed` if the payment was credited before.
 pub fn receive(
     here: SpaceId,
     sender: SpaceId,
@@ -188,6 +209,12 @@ pub fn receive(
     }
     if recipient.id != payment.recipient {
         return Err(PaymentError::WrongRecipient);
+    }
+    if PseudoAccount::of(recipient).is_some() {
+        return Err(PaymentError::PseudoAccountAsParty);
+    }
+    if needs_owner(Direction::Credit, recipient, false) {
+        return Err(PaymentError::RecipientRefusesPushes);
     }
     if recipient.ledger != payment.currency {
         return Err(PaymentError::CurrencyMismatch);

@@ -488,6 +488,15 @@ pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfe
   addressed to another space (`ForAnotherSpace`), from B itself
   (`SameSpace`), through the wrong pseudo-account, to an account other
   than the one named, in another currency, or of nothing.
+- **Pseudo-accounts are only the space's side** (`PseudoAccountAsParty`).
+  Both halves carry the operator's authority, which owns every
+  pseudo-account. A payer that is one would pay out of nothing; a
+  recipient that is one, such as B's `outgoing_to(A)`, would move B's
+  side of the pair while A's moves too, so the pair's windows would
+  never reconcile again.
+- **The recipient takes a push** (`RecipientRefusesPushes`): B's half
+  carries no authority of the recipient's owner, so it credits only a
+  credit-normal account that does not refuse pushes.
 - **Deduplication is the external-id set.** Both halves carry
   `Payment::external_id()`, a BLAKE2b hash of `(from_space, to_space,
   sequence)` under `cipher-clerk/external-id/payment`. B refuses a

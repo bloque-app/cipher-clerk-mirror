@@ -125,7 +125,11 @@ authority rule closes F25.
   builds space A's transfer (payer → `outgoing_to(B)`) beside the
   message, and `payment::receive` space B's (`incoming_from(A)` →
   recipient), refusing a payment whose `from_space` is not the sender
-  the transport authenticated, or for another space. Both carry
+  the transport authenticated, or for another space. Neither half takes
+  a pseudo-account as payer or recipient (`PseudoAccountAsParty`), and
+  B credits only a recipient that takes a push
+  (`RecipientRefusesPushes`): both halves run under the operator's
+  authority, which owns every pseudo-account. Both carry
   `Payment::external_id`, a hash of the spaces and the sequence, so the
   external-id set credits each sequence once. `ids::SpaceId`.
 - **Settlement windows (D5):** `settlement::window(space, anchor_i,

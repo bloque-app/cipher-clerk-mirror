@@ -298,6 +298,72 @@ fn each_half_names_the_pseudo_accounts_and_currency_it_moves_through() {
     );
 }
 
+#[test]
+fn pseudo_accounts_are_neither_payer_nor_recipient() {
+    let mut p = pair();
+    let id = p.a.fresh();
+    // A payer that is a pseudo-account would pay out of nothing: the
+    // operator's authority the agent adds covers it.
+    let a_incoming =
+        p.a.account(PseudoAccount::incoming_from(p.a.journal, SPACE_B, USD).id());
+    for payer in [&a_incoming, &p.a_outgoing] {
+        assert_eq!(
+            payment::send(SPACE_A, 1, payer, &p.a_outgoing, p.bob.id, Value(7), id).map(|(_, m)| m),
+            Err(PaymentError::PseudoAccountAsParty)
+        );
+    }
+
+    // A recipient that is one of B's pseudo-accounts would move B's side
+    // of the pair while A's moves too, and the windows would never
+    // reconcile again.
+    let b_outgoing =
+        p.b.account(PseudoAccount::outgoing_to(p.b.journal, SPACE_A, USD).id());
+    for recipient in [&b_outgoing, &p.b_incoming] {
+        let (_, message) = payment::send(
+            SPACE_A,
+            2,
+            &p.alice,
+            &p.a_outgoing,
+            recipient.id,
+            Value(50),
+            id,
+        )
+        .unwrap();
+        assert_eq!(
+            payment::receive(SPACE_B, SPACE_A, &message, &p.b_incoming, recipient, id),
+            Err(PaymentError::PseudoAccountAsParty)
+        );
+    }
+}
+
+#[test]
+fn the_recipient_takes_a_push() {
+    let mut p = pair();
+    let refusing = Account::new(p.b.fresh(), p.b.journal, BOB, USD, 1u16, Direction::Credit)
+        .with_flags(AccountFlags::CREDITS_NEED_OWNER);
+    let refusing = p.b.create(refusing);
+    // A debit-normal account: crediting it lowers an asset, which only
+    // its owner may agree to.
+    let asset = p.b.open(OPERATOR, Direction::Debit, USD);
+    let id = p.b.fresh();
+    for recipient in [&refusing, &asset] {
+        let (_, message) = payment::send(
+            SPACE_A,
+            1,
+            &p.alice,
+            &p.a_outgoing,
+            recipient.id,
+            Value(5),
+            id,
+        )
+        .unwrap();
+        assert_eq!(
+            payment::receive(SPACE_B, SPACE_A, &message, &p.b_incoming, recipient, id),
+            Err(PaymentError::RecipientRefusesPushes)
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
