@@ -199,6 +199,21 @@ arrived.
     and a void needs only its payer, or its payee, or the host marker
     alone. The kernel does not void on its own: the host or either
     side does.
+  - **The expiry saturates:** a reservation expires at
+    `timestamp.saturating_add(timeout)`, so `timeout = u64::MAX` never
+    expires before the last timestamp. Only the payer can choose that,
+    since the reservation is authorized by its debtors; the payee then
+    holds it until it posts or voids, as before expiry existed.
+  - **An imported finalization carries the host's own stamp,** and
+    expiry is judged at that stamp, so a host can post a reservation
+    past its expiry by importing an earlier timestamp (one that still
+    postdates the accounts). `IMPORTED` needs the host marker, so this
+    is the host's to decide, as every imported timestamp is.
+  - **A post can still be refused near the overflow:** it adds the
+    amount to the payee's Settled side, and past `u64::MAX` that is
+    `OverflowsBalance`. A void only releases Pending amounts, so it
+    stays the reservation's exit. A balance that close to the range's
+    end is not one a currency's smallest unit reaches in practice.
 - **Every event acts for someone.** A balanced transfer that moves
   value has a debit, which needs its owner already; the last row
   refuses the rest, such as a zero credit under an empty authority,
@@ -517,6 +532,17 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   space proves now is its window's net, bound to its anchors, in the
   proof VOS's attestable method makes.
 
+## Predicates over an account row (D6)
+
+`predicates::{balance_at_least, balance_at_most, balance_within}`:
+pure functions of one `Account<Value>` row, over its available balance
+(`Account::available`, the Settled net less the holds against it), so
+funds a reservation holds never count and a reservation for the account
+counts only once posted. A statement built on one discloses only its
+answer; the credential format, and the anchor the row was read at, are
+VOS's attestation primitive's. They replace `disclosure`, whose
+statements compared values the prover supplied (F5).
+
 ## Its tests
 
 `tests/kernel/` states every rule above once, as functions generic over
@@ -528,4 +554,5 @@ one authority form, one value width, and a witness that is not `()`
 meeting the nets an event reduced. `tests/encodings.rs` pins the
 encodings; `tests/payments.rs` runs payments between two spaces' stores
 and pins the message and its ids; `tests/settlement.rs` computes and
-reconciles their windows and pins the `NetFlow`.
+reconciles their windows and pins the `NetFlow`; `tests/predicates.rs`
+checks the predicates on rows the kernel left holds in.

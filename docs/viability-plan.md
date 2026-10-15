@@ -272,6 +272,9 @@ flagged accounts that both receive and make reservations.
   and similar pure functions over an account row. The credential
   format belongs to VOS's attestation primitive. The vacuous
   `disclosure::proof` goes (F5).
+  - **Done:** `predicates::{balance_at_least, balance_at_most,
+    balance_within}` over `Account::available`, the Settled net less
+    the holds against it.
 - **D7: the private tier is postponed** (the owner's decision):
   - `notes`, `fmd` and `stealth` stay off by default and are marked not
     for value, with the interim fixes of Phase 1;
@@ -373,6 +376,8 @@ In this order, with each step updating the docs it invalidates:
    - the dedup key;
    - `settlement::window` and `reconcile`;
    - the predicates.
+
+   *Done,* with the cut rule for windows open (D5).
 7. **D8:** the CLI on the new API, with a two-space payment and a
    settled window as its showcase.
 8. **The VOS fit check,** a test crate that does not depend on

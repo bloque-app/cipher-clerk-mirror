@@ -3,7 +3,10 @@
 A `no_std + alloc` Rust core library for a **double-entry financial
 ledger** that runs inside a VOS agent as is, and builds for
 `riscv32imac`. Default builds ship the operator-readable kernel:
-plain amounts, authority from the host, point reads and writes.
+plain amounts, authority from the host, point reads and writes,
+versioned encodings; payments between spaces, the window statements
+that settle them (feature `settlement`), and predicates over an
+account's balance.
 Privacy modules (graph / metadata / payee) are opt-in cargo features
 and not for value; a confidential value model is written up and
 postponed (`docs/confidential-value.md`).
@@ -14,7 +17,7 @@ postponed (`docs/confidential-value.md`).
 
 ## Status
 
-- 280 tests passing across the workspace (`--all-features`).
+- 300 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
 - All crypto schemes are ports of published constructions; `*-experimental`

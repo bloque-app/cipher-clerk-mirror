@@ -27,6 +27,11 @@
 //! - [`payment`]: the [`payment::Payment`] message and the transfers of
 //!   both its halves, deduplicated by the external-id set.
 //!
+//! ## Statements about one account
+//!
+//! - [`predicates`]: `balance_at_least` and its kin, pure functions of
+//!   an account row over its available balance.
+//!
 //! ## Features
 //!
 //! - `transport`: rkyv derives on the records, for transports that
@@ -77,6 +82,7 @@ pub mod error;
 pub mod ids;
 pub mod kernel;
 pub mod payment;
+pub mod predicates;
 pub mod state;
 pub mod types;
 

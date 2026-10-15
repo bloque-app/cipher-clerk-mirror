@@ -108,6 +108,10 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   `cipher-clerk/net-flow`. `Anchor { window, root }`.
   `settlement::reconcile(a, b)` pairs two spaces' statements: the
   spaces pair, the currency and windows agree, the nets cancel.
+- **Predicates (D6):** `predicates::{balance_at_least,
+  balance_at_most, balance_within}`, pure functions of an account row
+  over `Account::available`, the Settled net less the holds against
+  it.
 - **`conventions::PseudoAccount`:** the pseudo-accounts `outgoing_to`
   and `incoming_from` a peer in a currency (codes `OUTGOING` = 500 and
   `INCOMING` = 501, the peer in `user_data`, the id derived from the

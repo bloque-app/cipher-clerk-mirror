@@ -16,6 +16,7 @@ Quick map for contributors. For detailed API docs, run
 | `state` | The `LedgerState` trait, and its bookkeeping rows `PendingStatus` and `Marker`. |
 | `batch` | `TransferBatch` collector. |
 | `conventions` | `AccountKind`, `Holder`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`; `PseudoAccount`, the accounts payments between spaces move through; `client_external_id`. |
+| `predicates` | `balance_at_least`, `balance_at_most`, `balance_within`: statements about one account row over its available balance. |
 | `payment` | Payments between spaces: the `Payment` message, `send` and `receive` for both halves' transfers, deduplicated by `Payment::external_id`. |
 
 ## Helpers (`helpers` feature)
