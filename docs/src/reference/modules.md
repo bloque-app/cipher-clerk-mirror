@@ -41,7 +41,6 @@ Every privacy module ships a `proof` submodule with the
 `Public` / `Secret` / `check` / `public_bytes` shape:
 
 - `notes::proof`
-- `settlement::proof`
 - `kernel::proof`
 
 ## Where the action is
@@ -49,9 +48,9 @@ Every privacy module ships a `proof` submodule with the
 - Reading the kernel? Start in `src/kernel/apply.rs`. Then
   `src/kernel/verify.rs` for crypto checks and
   `src/kernel/invariants.rs` for accounting checks.
-- Adding a privacy module? Use `src/settlement/` as a template — it
-  has a `mod.rs` (wire format + sign/verify helpers) and a
-  `proof.rs` (typed Public/Secret/check shape).
+- Adding a privacy module? Use `src/notes/` as a template — it
+  has a `mod.rs` (records and helpers) and a `proof.rs` (typed
+  Public/Secret/check shape).
 - Working on one of the experimental features? The chapters
   [FMD construction](fmd.md) and
   [Stealth-address construction](stealth.md) have the line-by-line

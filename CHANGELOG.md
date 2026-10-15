@@ -28,6 +28,9 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   claims are a credential format that belongs to VOS's attestation
   primitive; D6 brings back plain predicates over account rows. The
   CLI loses `prove` and `verify`.
+- **`settlement::proof`.** It only opened the claim's own commitment
+  (F5). `SettlementClaim` keeps its signing payload, now written in
+  place, byte for byte as before.
 
 ## v0.1.1
 

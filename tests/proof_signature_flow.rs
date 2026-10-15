@@ -17,48 +17,10 @@
 //! Negative-path tests show the verifier rejecting tampered envelopes
 //! and wrong-mode envelopes.
 
-#![cfg(all(feature = "signing", feature = "settlement", feature = "notes"))]
+#![cfg(all(feature = "signing", feature = "notes"))]
 
-use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair};
+use cipher_clerk::crypto::{AuthKey, Blinding, Keypair};
 use cipher_clerk::proof::{Mode, ProofError, signature};
-
-#[test]
-fn settlement_proof_signature_round_trip() {
-    use cipher_clerk::settlement::proof as sp;
-
-    let claimant = Keypair::generate();
-    let peer = Keypair::generate();
-    let value: u64 = 500;
-    let blinding = Blinding::random(&mut rand_core::OsRng);
-    let pos = Amount::commit(value, &blinding);
-    let net_flow_commit = Amount::from_point(&(-pos.to_point().unwrap())); // peer owes claimant
-
-    let public = sp::Public {
-        claimant: claimant.public,
-        peer: peer.public,
-        currency: 840,
-        window_start: 1_000,
-        window_end: 2_000,
-        net_flow_commit,
-    };
-    let secret = sp::Secret {
-        net_flow_value: value,
-        claimant_owes: false,
-        net_flow_blinding: blinding,
-    };
-
-    sp::check(&public, &secret);
-    let public_bytes = sp::public_bytes(&public);
-    let proof = signature::sign(&public_bytes, &claimant.secret);
-    signature::verify(&public_bytes, &claimant.public, &proof).expect("honest proof verifies");
-
-    // Verifier rejects when given a different claimant.
-    let other = Keypair::generate();
-    assert_eq!(
-        signature::verify(&public_bytes, &other.public, &proof),
-        Err(ProofError::BadSignature)
-    );
-}
 
 #[test]
 fn notes_proof_signature_round_trip() {

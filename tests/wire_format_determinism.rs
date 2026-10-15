@@ -222,25 +222,6 @@ fn memledger_root_is_deterministic_and_changes_on_writes() {
 // entry, not a casual edit.
 
 #[test]
-fn settlement_proof_domain_tag_is_pinned() {
-    use cipher_clerk::settlement::proof as sp;
-    let p = sp::Public {
-        claimant: AuthKey([0u8; 32]),
-        peer: AuthKey([0u8; 32]),
-        currency: 0,
-        window_start: 0,
-        window_end: 0,
-        net_flow_commit: Amount([0u8; 32]),
-    };
-    let bytes = sp::public_bytes(&p);
-    assert!(bytes.starts_with(b"cipher-clerk/settlement-proof/v1"));
-    assert_eq!(
-        bytes.len(),
-        b"cipher-clerk/settlement-proof/v1".len() + 32 + 32 + 4 + 8 + 8 + 32
-    );
-}
-
-#[test]
 fn notes_proof_domain_tag_is_pinned() {
     use cipher_clerk::notes::proof as np;
     let p = np::Public {

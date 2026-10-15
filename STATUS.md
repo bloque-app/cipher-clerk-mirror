@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **331 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Tests | **323 passing** (lib + integration + property; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -119,9 +119,6 @@ The top-level `cipher_clerk::proof` module ships:
 Every privacy module ships a `proof` submodule with the
 `Public` / `Secret` / `check` / `public_bytes` shape:
 
-- **`settlement::proof`** — `check` verifies
-  `net_flow_commit == ±Pedersen(net_flow_value, blinding)` per the
-  signed direction bit.
 - **`notes::proof`** — `check` verifies (1) per-input nullifier
   derivation, (2) per-output commitment binding, (3) per-asset value
   balance, (4) Merkle membership of each spent note's commitment at
@@ -140,7 +137,7 @@ See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) for the full 
 | Feature | Capabilities |
 |---|---|
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips, zero keys refused), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto) with caller-supplied associated data and separate key and nonce domains (`…/envelope-key/v3`, `…/envelope-nonce/v3`). Key types zeroize on drop. `FullViewingKey`: `to_bytes` / `from_bytes`. |
-| `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign bit. |
+| `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. |
 | `notes` | `Note::commitment` (Pedersen, one blinding canonicality check on host and `pvm-precompile`), `Note::nullifier` (blake2b over the spend key and the commitment, `…/nullifier/v2`); `NotePool` with double-spend detection, append-only distinct commitments (a repeated one is refused), and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces owner binding, nullifier derivation, commitment binding, distinct output `rho`, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
 | `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). CLI: `fmd clue-key`, `fmd detection-key`. **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
 | `stealth-experimental` | Diversifier-based stealth addresses (Penumbra port to Ristretto255): `DiversifierKey`, `Diversifier`, **80-byte `Address(d, pk_d, ck_d)`** matching Penumbra's payment-address shape. `EncryptedNoteEnvelope::seal_note_to_address` uses the diversified basepoint `B_d` for the ephemeral keypair; receiver's `open_note(ivk)` is unchanged because ECDH collapses to `r * pk_d` regardless of basepoint. The bundled `ck_d` is a `CompactClueKey` derived per-address as `[scalar_from_wide(blake2b_512(domain, ivk_bytes, d))] · B`; receiver recovers via `IncomingViewingKey::compact_fmd_secret(d)`. **EXPERIMENTAL — implementation unaudited.** See [`docs/src/reference/stealth.md`](docs/src/reference/stealth.md). |
@@ -161,7 +158,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 331 tests total (workspace-wide, `--all-features`). Includes:
+- 323 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.

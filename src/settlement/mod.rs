@@ -29,12 +29,10 @@
 //! up-to-sign cancels; blindings sum to b1+b2). Chain or settlement
 //! service checks that pairwise sum is identity.
 //!
-//! ## What's stubbed
+//! ## What a claim does not bind
 //!
-//! Real settlement on a public chain would also produce a zk proof
-//! tying the claim to the clerk's actual outgoing/incoming-pseudo
-//! account state at the named state roots. Today's claim is just a
-//! signed assertion; the zk proof slot is left for v0.2.
+//! A claim is a signed assertion: nothing ties its net flow to the
+//! clerk's outgoing and incoming pseudo-account rows.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -43,8 +41,6 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::traits::Identity;
 
 use crate::crypto::{Amount, AuthKey, Signature, verify_signature};
-
-pub mod proof;
 
 /// Domain-separation tag for settlement-claim signatures. Distinct
 /// from voucher and transfer signing.
@@ -66,24 +62,17 @@ pub struct SettlementClaim {
 }
 
 impl SettlementClaim {
-    /// Canonical bytes covered by the signature.
-    ///
-    /// Body fields are serialized via [`proof::write_body`] — the same
-    /// helper [`proof::public_bytes`] uses — so the two payloads
-    /// cannot drift on field set, order, or encoding. They differ
-    /// only in the domain tag.
+    /// Canonical bytes covered by the signature: the domain tag, then
+    /// claimant, peer, currency, window and net flow.
     pub fn signing_payload(&self) -> Vec<u8> {
-        let public = proof::Public {
-            claimant: self.claimant_clerk,
-            peer: self.peer_clerk,
-            currency: self.currency,
-            window_start: self.window_start,
-            window_end: self.window_end,
-            net_flow_commit: self.net_flow,
-        };
-        let mut out = Vec::with_capacity(SETTLEMENT_DOMAIN.len() + proof::body_len());
+        let mut out = Vec::with_capacity(SETTLEMENT_DOMAIN.len() + 32 + 32 + 4 + 8 + 8 + 32);
         out.extend_from_slice(SETTLEMENT_DOMAIN);
-        proof::write_body(&mut out, &public);
+        out.extend_from_slice(&self.claimant_clerk.0);
+        out.extend_from_slice(&self.peer_clerk.0);
+        out.extend_from_slice(&self.currency.to_le_bytes());
+        out.extend_from_slice(&self.window_start.to_le_bytes());
+        out.extend_from_slice(&self.window_end.to_le_bytes());
+        out.extend_from_slice(&self.net_flow.0);
         out
     }
 
@@ -201,10 +190,8 @@ pub enum SettlementError {
 ///   disagreement.
 /// - `Err(NetFlowDoesNotCancel)` if the commitment sum is non-identity.
 ///
-/// In v0.2 each claim will additionally carry a zk proof that
-/// `net_flow` correctly aggregates the underlying outgoing/incoming
-/// pseudo-account state at `state_root`; until then, this check
-/// ensures the two clerks are at least mutually consistent.
+/// This shows only that the two clerks agree with each other, not that
+/// either net flow matches its pseudo-account rows.
 pub fn reconcile(a: &SettlementClaim, b: &SettlementClaim) -> Result<(), SettlementError> {
     a.verify_signature()?;
     b.verify_signature()?;
@@ -262,10 +249,7 @@ pub type AggregatedNetFlow = BTreeMap<u32, Amount>;
 /// the bundle correctly accounts for every peer.
 ///
 /// Returns the first error encountered. Empty input is valid and
-/// returns an empty map. A v0.2 variant pairs each aggregate with a
-/// zk proof that it correctly aggregates the underlying
-/// outgoing/incoming pseudo-account state at the claimant's
-/// `state_root`.
+/// returns an empty map.
 pub fn reconcile_multi_peer<'a>(
     claimant: &AuthKey,
     pairs: impl IntoIterator<Item = (&'a SettlementClaim, &'a SettlementClaim)>,
