@@ -1,5 +1,8 @@
 //! Fuzzy Message Detection (FMD2 port to Ristretto255).
 //!
+//! **Not for value.** An unaudited port whose need depends on an
+//! undecided note-discovery design.
+//!
 //! **EXPERIMENTAL.** Gated behind the `fmd-experimental` feature. The
 //! construction is a direct port of the Beck/Len/Miers/Green S-FMD2
 //! scheme (the variant Penumbra ships as `decaf377-fmd`) onto

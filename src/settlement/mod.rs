@@ -1,5 +1,9 @@
 //! Settlement aggregation: per-peer net-flow claims.
 //!
+//! **Not for value.** A claim's net flow is a self-reported commitment
+//! tied to no voucher, pseudo-account or ledger state, and claims carry
+//! no sequence against replay.
+//!
 //! At the end of a window (e.g. once a day), each clerk produces a
 //! [`SettlementClaim`] for every peer it has done cross-clerk
 //! business with. The claim collapses all that period's vouchers

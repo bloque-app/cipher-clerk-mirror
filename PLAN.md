@@ -107,8 +107,11 @@ real-world consumer (VOS actor) validates the surface.
 Items that aren't soundness-blocking today but are required before a
 deployment.
 
-**Outcome:** a third party could plausibly run `cipher-clerk` against
-real money.
+**Outcome (withdrawn):** this milestone claimed a third party could
+plausibly run `cipher-clerk` against real money. The design and
+implementation review of 2026-10-15 found critical flaws (F1–F3, F5)
+that contradict it; see [docs/self-audit.md](docs/self-audit.md) and
+[STATUS](STATUS.md).
 
 - [x] **Vetted AEAD.** ✅ Shipped: ChaCha20-Poly1305 (RustCrypto)
       replaces the blake2b counter-mode + blake2b MAC in
@@ -338,7 +341,8 @@ audit asked:
 Output: `docs/src/reference/self-audit.md` with one section per module, findings
 ranked by severity (🔴 fix-before-deploy, 🟡 worth-fixing,
 🟢 informational). 14 findings total: 1 🔴 fixed, 4 🟡 (3 fixed,
-1 deferred), 9 🟢 documented. No structural soundness flaws.
+1 deferred), 9 🟢 documented. Its "no structural soundness flaws"
+conclusion is withdrawn after the review of 2026-10-15.
 
 `fmd-experimental` and `stealth-experimental` flags stay on as
 structural reminders until external review or first-real-deployment

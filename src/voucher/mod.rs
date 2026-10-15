@@ -1,5 +1,9 @@
 //! Cross-clerk vouchers — the wire format between independent clerks.
 //!
+//! **Not for value.** The statement names no recipient and no sequence,
+//! so one debit can back vouchers to several peers and a clerk can fork
+//! its history; every `verify_*` means only that the issuer signed.
+//!
 //! When a payer at clerk `C1` wants to pay a payee at clerk `C2`, the
 //! two clerks don't share a ledger — they each have their own. A
 //! **voucher** is the message C1 sends C2 saying "I locally debited my

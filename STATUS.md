@@ -6,18 +6,38 @@ what's next, see [PLAN](PLAN.md).
 
 | | |
 |---|---|
-| Version | 0.1.x track on `master` (last released tag: `v0.1.0`) |
-| Tests | **317 passing** (lib + integration + property; workspace-wide) |
-| Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all clean |
+| Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
+| Tests | **387 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
+
+## Not for value
+
+The design and implementation review of 2026-10-15 found critical
+flaws in the privacy stack and one in the kernel (F2, fixed in
+v0.1.1); the self-audit's "no fundamental soundness flaws" is
+withdrawn (see [docs/self-audit.md](docs/self-audit.md)). Build on
+the transparent kernel only. These modules must not hold real value:
+
+| Module | Why |
+|---|---|
+| `notes` | Owner binding and nullifier uniqueness are interim checks with no spend proof; identical notes from separate transactions still share a nullifier; inside one clerk it hides nothing from the operator, who holds the pool key and sees every seal and open (F18); the pool is a prototype that rebuilds its tree on every insert (F21). |
+| `fmd` | An unaudited port whose need depends on an undecided note-discovery design. |
+| `stealth` | An unaudited port, and a note sent to a stealth address has owner `pk_d`, which no spend key matches, so it cannot be spent (F8). |
+| `voucher` | The statement names no recipient and no sequence, so one debit can back vouchers to several peers (F4) and a clerk can fork its history (F6); every `verify_*` means only "the issuer signed it" (F11). |
+| `settlement` | A claim's net flow is a self-reported commitment tied to no voucher, pseudo-account or state (F5), with no sequence against replay (F10). |
+| `disclosure` | Each statement compares free secrets and reads no ledger state; `transfer_existed` checks nothing (F5). |
 
 ## Solid — kernel + types
 
 The kernel surface is wire-stable. Behavior changes here would be a
-breaking release.
+breaking release; v0.1.1's refusals below are soundness fixes.
 
 - **Kernel** — `apply_batch`, `apply_account_creations`,
-  per-`(ledger, layer)` zero-sum, signature verification, range checks
+  every entry's `ledger` and `code` equal to its account's (on
+  transfers, voids and pending posts or voids),
+  per-`(ledger, layer)` zero-sum, signature verification (the
+  identity key refused, at creation and on verification), range checks
   via the witness oracle, three balance layers (Settled / Pending /
   Encumbrance), kernel-stamped strictly-monotonic timestamps, linked
   chains with atomic rollback, voiding via mirror entries with
@@ -26,11 +46,11 @@ breaking release.
   `CLOSING_CREDIT`, `IMPORTED` for replay-from-history.
 - **Types** — `Account`, `Transfer`, `Entry`, `Journal`, `BalancePair`,
   `AccountFlags`, `TransferFlags`, `Direction`, `Layer`, all
-  rkyv-archived for stable bytes. Closed `EventStatus` taxonomy with
-  `transient()` classifier.
+  rkyv-archived for stable bytes. Closed `EventStatus` taxonomy,
+  every status emitted by some path, with `transient()` classifier.
 - **Crypto** — Pedersen `Amount` on Ristretto255, `Blinding`,
   `AuthKey`, `Signature` (Schnorr-on-Ristretto with blake2b
-  challenge), domain-separated `pedersen_h`, `blake2b_256`,
+  challenge and hedged nonces), domain-separated `pedersen_h`, `blake2b_256`,
   `blake2b_512`, `SCHNORR_DOMAIN`.
 - **Conventions** — `AccountKind` (5-way), `Currency` trait + `Iso4217`,
   `AccountCode` trait + `BankCode`. Bring-your-own currency enums
@@ -83,9 +103,10 @@ substitution.
 
 End-to-end demo: `bash examples/demo.sh`.
 
-## Privacy modules (feature-gated)
+## Privacy modules (feature-gated, not for value)
 
-Wire formats are stable. Each privacy module ships both its
+None of these holds real value; see [Not for value](#not-for-value).
+Each privacy module ships both its
 wire-format types and a typed **proof shape** (`Public` / `Secret` /
 `check` / `public_bytes`). Verifiers can route through the built-in
 `Mode::Signature` baseline (clerk-signed public bytes) or substitute
@@ -132,11 +153,11 @@ See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) for the full 
 
 | Feature | Capabilities |
 |---|---|
-| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto). `FullViewingKey` is audit-grade: `to_bytes` / `from_bytes` + `scan_voucher`. |
-| `voucher` | `Voucher` and `ShieldedVoucher` (wire v2 with `Mode` tag): `sign` / `verify_against` / `verify_with_envelope`; `ShieldedVoucher::scan(issuer, ivks, expected_root)` for wallet-side multi-IVK trial decryption. `voucher::proof::{Public, Secret, check, public_bytes}` for the trait-light proof shape. |
+| `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips, zero keys refused), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto) with caller-supplied associated data and separate key and nonce domains (`…/envelope-key/v3`, `…/envelope-nonce/v3`). Key types zeroize on drop. `FullViewingKey`: `to_bytes` / `from_bytes` + `scan_voucher`. |
+| `voucher` | `Voucher` and `ShieldedVoucher` (wire v2 with `Mode` tag): `sign` / `verify_against` / `verify_with_envelope` (checks the note commitment and that `amount_commit` opens to the sealed value); `ShieldedVoucher::scan(issuer, ivks, expected_root)` for wallet-side multi-IVK trial decryption; `envelope_aad` names the bytes each voucher's envelope is bound to. `voucher::proof::{Public, Secret, check, public_bytes}` for the trait-light proof shape. |
 | `disclosure` | Four claim shapes — `prove_balance_at_least`, `prove_transfer_existed`, `prove_transfer_amount_equals` (wire v2 with `amount_commit`), `prove_aggregate_in_window` — domain-separated wire bytes, self-describing parse via `kind()`. `disclosure::proof::{balance_at_least, transfer_existed, transfer_amount_equals, aggregate_in_window}` sub-modules ship the trait-light shape; CLI `verify` routes uniformly through `proof::signature::verify`. |
 | `settlement` | `SettlementClaim` per-peer net-flow + bilateral `reconcile` (signature + peer pairing + currency + window + `sum_commits == identity`); `reconcile_multi_peer` rolls up N bilateral pairs into per-currency `AggregatedNetFlow` commitments for one chain transition. `settlement::proof::{Public, Secret, check, public_bytes}` enforces `net_flow_commit == ±Pedersen(value, blinding)` per the sign bit. |
-| `notes` | `Note::commitment` (Pedersen, validates blinding canonicality), `Note::nullifier` (blake2b-derived); `NotePool` with double-spend detection, append-only commitments, and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces nullifier derivation, commitment binding, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
+| `notes` | `Note::commitment` (Pedersen, one blinding canonicality check on host and `pvm-precompile`), `Note::nullifier` (blake2b over the spend key and the commitment, `…/nullifier/v2`); `NotePool` with double-spend detection, append-only commitments, and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces owner binding, nullifier derivation, commitment binding, distinct output `rho`, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
 | `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). `FlaggedShieldedVoucher` wrapper supports both via `new` / `new_compact`. CLI: `account fmd-clue-key`, `account fmd-detection-key`, `fmd-flag`, `fmd-prefilter`. **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
 | `stealth-experimental` | Diversifier-based stealth addresses (Penumbra port to Ristretto255): `DiversifierKey`, `Diversifier`, **80-byte `Address(d, pk_d, ck_d)`** matching Penumbra's payment-address shape. `EncryptedNoteEnvelope::seal_note_to_address` uses the diversified basepoint `B_d` for the ephemeral keypair; receiver's `open_note(ivk)` is unchanged because ECDH collapses to `r * pk_d` regardless of basepoint. The bundled `ck_d` is a `CompactClueKey` derived per-address as `[scalar_from_wide(blake2b_512(domain, ivk_bytes, d))] · B`; receiver recovers via `IncomingViewingKey::compact_fmd_secret(d)`. **EXPERIMENTAL — implementation unaudited.** See [`docs/src/reference/stealth.md`](docs/src/reference/stealth.md). |
 
@@ -156,7 +177,7 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 317 tests total (workspace-wide, `--all-features`). Includes:
+- 387 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
@@ -193,10 +214,9 @@ attacker observing length-mismatch timing learns nothing useful.
   `LedgerState` against their preferred KV (sled, rkyv-files, sqlite,
   parent-VOS-actor-memory, …). The CLI's CSV layer is reload-on-every-
   command demo glue, not a deployment target.
-- **`fmd-experimental` and `stealth-experimental` are unaudited.**
-  Internal self-audit found nothing structural in either; flags stay
-  on as structural reminders until external review or first-real-
-  deployment self-validation concludes.
+- **`fmd-experimental` and `stealth-experimental` are unaudited** and
+  not for value; the internal self-audit's conclusion is withdrawn.
+  The flags stay on as structural reminders.
 - **No published crate yet.** Library is publication-ready (LICENSE
   files, dry-run clean), but kept off crates.io until first real
   consumer (a VOS actor in a sibling repo) validates the API surface.

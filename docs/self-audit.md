@@ -1,5 +1,31 @@
 # Self-audit
 
+> **Conclusion withdrawn.** This audit concluded that it found "no
+> fundamental soundness flaws", and the v0.3 milestone in PLAN that a
+> third party "could plausibly run `cipher-clerk` against real
+> money". Both claims are withdrawn. The design and implementation
+> review of 2026-10-15 found flaws this audit missed:
+>
+> - **F1** — the shielded-spend statement never tied a spent note's
+>   owner to the spend key, so anyone who knew a note's plaintext,
+>   its sender included, could spend it.
+> - **F2** — the kernel never checked an entry's currency or code
+>   against its account, so a debtor could convert one currency into
+>   another at 1:1 with only their own signature.
+> - **F3** — a nullifier was `H(spend key, rho)` with `rho` chosen by
+>   the sender, so two notes could share one and only one of them
+>   could be spent (Faerie Gold).
+> - **F5** — the disclosure and settlement statements read no ledger
+>   state (`transfer_existed::check` is empty), so even an external
+>   proof of them proves nothing about the ledger.
+>
+> v0.1.1 fixes F2 in the kernel and adds interim fixes for F1 (the
+> owner check) and F3 (nullifiers over the note commitment, distinct
+> output `rho`); identical notes minted by separate transactions
+> still share a nullifier. F5 is not fixed. [STATUS](../STATUS.md)
+> lists the modules that are not for value. The findings below are
+> kept as they were recorded, with later fixes noted.
+
 Internal review of every privacy- or soundness-claiming module. The
 five questions, applied per-module:
 
@@ -250,6 +276,10 @@ if spend_key.public() != note.owner {
 }
 ```
 
+**Missed:** the same rule was absent from `notes::proof::check`, the
+statement a spend circuit would prove (review finding F1). v0.1.1
+adds it there.
+
 The `pool_secret` privilege requirement scoped the attack to
 clerk-operator-level threats, but defense-in-depth at the library
 boundary is cheap and right.
@@ -350,7 +380,9 @@ Documented in `docs/src/reference/proofs.md`. Worth re-emphasizing in
 ### #6 — viewing_keys: AEAD key/nonce derivation share the ENVELOPE_DOMAIN tag
 
 **Found:** 2026-05-01
-**Status:** documented, no fix
+**Fixed:** v0.1.1 — the key derives under `cipher-clerk/envelope-key/v3`
+and the nonce under `cipher-clerk/envelope-nonce/v3`; v2 envelopes no
+longer open.
 
 `derive_aead_key(shared, e_pk)` and `derive_aead_nonce(e_pk)` both
 hash under `ENVELOPE_DOMAIN = b"cipher-clerk/envelope/v2"`,
@@ -602,13 +634,16 @@ All 10 modules reviewed. 13 findings logged:
 | Severity | Count | Resolution |
 |---|---|---|
 | 🔴 | 1 | Fixed (#1: disclosure transfer-amount-equals domain mismatch — was breaking CLI verify of legacy files end-to-end) |
-| 🟡 | 4 | Fixed: #2 (mini-clerk legacy domain rename), #5 (TimestampMustBeZero error reuse), #11 (notes::open spend_key↔owner check) — all surfaced fixable issues. One non-fixed: #6 (AEAD key/nonce share ENVELOPE_DOMAIN) — wire break to fix, deferred. |
+| 🟡 | 4 | Fixed: #2 (mini-clerk legacy domain rename), #5 (TimestampMustBeZero error reuse), #11 (notes::open spend_key↔owner check) — all surfaced fixable issues. #6 (AEAD key/nonce share ENVELOPE_DOMAIN) was deferred as a wire break and is fixed in v0.1.1. |
 | 🟢 | 8 | Documented as design choices or recommendations for future callers (#3, #4, #7, #8, #9, #10, #12, #13) |
 
-**No fundamental soundness flaws surfaced.** The findings are evenly
-split between (a) actual bugs (3 fixed, 1 deferred), (b) UX/error-
-clarity issues (1 fixed), and (c) documented-design-choice clarity
-notes that surface gotchas for future callers.
+This audit reported no fundamental soundness flaws. **That conclusion
+is withdrawn:** the design and implementation review of 2026-10-15
+found F1, F2, F3 and F5, summarised at the top of this document. The
+findings above were split between (a) actual bugs (3 fixed, 1
+deferred), (b) UX/error-clarity issues (1 fixed), and (c)
+documented-design-choice clarity notes that surface gotchas for
+future callers.
 
 **Lifting `fmd-experimental` consideration:** the FMD module surfaced
 two 🟢-level findings (#12 r=0 degenerate, #13 per-index byte wrap),
@@ -619,8 +654,9 @@ VOS actor in a sibling repo) exercises the API end-to-end and
 nothing surfaces in production-shape testing.
 
 **Recommended pre-publication checklist** (in order):
-1. ✅ Self-audit complete — this doc.
-2. ✅ All 🔴 findings fixed (one was found, fixed).
+1. ✅ Self-audit complete — this doc. It missed F1–F3 and F5.
+2. All 🔴 findings fixed. This audit's one was; the review's F5 is
+   open, and F1 and F3 have interim fixes only.
 3. ✅ All in-scope 🟡 findings fixed (3 of 4; one deferred with
    rationale).
 4. First real-world consumer (VOS actor) exercises the API.

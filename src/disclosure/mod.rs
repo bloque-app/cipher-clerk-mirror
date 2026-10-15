@@ -1,5 +1,8 @@
 //! Disclosure-proof helpers — small "yes/no" claims about ledger state.
 //!
+//! **Not for value.** Each statement compares values the prover supplies
+//! and reads no ledger state; `transfer_existed` checks nothing.
+//!
 //! Each helper packages a single bit-of-truth a clerk can attest to
 //! without revealing additional state. Today's bodies are *signed
 //! assertions* by the clerk's key — useful when the verifier trusts

@@ -1,6 +1,10 @@
 //! Diversifier-based stealth addresses (Penumbra-compatible scheme,
 //! ported to Ristretto255).
 //!
+//! **Not for value.** An unaudited port, and a note sent to a stealth
+//! address has owner `pk_d`, which no spend key matches, so
+//! `notes::open` cannot spend it.
+//!
 //! **EXPERIMENTAL.** Gated behind the `stealth-experimental` feature.
 //! Direct port of Penumbra's diversifier-based payment-address
 //! construction from Decaf377 to Ristretto255. Both groups are

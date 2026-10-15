@@ -1,8 +1,14 @@
 //! Notes & nullifiers — L2 graph privacy.
 //!
-//! L2 hides not just amounts but *the graph itself*: the clerk learns
-//! that some notes were spent and others created, but not which user
-//! is involved. Same model as Zcash, Penumbra, or Aztec.
+//! **Not for value.** The owner and nullifier rules are interim checks
+//! with no spend proof, and identical notes minted by separate
+//! transactions still share a nullifier. Inside one clerk the pool
+//! hides nothing from the operator, who holds the pool key and sees
+//! every seal and open, and the pool rebuilds its tree on every insert.
+//!
+//! L2 is meant to hide not just amounts but *the graph itself*: the
+//! clerk would learn that some notes were spent and others created, but
+//! not which user is involved. Same model as Zcash, Penumbra, or Aztec.
 //!
 //! ## What works today
 //!
