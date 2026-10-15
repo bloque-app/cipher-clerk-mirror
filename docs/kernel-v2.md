@@ -1,14 +1,13 @@
 # The v0.2 kernel surface
 
 The kernel's public shape under D1, D2 and D4 of
-`docs/viability-plan.md`, settled before the port. `src/kernel_v2/`
-builds it as a test-only prototype that uses only `core` and `alloc`
-and none of the v0.1 kernel.
+`docs/viability-plan.md`. It uses only `core` and `alloc`, and builds
+for `riscv32imac-unknown-none-elf`.
 
 ## `ValueModel`: the amount seam (D1)
 
 ```rust
-pub trait Codec: Sized {           // canonical bytes, read off the front of input
+pub trait Codec: Sized {           // crate::codec: canonical bytes, read off the front of input
     fn encode(&self, out: &mut Vec<u8>);
     fn decode(input: &mut &[u8]) -> Option<Self>;  // None: bytes encode never makes
 }
@@ -19,22 +18,23 @@ pub trait ValueModel: Codec + Clone + PartialEq + Debug {
     fn zero() -> Self;
     fn add(&self, rhs: &Self) -> Option<Self>;   // None: out of range
     fn sub(&self, rhs: &Self) -> Option<Self>;
-    fn check_zero_sum(entries: &[Entry<Self>], w: &Self::Witness) -> Result<(), Status>;
-    fn check_non_negative(nets: &[Net<'_, Self>], w: &Self::Witness) -> Result<(), Status>;
+    fn check_zero_sum(entries: &[Entry<Self>], w: &Self::Witness) -> Result<(), EventStatus>;
+    fn check_non_negative(nets: &[Net<'_, Self>], w: &Self::Witness) -> Result<(), EventStatus>;
 }
 
-pub struct Net<'a, V> {            // a flagged account's touched layer, after the deltas
-    pub account: AccountId, pub layer: Layer, pub normal: Direction,
-    pub balance: &'a BalancePair<V>,
-    pub reduced: bool,             // moved against its normal side by this event
+pub enum NetKind { Available, Encumbered }
+pub struct Net<'a, V> {            // a net of a flagged account, after the deltas
+    pub account: AccountId, pub kind: NetKind, pub normal: Direction,
+    pub balances: &'a [BalancePair<V>; Layer::COUNT],
+    pub reduced: bool,             // some delta of the event lowered it
 }
 ```
 
 - **The kernel touches amounts only through the model:**
   - zero-sum, once per event, over all its entries;
   - deltas, through `add` and `sub`; `None` is `OverflowsBalance`;
-  - negativity, once per event, over every touched layer of every
-    flagged account.
+  - negativity, once per event, over the nets of every flagged
+    account it touches.
 - **`Witness: Codec` now:** the host logs every input with its
   witness, so the first VOS use encodes it, and a bound added later
   would change every implementor. `Codec` is the seed of D3's shared
@@ -48,21 +48,49 @@ pub struct Net<'a, V> {            // a flagged account's touched layer, after t
 - zero-sum adds each `(ledger, layer)` group in `u128`, so it cannot
   overflow;
 - `BalancePair<Value>::net(normal) -> i128` is `dr − cr` when
-  debit-normal and `cr − dr` when credit-normal; below zero is
-  `BalanceMustNotBeNegative`;
+  debit-normal and `cr − dr` when credit-normal;
+- a net below zero is `BalanceMustNotBeNegative`;
 - a balance side past `u64::MAX` is `OverflowsBalance`.
+
+## Holds: what a flagged account may spend (F26)
+
+An account flagged `BALANCE_MUST_NOT_BE_NEGATIVE` keeps two nets
+non-negative, as TigerBeetle does:
+
+- **`Available`: the Settled net less the holds against it.** A pending
+  entry on the account's reducing side (a debit of a credit-normal
+  account, a credit of a debit-normal one) holds its amount from the
+  moment the pending is created until it is posted or voided. A
+  pending entry on the normal side counts only once posted. In
+  `Value`, `available = settled.net(normal) − pending[reducing side]`.
+- **`Encumbered`: the Encumbrance layer's own net.** Encumbrance is
+  collateral moved only by ordinary entries, with no kernel release, so
+  it is a bucket of its own: it neither holds against nor adds to what
+  the account can spend. A hold on spendable funds is a pending
+  transfer.
+
+The check runs when an event touches a net: a transfer or a pending
+over the layers its entries name, a post or void over the Pending and
+Settled layers it moves. `reduced` comes from the deltas, summed per
+entry: a post releases a hold and settles the same amount, so it leaves
+`Available` where it was; a void raises it. **No post or void reduces a
+net:** the hold was taken, and checked, when the pending was created.
+
+Before v0.2 each layer was checked on its own, and finalization not at
+all, so a reservation could fund a spend that was never received (F26
+in the plan).
 
 ## `Authority`: who each event acts for (D2)
 
 ```rust
-pub type Owner = [u8; 32];
+pub type Owner = [u8; 32];         // crate::ids
 pub struct Authority { owners: Vec<Owner>, host: bool }  // sorted, unique, never zero
-// Authority::of(ids), ::host(), .with_host(), .is_host()
+// Authority::of(ids), ::host(), .with_host(), .is_host(), .owners()
 // .controls(&account) for an account, .holds(&id) for a registrar
 
 pub struct Authorized<T, W = ()> { pub event: T, pub authority: Authority, pub witness: W }
 pub type TransferEvent<V> = Authorized<Transfer<V>, V::Witness>;
-pub struct EventResult { pub timestamp: u64, pub status: Status }  // timestamp 0 if refused
+pub struct EventResult { pub timestamp: u64, pub status: EventStatus }  // timestamp 0 if refused
 
 pub fn apply_batch<S: LedgerState>(
     state: &mut S, events: &[TransferEvent<S::Value>], ts: u64) -> Vec<EventResult>;
@@ -106,18 +134,45 @@ into a liability or equity account, which its owner need not accept.
 - So issuance needs the bank, a withdrawal needs the user and the
   bank, a payment between wallets needs only the payer, and moving an
   asset between holders needs both.
-- Every layer an event reduces then has its owner present, who can
-  supply the proof a confidential model asks for.
+
+**The ownership convention the rule rests on.** The first row trusts a
+debit-normal account's owner to vouch that its asset grew. On a ledger
+holding deposits, debit-normal accounts therefore belong to a party
+trusted with that (the operator or a custodian), and an obligation
+belongs to its creditor: a customer owns the liability the ledger owes
+them. `conventions::Holder` enforces it when accounts are opened
+through it: a `Holder::User` cannot open a debit-normal account. The
+kernel does not know who is a user; a registrar that gives a user a
+debit-normal account lets that user vouch for assets that never
+arrived.
 
 | Event | The authority must hold |
 |---|---|
 | a transfer | the rule over its entries |
+| creating a pending | the rule over its entries: its debtors |
+| posting or voiding a pending | the owners its credit entries name |
 | `CLOSING_DEBIT`, `CLOSING_CREDIT` | also the owner of every account it closes |
 | a void | the rule over the void's own mirrored entries: the original's creditors, and its debtors where the void reduces them |
-| posting or voiding a pending | the rule over the stored pending's entries |
 | `IMPORTED` | the host marker, besides the rule |
 | account creation | the journal's `registrar` |
+| every event | at least one owner of an account it touches |
 
+- **Two-phase payments: the payee consents.** Creating a pending
+  carries its debtors' authority, which takes the hold. Posting or
+  voiding it needs the authority of the owners its credit entries
+  name, so the payee captures or releases the reservation and the
+  payer cannot claw it back. *This is a decision the owner may
+  overturn;* the alternative is the rule over the pending's entries,
+  which would make the payer consent instead.
+- **Every event acts for someone.** A balanced transfer that moves
+  value has a debit, which needs its owner already; the last row
+  refuses the rest, such as a zero credit under an empty authority,
+  which would restamp an account and spend an external id.
+- **A reduction has its owner present.** Every entry that lowers a
+  flagged account's net is on its reducing side and needs its owner,
+  and no post or void lowers one (holds, above). So the owner who can
+  make the balance proof a confidential model asks for is always
+  present when one is needed.
 - A missing owner is `Unauthorized`. `IMPORTED` without the marker is
   `ImportedRequiresHost`, which closes F15 in the kernel.
 - **The kernel authorizes after loading accounts,** so a caller learns
@@ -156,6 +211,8 @@ pub trait LedgerState {
   journals;** the kernel only reads them.
 - **`StagedLedger` stays** for chain rollback; the host stages
   durability.
+- **`MemLedger` is the reference store:** every table in a `BTreeMap`,
+  plus an account-history index.
 
 ## Records
 
@@ -176,30 +233,35 @@ pub trait LedgerState {
   - `timestamp` goes, to the transfer's;
   - `ledger` and `code` stay: the client's labels, which zero-sum
     groups by and F2's check compares with the account.
+- **Each record has one `Codec` encoding:** fields in declaration
+  order, integers little-endian, an `Option` as `0` or `1` and the
+  value, a `Vec` as a `u32` count and the items. D3 adds version bytes
+  and domain tags. The rkyv derives stay for transports that speak it.
 
 ## Where the witness travels
 
 - **One `V::Witness` per event,** beside the transfer and its
   authority: logged with the input, never stored with the record.
 - **The kernel never reads it.** It hands it to both checks, each
-  called once per event, so a model can verify one aggregated proof
-  for each part.
+  called at most once per event, so a model can verify one aggregated
+  proof for each part. A post or void has no entries of its own, so
+  only the negativity check sees its witness.
 - **A confidential model's witness has two parts:**
   - **entry range proofs, checked in `check_zero_sum`,** which alone
     sees the amounts. Without them, a negative amount credited to an
     unflagged account drains it. The zero-sum itself needs no witness:
     the commitments are summed homomorphically;
-  - **balance proofs, checked in `check_non_negative`:** one per
-    flagged account and layer the event reduced, showing the new net
-    is non-negative. Its owner, present by the rule above, makes it
-    from the blinding it tracks. A layer only credited on its normal
-    side grew and needs none, which is why the kernel reports
-    `reduced`.
+  - **balance proofs, checked in `check_non_negative`:** one per net
+    the event reduced, showing it is still non-negative. The
+    account's owner, present by the rule above, makes it from the
+    blindings it tracks. A net the event did not reduce needs none,
+    which is why the kernel reports `reduced`.
 - **A plain model passes `()`,** which `Authorized::new` fills in.
 
 ## Statuses
 
-The port's full set; D3 pins their codes.
+`EventStatus`, numbered as listed in the code; numbers of retired
+statuses stay reserved, and D3 pins the rest.
 - **Fields:** `IdMustNotBeZero`, `JournalIdMustNotBeZero`,
   `LedgerMustNotBeZero`, `EntriesMustNotBeEmpty`, `InvalidOwner`.
 - **Existence:** `AccountNotFound`, `TransferNotFound`,
@@ -225,40 +287,30 @@ The port's full set; D3 pins their codes.
   `ImportedTimestampMustPostdateAccount`.
 
 Gone:
-- `InvalidSignature` and `SignatureCountMismatch` move to the
-  `signatures` helper;
+- `InvalidSignature` and `SignatureCountMismatch` become the
+  `signatures` helper's `SignatureError`;
 - `InvalidAmount`, `RangeCheckFailed` and `BlindingMismatch` go with
   the Pedersen model;
 - `DuplicateEntryId` and `EntryTransferIdMismatch` go with the entry
   fields;
 - `InvalidAuthKey` becomes `InvalidOwner`.
 
-## The prototype
+## The `signatures` helper
 
-`src/kernel_v2/` adds a single-event kernel (no chains, pending
-transfers or voids); `KvLedger`, a `LedgerState` over one
-`BTreeMap<Vec<u8>, Vec<u8>>` keyed by table tag and id, holding
-`Codec` rows and logging every key it reads or writes; and `Listed`,
-a test model whose witness is not `()`. Its tests:
-- **apply one plain two-entry transfer** under its owners' authority,
-  and assert the result's timestamp, the balances and nets, the
-  encoding round trip and the exact keys: one transfer read, two
-  account reads, two account writes, one transfer write;
-- **pin the rule:** the asset drain and the fabricated deposit
-  refused; a push payment on the payer alone; a withdrawal on both;
-- **pin the rest:** `IMPORTED` without the marker, under the marker
-  alone, at zero and before an account's timestamp; `CLOSING_CREDIT`
-  without the creditor; creation without the registrar, against a
-  zero registrar and with a zero owner; an overdraft, an overflow and
-  an unbalanced transfer;
-- **carry a `Listed` witness through `apply_batch`** and its encoding:
-  the kernel reports a credited layer as not reduced and a debited one
-  as reduced, and a wrong witness is `InvalidWitness`.
+Feature `signatures`; the kernel never calls it. `Signed<T>` carries an
+event and `(AuthKey, Signature)` pairs over its signing payload, a
+domain tag (`cipher-clerk/transfer/v2`, `cipher-clerk/account/v2`)
+followed by the event's `Codec` encoding. `Signed::authority` verifies
+every pair, refuses the identity key (F13), and returns the authority
+of the keys that signed; which owners the event needs is the kernel's
+rule, so the signers follow no order.
 
-The module's files build for `riscv32imac-unknown-none-elf`.
+## Its tests
 
-## Open question for the owner
-
-May a payee void a pending transfer alone? Under the rule, posting or
-voiding a pending needs its payer, since the pending's debit is
-theirs.
+`tests/kernel/` states every rule above once, as functions generic over
+a `Model` (a `ValueModel` the harness can build amounts and witnesses
+for), and `spec!` runs each for `Value`. A second model adds one line
+to `spec!`. Beside the rules they pin the surface: the exact point keys
+a transfer reads and writes on a key-value store holding `Codec` rows,
+one authority form, one value width, and a witness that is not `()`
+meeting the nets an event reduced.

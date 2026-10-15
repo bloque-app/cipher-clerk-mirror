@@ -13,6 +13,8 @@
 //!   trait's blanket `impl for u32` keeps numeric literals working.
 //! - [`AccountCode`] + [`BankCode`] — same pattern for the `u16`
 //!   account-type tag.
+//! - [`Holder`] — who may own which kind of account on a ledger that
+//!   holds deposits.
 //!
 //! Bring your own currency enum for crypto / multi-asset deployments:
 //!
@@ -42,6 +44,7 @@
 //! `ledger` ids cannot transact directly, regardless of which enum
 //! produced the id. Pick a stable allocation per deployment.
 
+use crate::ids::Owner;
 use crate::types::Direction;
 
 /// Application taxonomy of account kinds. Five values mapping down to
@@ -72,6 +75,37 @@ impl AccountKind {
         }
     }
 }
+
+/// Who holds an account on a ledger that holds deposits.
+///
+/// The authority rule trusts a debit-normal account's owner to vouch
+/// that its asset grew: debiting it needs no one else. So only a party
+/// trusted with that, the operator or a custodian, may own one. A user
+/// owns what the ledger owes them, which is credit-normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    /// The operator or a custodian, trusted to vouch for assets.
+    Operator(Owner),
+    /// A customer of the ledger.
+    User(Owner),
+}
+
+impl Holder {
+    pub fn owner(self) -> Owner {
+        match self {
+            Holder::Operator(owner) | Holder::User(owner) => owner,
+        }
+    }
+
+    /// Whether this holder may own an account of `kind`.
+    pub fn may_hold(self, kind: AccountKind) -> bool {
+        matches!(self, Holder::Operator(_)) || kind.normal_balance() == Direction::Credit
+    }
+}
+
+/// A user was to own a debit-normal account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserMayNotHold(pub AccountKind);
 
 /// Conversion to the kernel's 32-bit currency tag stored in
 /// `Account.ledger`.

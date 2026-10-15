@@ -1,5 +1,9 @@
 use rkyv::{Archive, Deserialize, Serialize};
 
+/// Who owns an account or registers a journal's accounts: an identity
+/// id under VOS, or a public key standalone. Never zero.
+pub type Owner = [u8; 32];
+
 macro_rules! id_newtype {
     ($name:ident, $size:expr) => {
         #[derive(

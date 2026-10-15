@@ -18,6 +18,9 @@ members = ["cli"]
 default = []
 # Off-VM helpers: signing, commitment generation, hash-to-curve. Pulls in rand.
 signing = ["dep:rand_core", "rand_core/getrandom"]
+# Edge helper turning Schnorr-signed events into kernel authorities, for
+# standalone hosts. The kernel never calls it.
+signatures = []
 # Off-VM convenience: in-memory LedgerState + Oracle, ergonomic commit
 # helpers, ID random generators. Implies signing.
 helpers = ["signing"]

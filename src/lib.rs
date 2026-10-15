@@ -80,6 +80,7 @@
 extern crate alloc;
 
 pub mod batch;
+pub mod codec;
 pub mod conventions;
 pub mod crypto;
 pub mod error;
@@ -92,8 +93,10 @@ pub mod types;
 #[cfg(feature = "helpers")]
 pub mod helpers;
 
-#[cfg(test)]
-mod kernel_v2;
+pub mod kernel_v2;
+
+#[cfg(feature = "signatures")]
+pub mod signatures;
 
 // === Roadmap modules ===
 // Skeletons with documented signatures; bodies land in subsequent releases.

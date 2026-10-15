@@ -24,6 +24,13 @@ impl AuthKey {
     }
 }
 
+/// A public key owns accounts by its bytes when used standalone.
+impl From<AuthKey> for crate::ids::Owner {
+    fn from(key: AuthKey) -> Self {
+        key.0
+    }
+}
+
 /// A 64-byte signature authorizing a transfer. The kernel checks one
 /// of these per debited account on every transfer.
 #[derive(Archive, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
