@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use cipher_clerk::codec::{self, Record, Tagged};
 use cipher_clerk::payment;
 use cipher_clerk::prelude::*;
-use cipher_clerk::settlement::{ReconcileError, WindowError, reconcile, window};
+use cipher_clerk::settlement::{Reads, ReconcileError, WindowError, reconcile, window};
 
 mod spaces;
 use spaces::*;
@@ -24,12 +24,18 @@ struct Peers {
 }
 
 fn peers() -> Peers {
+    let mut p = unpeered();
+    p.a.peer_with(SPACE_B, USD);
+    p.b.peer_with(SPACE_A, USD);
+    p
+}
+
+/// The same, with no pseudo-accounts yet.
+fn unpeered() -> Peers {
     let mut a = Space::new(SPACE_A);
     let mut b = Space::new(SPACE_B);
     let alice = a.funded(ALICE, USD, 1_000_000);
     let bob = b.funded(BOB, USD, 1_000_000);
-    a.peer_with(SPACE_B, USD);
-    b.peer_with(SPACE_A, USD);
     Peers {
         a,
         b,
@@ -115,6 +121,17 @@ impl Peers {
     }
 }
 
+/// What a host hands `window`: each row at `anchor_j` with its row at
+/// `anchor_i`, `None` where it read the account as absent there.
+fn reads(at_i: &[Account<Value>], at_j: &[Account<Value>]) -> Vec<Reads> {
+    at_j.iter()
+        .map(|row| Reads {
+            at_i: at_i.iter().find(|r| r.id == row.id).cloned(),
+            at_j: row.clone(),
+        })
+        .collect()
+}
+
 /// Both spaces' statements for the window from `i` to `j`.
 fn statements(
     i: u64,
@@ -122,8 +139,8 @@ fn statements(
     j: u64,
     at_j: &[Vec<Account<Value>>; 2],
 ) -> (NetFlow, NetFlow) {
-    let a = window(SPACE_A, anchor(i), &at_i[0], anchor(j), &at_j[0]).unwrap();
-    let b = window(SPACE_B, anchor(i), &at_i[1], anchor(j), &at_j[1]).unwrap();
+    let a = window(SPACE_A, anchor(i), anchor(j), &reads(&at_i[0], &at_j[0])).unwrap();
+    let b = window(SPACE_B, anchor(i), anchor(j), &reads(&at_i[1], &at_j[1])).unwrap();
     (a, b)
 }
 
@@ -155,11 +172,9 @@ fn a_window_nets_the_payments_between_its_anchors() {
     assert_eq!(reconcile(&a, &b), Ok(()));
     assert_eq!(reconcile(&b, &a), Ok(()));
     // The rows may come in either order.
-    let reversed: Vec<_> = at_2[0].iter().rev().cloned().collect();
-    assert_eq!(
-        window(SPACE_A, anchor(1), &at_1[0], anchor(2), &reversed),
-        Ok(a)
-    );
+    let mut reversed = reads(&at_1[0], &at_2[0]);
+    reversed.reverse();
+    assert_eq!(window(SPACE_A, anchor(1), anchor(2), &reversed), Ok(a));
 }
 
 #[test]
@@ -187,7 +202,7 @@ fn a_window_sums_every_journal_with_the_peer() {
     let mut p = peers();
     let second = p.a.add_journal();
     let dave = p.a.funded_in(second, ALICE, USD, 1_000);
-    let (outgoing_2, incoming_2) = p.a.peer_in(second, SPACE_B, USD);
+    let (outgoing_2, _) = p.a.peer_in(second, SPACE_B, USD);
     let at_1 = p.read();
     p.pay(true, 100, true);
     // Dave pays Bob from A's second journal.
@@ -213,9 +228,8 @@ fn a_window_sums_every_journal_with_the_peer() {
     let partial = window(
         SPACE_A,
         anchor(1),
-        &first_only(&at_1[0]),
         anchor(2),
-        &first_only(&at_2[0]),
+        &reads(&first_only(&at_1[0]), &first_only(&at_2[0])),
     )
     .unwrap();
     assert_eq!(partial.net, 100);
@@ -223,20 +237,109 @@ fn a_window_sums_every_journal_with_the_peer() {
         reconcile(&partial, &b),
         Err(ReconcileError::NetsDoNotCancel)
     );
-    // Each journal's pair is whole, and the same at both anchors.
-    let without = |rows: &[Account<Value>], id: AccountId| -> Vec<Account<Value>> {
-        rows.iter().filter(|r| r.id != id).cloned().collect()
-    };
-    let half_pair = without(&at_2[0], incoming_2.id);
+}
+
+#[test]
+fn a_pair_created_inside_the_window_counts_from_zero() {
+    let mut p = peers();
+    p.pay(true, 500, true);
+    let at_1 = p.read();
+    // A opens a second journal and its pair with B after anchor 1, and
+    // Dave pays Bob through it.
+    let second = p.a.add_journal();
+    let dave = p.a.funded_in(second, ALICE, USD, 1_000);
+    let (outgoing_2, _) = p.a.peer_in(second, SPACE_B, USD);
+    p.pay(true, 100, true);
+    let id = p.a.fresh();
+    let (sent, message) =
+        payment::send(SPACE_A, 50, &dave, &outgoing_2, p.bob.id, Value(30), id).unwrap();
+    assert_eq!(p.a.apply(sent, &[ALICE, OPERATOR]), EventStatus::Created);
+    p.deliver(&message);
+    let at_2 = p.read();
+    p.pay(true, 5, true);
+    let at_3 = p.read();
+
+    // The new pair is read as absent at anchor 1, and counts in full.
+    let pair_absent: Vec<_> = reads(&at_1[0], &at_2[0])
+        .into_iter()
+        .filter(|r| r.at_j.journal_id == second)
+        .collect();
+    assert_eq!(pair_absent.len(), 2);
+    assert!(pair_absent.iter().all(|r| r.at_i.is_none()));
+    let (a, b) = statements(1, &at_1, 2, &at_2);
+    assert_eq!((a.net, b.net), (130, -130));
+    assert_eq!(reconcile(&a, &b), Ok(()));
+    // The next window counts only what it moved after anchor 2.
+    let (next_a, next_b) = statements(2, &at_2, 3, &at_3);
+    assert_eq!((next_a.net, next_b.net), (5, -5));
+    assert_eq!(reconcile(&next_a, &next_b), Ok(()));
+
+    // Left out of the window it was created in, Dave's payment would
+    // count in no window: from anchor 2 on it is in the pair's baseline.
+    let without_it: Vec<_> = reads(&at_1[0], &at_2[0])
+        .into_iter()
+        .filter(|r| r.at_j.journal_id != second)
+        .collect();
+    let without_it = window(SPACE_A, anchor(1), anchor(2), &without_it).unwrap();
+    assert_eq!(without_it.net, 100);
     assert_eq!(
-        window(SPACE_A, anchor(1), &at_1[0], anchor(2), &half_pair),
-        Err(WindowError::RowsIncomplete)
+        reconcile(&without_it, &b),
+        Err(ReconcileError::NetsDoNotCancel)
     );
-    let one_journal_later = first_only(&at_2[0]);
+}
+
+#[test]
+fn a_lone_half_counts() {
+    let mut p = unpeered();
+    // A only ever pays B, so it holds `outgoing_to(B)` alone; B opens
+    // `incoming_from(A)` alone, on its first receipt, inside the window.
+    p.a.open_pseudo(PseudoAccount::outgoing_to(p.a.journal, SPACE_B, USD));
+    let at_1 = p.read();
+    assert_eq!((at_1[0].len(), at_1[1].len()), (1, 0));
+    let first = p.send(true, 70);
+    p.b.open_pseudo(PseudoAccount::incoming_from(p.b.journal, SPACE_A, USD));
+    p.deliver(&first);
+    p.pay(true, 5, true);
+    let at_2 = p.read();
+    p.pay(true, 10, true);
+    let at_3 = p.read();
+
+    // Each twin, absent at both anchors, contributes nothing.
+    let (a, b) = statements(1, &at_1, 2, &at_2);
+    assert_eq!((a.net, b.net), (75, -75));
+    assert_eq!(reconcile(&a, &b), Ok(()));
+    let (a, b) = statements(2, &at_2, 3, &at_3);
+    assert_eq!((a.net, b.net), (10, -10));
+    assert_eq!(reconcile(&a, &b), Ok(()));
+    // An empty window states nothing.
     assert_eq!(
-        window(SPACE_A, anchor(1), &at_1[0], anchor(2), &one_journal_later),
-        Err(WindowError::RowsIncomplete)
+        window(SPACE_B, anchor(1), anchor(2), &reads(&at_1[1], &at_1[1])),
+        Err(WindowError::NoRows)
     );
+}
+
+#[test]
+fn an_absence_claimed_for_a_row_that_exists_is_the_hosts_to_witness() {
+    let mut p = peers();
+    p.pay(true, 500, true);
+    let at_1 = p.read();
+    p.pay(true, 100, true);
+    let at_2 = p.read();
+    let (_, b) = statements(1, &at_1, 2, &at_2);
+
+    // A host that claims A's `outgoing_to(B)` absent at anchor 1, where
+    // it held 500, counts the 500 again. The library cannot tell the
+    // claim from a proof: the host proves every absence against the
+    // anchor's root. B's statement refuses to pair with it.
+    let mut lied = reads(&at_1[0], &at_2[0]);
+    for read in &mut lied {
+        if read.at_j.code == cipher_clerk::conventions::OUTGOING {
+            read.at_i = None;
+        }
+    }
+    let a = window(SPACE_A, anchor(1), anchor(2), &lied).unwrap();
+    assert_eq!(a.net, 600);
+    assert_eq!(reconcile(&a, &b), Err(ReconcileError::NetsDoNotCancel));
 }
 
 #[test]
@@ -263,7 +366,7 @@ fn a_window_refuses_rows_that_disagree() {
     let at_i = &at_1[0];
     let at = |rows: &[&Account<Value>]| rows.iter().map(|a| (*a).clone()).collect::<Vec<_>>();
     let refused = |rows_at_j: Vec<Account<Value>>| {
-        window(SPACE_A, anchor(1), at_i, anchor(2), &rows_at_j).map(|n| n.net)
+        window(SPACE_A, anchor(1), anchor(2), &reads(at_i, &rows_at_j)).map(|n| n.net)
     };
 
     assert_eq!(
@@ -274,10 +377,9 @@ fn a_window_refuses_rows_that_disagree() {
         refused(at(&[&outgoing, &in_eur])),
         Err(WindowError::RowsDisagree)
     );
-    assert_eq!(refused(at(&[&outgoing])), Err(WindowError::RowsIncomplete));
     assert_eq!(
         refused(at(&[&outgoing, &outgoing, &incoming])),
-        Err(WindowError::RowsIncomplete)
+        Err(WindowError::RowRepeated)
     );
     assert_eq!(
         refused(at(&[&outgoing, &decoy])),
@@ -296,19 +398,42 @@ fn a_window_refuses_rows_that_disagree() {
         Err(WindowError::RowsDisagree)
     );
     assert_eq!(refused(at(&[&outgoing, &incoming])), Ok(10));
-    // Rows that disagree with each other at the first anchor too.
-    let mixed = at(&[&outgoing, &from_c]);
+    assert_eq!(refused(Vec::new()), Err(WindowError::NoRows));
+
+    // A read at `anchor_i` must be of the same account, and a
+    // pseudo-account.
+    let crossed = [
+        Reads {
+            at_i: Some(at_i[1].clone()),
+            at_j: outgoing.clone(),
+        },
+        Reads {
+            at_i: Some(at_i[0].clone()),
+            at_j: incoming.clone(),
+        },
+    ];
     assert_eq!(
-        window(SPACE_A, anchor(1), &mixed, anchor(2), &mixed),
+        window(SPACE_A, anchor(1), anchor(2), &crossed),
         Err(WindowError::RowsDisagree)
+    );
+    let decoy_at_i = [Reads {
+        at_i: Some(Account {
+            id: AccountId([9; 16]),
+            ..at_i[0].clone()
+        }),
+        at_j: outgoing.clone(),
+    }];
+    assert_eq!(
+        window(SPACE_A, anchor(1), anchor(2), &decoy_at_i),
+        Err(WindowError::NotAPseudoAccount)
     );
 
     // The anchors must close later windows, and the peer be another
     // space.
-    let at_j = at(&[&outgoing, &incoming]);
+    let both = reads(at_i, &at(&[&outgoing, &incoming]));
     for (i, j) in [(2, 2), (2, 1)] {
         assert_eq!(
-            window(SPACE_A, anchor(i), at_i, anchor(j), &at_j),
+            window(SPACE_A, anchor(i), anchor(j), &both),
             Err(WindowError::AnchorsOutOfOrder)
         );
     }
@@ -316,7 +441,7 @@ fn a_window_refuses_rows_that_disagree() {
     own.peer_with(SPACE_A, USD);
     let rows = own.rows_with(SPACE_A, USD);
     assert_eq!(
-        window(SPACE_A, anchor(1), &rows, anchor(2), &rows),
+        window(SPACE_A, anchor(1), anchor(2), &reads(&rows, &rows)),
         Err(WindowError::SameSpace)
     );
 }

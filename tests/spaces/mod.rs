@@ -103,9 +103,14 @@ impl Space {
         peer: SpaceId,
         currency: u32,
     ) -> (Account<Value>, Account<Value>) {
-        let outgoing = PseudoAccount::outgoing_to(journal, peer, currency).open(OPERATOR);
-        let incoming = PseudoAccount::incoming_from(journal, peer, currency).open(OPERATOR);
-        (self.create(outgoing), self.create(incoming))
+        let outgoing = self.open_pseudo(PseudoAccount::outgoing_to(journal, peer, currency));
+        let incoming = self.open_pseudo(PseudoAccount::incoming_from(journal, peer, currency));
+        (outgoing, incoming)
+    }
+
+    /// One pseudo-account, without its twin.
+    pub fn open_pseudo(&mut self, pseudo: PseudoAccount) -> Account<Value> {
+        self.create(pseudo.open(OPERATOR))
     }
 
     pub fn account(&self, id: AccountId) -> Account<Value> {
@@ -146,6 +151,8 @@ impl Space {
     /// This space's pseudo-account rows with `peer` in `currency`, in
     /// every journal that holds them, as stored now: what a host reads
     /// at an anchor.
+    /// Those absent now are left out: a host proves their absence
+    /// against the anchor's root.
     pub fn rows_with(&self, peer: SpaceId, currency: u32) -> Vec<Account<Value>> {
         self.journals
             .iter()

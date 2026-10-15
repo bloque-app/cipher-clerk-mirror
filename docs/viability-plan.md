@@ -245,9 +245,9 @@ flagged accounts that both receive and make reservations.
       raw external id could spend a payment's before it arrives, so
       `conventions::client_external_id` gives client keys a namespace
       of their own, and the host must use it.
-  - **The window statement** `settlement::window(rows_at_i, rows_at_j)`
-    derives `to_space` and `currency` from the rows, and refuses rows
-    that disagree.
+  - **The window statement** `settlement::window(reads)`, over each
+    pseudo-account's rows at the two anchors, derives `to_space` and
+    `currency` from the rows, and refuses rows that disagree.
     - `from_space` and the window come from the anchors the host binds.
     - The attestable's public output is
       `(from_space, to_space, currency, anchor_i, anchor_j, net: i128)`.
@@ -278,6 +278,12 @@ flagged accounts that both receive and make reservations.
     one JAM-derived schedule; no void of a payment; B's exposure,
     bounded by a cap or by holding inbound credits; undeliverable
     payments to suspense, bounced as payments.
+  - **From the check of the multi-journal window,** fixed: a pair
+    created between the anchors wedged its window for ever, since its
+    first payments landed in its baseline. A pseudo-account the host
+    proved absent at `anchor_i` (`Reads::at_i = None`) now counts from
+    zero, and a lone half counts without its twin; absence is
+    witnessed, never asserted.
   - This resolves F4, F5, F6, F10 and F11. Pseudo-accounts are credited
     by the agent on an authenticated message, never by an operator
     signature (F9).

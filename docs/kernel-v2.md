@@ -476,7 +476,9 @@ pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfe
   `outgoing_to(B)`. The destination and the currency come from the
   outgoing row. The transfer needs the payer's authority and the
   operator's, since `outgoing_to` refuses pushes: the agent gives the
-  operator's as it sends the message.
+  operator's as it sends the message. So only the agent builds
+  payments, which is the intent: a client cannot move `outgoing_to(B)`
+  without a message going out beside it.
 - **Space B's half** (`receive`): debit `incoming_from(A)`, credit the
   recipient, under the operator's authority. `sender` is the space the
   agent-pair transport authenticated, and a message whose `from_space`
@@ -513,8 +515,12 @@ pub struct NetFlow {                        // version 1, tag cipher-clerk/net-f
     pub anchor_i: Anchor, pub anchor_j: Anchor,
     pub net: i128,                          // positive: from_space owes to_space
 }
-pub fn window(space: SpaceId, anchor_i: Anchor, rows_at_i: &[Account<Value>],
-              anchor_j: Anchor, rows_at_j: &[Account<Value>]) -> Result<NetFlow, WindowError>;
+pub struct Reads {                          // one pseudo-account at the two anchors
+    pub at_i: Option<Account<Value>>,       // None: proven absent at anchor_i
+    pub at_j: Account<Value>,
+}
+pub fn window(space: SpaceId, anchor_i: Anchor, anchor_j: Anchor,
+              reads: &[Reads]) -> Result<NetFlow, WindowError>;
 pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
 ```
 
@@ -522,21 +528,43 @@ pub fn reconcile(a: &NetFlow, b: &NetFlow) -> Result<(), ReconcileError>;
   much more its `outgoing_to(peer)` rows grew than its
   `incoming_from(peer)` rows on the Settled layer, between the rows
   read at `anchor_i` and at `anchor_j`, summed over every journal that
-  holds a pair.
+  holds one.
+- **An account absent at `anchor_i` counts from zero.** A journal, or a
+  pair created lazily, may first exist inside the window; its whole
+  balance at `anchor_j` grew in it. Without this, a payment through a
+  pair created after `anchor_i` would sit in the pair's baseline from
+  the next window on and be netted in none, while the peer's statement
+  counts it, so no window from `anchor_i` would reconcile.
+- **Absence must be witnessed, never asserted.** The input says it:
+  `at_i: None` is the host's claim that it proved the account absent
+  against `anchor_i`'s root (the VOS tree's batch proof proves
+  non-inclusion). The library cannot tell a proof from a claim; a row
+  claimed absent that exists counts its whole balance, which is the
+  host's lie, and the peer's statement refuses to pair with it.
+- **A lone half counts.** A journal may hold an `outgoing_to` without
+  its `incoming_from`, or the reverse; the twin, absent at both
+  anchors, moved nothing and is left out. An account read at
+  `anchor_i` is read at `anchor_j` too: accounts are never deleted, so
+  `Reads` has no way to say otherwise.
+- **Which accounts exist is the host's to witness:** in every journal it
+  reads both pseudo-accounts the peer and the currency derive, and
+  leaves out only those absent at `anchor_j`. One left out that exists
+  skews the net, and `reconcile` refuses the pair unless the peer's
+  statement is skewed by the same amount.
 - **No free inputs.** `space` and the two anchors are what the host
   binds: the space whose state it read and the anchors it read the
   rows against. Everything else comes from the rows: `to_space` from
   their `user_data`, `currency` from their `ledger`, the direction of
   each from its `code`.
-- **Rows that disagree are refused:** not a pseudo-account, or a decoy
-  whose id does not derive from what it claims (`NotAPseudoAccount`);
-  a journal's pair not whole, a row repeated, or not the same accounts
-  at both anchors (`RowsIncomplete`); another peer or currency, or an
-  account whose owner changed between the anchors (`RowsDisagree`); a
-  row
-  at `anchor_j` older than at `anchor_i` (`RowsOutOfOrder`); a peer
-  that is the space itself (`SameSpace`); and anchors whose windows do
-  not increase (`AnchorsOutOfOrder`).
+- **Rows that disagree are refused:** no rows (`NoRows`); not a
+  pseudo-account, or a decoy whose id does not derive from what it
+  claims (`NotAPseudoAccount`); an account given twice
+  (`RowRepeated`); another peer or currency, a read at `anchor_i` of
+  another account than its read at `anchor_j`, or an account whose
+  owner changed between the anchors (`RowsDisagree`); a row at
+  `anchor_j` older than at `anchor_i` (`RowsOutOfOrder`); a peer that
+  is the space itself (`SameSpace`); and anchors whose windows do not
+  increase (`AnchorsOutOfOrder`).
 - **An anchor names its window,** so two spaces' statements, each over
   its own root chain, can be paired. Its root is what the JAM agent
   checks against the space's anchor sequence.

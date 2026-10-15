@@ -103,10 +103,13 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   `Payment::external_id`, a hash of the spaces and the sequence, so the
   external-id set credits each sequence once. `ids::SpaceId`.
 - **Settlement windows (D5):** `settlement::window(space, anchor_i,
-  rows_at_i, anchor_j, rows_at_j)` derives what a space owes a peer
-  over two anchors from its pseudo-account rows at each, a pair per
-  journal, summed, taking only the space and the anchors from the host
-  and refusing rows that disagree; its public output is `NetFlow { from_space, to_space,
+  anchor_j, reads)` derives what a space owes a peer over two anchors
+  from its pseudo-account rows at each (`Reads { at_i, at_j }`),
+  summed over its journals, taking only the space and the anchors from
+  the host and refusing rows that disagree. An account the host proved
+  absent at `anchor_i` (`at_i: None`) counts from zero, so a pair
+  created inside a window nets in it, and a lone half counts without
+  its twin. Its public output is `NetFlow { from_space, to_space,
   currency, anchor_i, anchor_j, net: i128 }`, version 1, tagged
   `cipher-clerk/net-flow`. `Anchor { window, root }`.
   `settlement::reconcile(a, b)` pairs two spaces' statements: the
