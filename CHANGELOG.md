@@ -7,7 +7,41 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
-## Unreleased
+## v0.1.2
+
+### Soundness fixes — kernel
+
+- **F26:** a pending post range-checks the post-state Settled net of
+  each account flagged `BALANCE_MUST_NOT_BE_NEGATIVE` that it moves
+  against its normal side. Finalization skipped the check on the
+  argument that the pending's creation had bounded it, which fails once
+  a pending debit is offset by a pending credit: a flagged wallet the
+  bank pended 100 could pend 100 onward and post that, ending with
+  Settled at dr 100, cr 0, while a direct spend of the same money was
+  refused. Releasing Pending, on a post or a void, stays unchecked:
+  Pending is not spendable, and a check there would let other parties'
+  Pending entries block a finalization.
+- **`void_of` on a pending:** a mirror void naming a `PENDING` transfer
+  reversed its entries but left it pending, so it could still be
+  posted or voided. A pending now ends only by its own post or void.
+
+No signature or wire change. Refusals that were accepts:
+
+- a post that would leave a flagged account's Settled negative, which
+  only a post moving that account against its normal side can do
+  (`BalanceMustNotBeNegative`);
+- `void_of` naming a `PENDING` transfer
+  (`PendingFinalizationMustNotVoid`, the status a post or void carrying
+  `void_of` already gets).
+
+Openings: a post that moves a flagged account against its normal side
+reveals that account's post-state Settled net, so a host that supplies
+its own oracle openings supplies that one too;
+`MemLedger::precompute_negativity_openings` and
+`apply_batch_with_openings` record it. No other post or void reveals
+anything, so a host whose pendings only move flagged accounts along
+their normal side, such as a bank's pending to a user's wallet, needs
+no new opening.
 
 ### Known issue — F25 (kernel authority)
 
