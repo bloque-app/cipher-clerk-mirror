@@ -4,13 +4,13 @@ The library is `no_std + alloc` with no I/O, no clock, and no
 global state. Embedding it means providing three things:
 
 1. A **storage layer** that implements `LedgerState`.
-2. An **oracle** that supplies private inputs (commitment openings,
-   merkle witnesses) when the kernel asks for them.
+2. An **oracle** that supplies private inputs (commitment openings)
+   when the kernel asks for them.
 3. A **driver** that calls `apply_batch` with batches of transfers
    and a timestamp.
 
-The driver can be a single-process binary, a host running a zkVM,
-or an actor inside a larger system.
+The driver can be a single-process binary or an actor inside a
+larger system.
 
 ## Storage: `LedgerState`
 
@@ -24,18 +24,15 @@ pub trait LedgerState {
 
 The `helpers` feature provides `MemLedger`, an in-memory backend
 for tests and the CLI showcase. Real deployments implement
-`LedgerState` against their preferred KV store.
-
-A read-only adapter `SnapshotLedger` wraps any `LedgerState` and
-panics on writes — defense-in-depth for refine-phase sub-actors
-that should not mutate shared state.
+`LedgerState` against their preferred KV store. Every access is a
+point read or write on one key, so a host can witness what a batch
+touched; roots and proofs over the state are the host's.
 
 ## Oracle: private inputs
 
 ```rust,ignore
 pub trait Oracle {
-    fn reveal_amount(&self, commit: Amount) -> (u64, Blinding);
-    fn merkle_path(&self, account: AccountId, layer: Layer) -> Vec<[u8; 32]>;
+    fn reveal_amount(&mut self, amount: &Amount) -> Reveal;
     // ...
 }
 ```
@@ -43,8 +40,7 @@ pub trait Oracle {
 The kernel asks the oracle for openings when it needs to verify
 range or balance constraints. In a host-VM deployment the oracle is
 just a `BTreeMap<Amount, (u64, Blinding)>` populated before calling
-`apply_batch`. In a zkVM deployment the oracle is the proof's
-secret witness.
+`apply_batch`.
 
 `MemOracle` is the in-memory implementation. Its `strict()` mode
 panics on unknown commitments; the default returns a synthetic
@@ -69,27 +65,8 @@ pub fn apply_account_creations<S: LedgerState>(
 ```
 
 Both are pure: no I/O, no allocation beyond `alloc::vec::Vec`, no
-nondeterminism. Same inputs produce the same outputs byte-for-byte
-— the property that makes re-execution proofs sound.
-
-## Refine and accumulate
-
-For host-actor integration there is a third entry:
-
-```rust,ignore
-pub fn apply_batch_refine<S: LedgerState, O: Oracle>(
-    snapshot: &S,
-    events: &[Transfer],
-    oracle: &O,
-    batch_seed_timestamp: u64,
-) -> RefinedBatch;
-```
-
-This runs the kernel against an immutable borrow, captures the
-proposed mutations into a `StateDelta`, and returns
-`RefinedBatch { results, delta, root_before, root_after }`. The
-parent then calls `delta.apply(&mut state, &mut oracle)` to fold
-the changes into shared state.
+nondeterminism. Same inputs produce the same outputs byte-for-byte,
+so every replica that applies a batch reaches the same state.
 
 ## Feature flags recap
 
@@ -113,7 +90,3 @@ the changes into shared state.
   through the oracle or pre-computed witness data.
 - **No async inside `apply_batch`.** The kernel is synchronous and
   pure. If storage is async, load and decode outside the call.
-- **No cross-actor messages mid-refine.** `apply_batch_refine`
-  runs to completion against an immutable snapshot; state
-  reconciliation across actors happens during the parent's
-  accumulate phase.

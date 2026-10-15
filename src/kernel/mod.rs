@@ -5,15 +5,12 @@
 //! inputs supplied by the `Oracle`), applies state updates, and returns
 //! a parallel slice of `EventResult`s.
 //!
-//! The kernel is the unit of program that runs in BOTH the main VM and
-//! the zkVM prover — its purity (no I/O, no clock, no allocation beyond
-//! `alloc::vec::Vec`, no float, no nondeterminism) is what makes
-//! re-execution proofs sound.
+//! The kernel is pure: no I/O, no clock, no float, no nondeterminism,
+//! so every replica that runs a batch reaches the same state.
 
 pub mod apply;
 pub mod create_account;
 pub mod invariants;
-pub mod proof;
 pub(crate) mod staged;
 pub mod verify;
 

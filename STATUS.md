@@ -7,7 +7,7 @@ what's next, see [PLAN](PLAN.md).
 | | |
 |---|---|
 | Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **323 passing** (lib + integration + property; workspace-wide, `--all-features`) |
+| Tests | **265 passing** (lib + integration + property; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
@@ -61,19 +61,15 @@ breaking release; v0.1.1's refusals below are soundness fixes.
 - **Conventions** — `AccountKind` (5-way), `Currency` trait + `Iso4217`,
   `AccountCode` trait + `BankCode`. Bring-your-own currency enums
   via blanket `impl Currency for u32`.
-- **VOS integration scaffolding** — `SnapshotLedger` read-only
-  adapter (panics on write, defense-in-depth for refine-phase
-  sub-actors); `apply_batch_refine(snapshot, events, oracle, ts)
-  → RefinedBatch { results, delta, root_before, root_after }` with
-  `StateDelta::apply` for parent's accumulate-phase replay.
+- **State** — `LedgerState` of point reads and writes on single
+  keys; the host owns roots, proofs and witnessed reads.
 - **Helpers** (feature: `helpers`) — `MemLedger`, `MemOracle`
   (with optional `strict()` mode), `bootstrap_journal`,
   `apply_batch_with_openings` (incremental precompute + LINKED
   fallback), `account_history` (cursor-paginated).
 - **Batch** — `TransferBatch` collector.
-- **Merkle** — `merkle_root` over sorted leaves;
-  `SparseMerkleTree` (depth-128, blake2b, inclusion +
-  non-inclusion proofs).
+- **Merkle** — flat `merkle_root` over a leaf list with inclusion
+  proofs, for the note pool.
 - **Error taxonomy** — closed enum; the `transient()` classifier
   partitions retry-safe vs permanent failures.
 
@@ -94,7 +90,7 @@ subcommands (advanced privacy / settlement / audit / diagnostics):
 | `audit` | `export` (fvk hex) |
 | `fmd` (experimental) | `clue-key`, `detection-key [--address <bech>]` (per-address compact form when set) |
 | `stealth` (experimental) | `address --index <i>` (Bech32m `cclerk1...` output) |
-| `inspect` | `state-root`, `accounts` |
+| `inspect` | `accounts` |
 | Interactive | `repl` (in-memory loop with `:save` / `:quit`) |
 
 End-to-end demo: `bash examples/demo.sh`.
@@ -123,13 +119,6 @@ Every privacy module ships a `proof` submodule with the
   derivation, (2) per-output commitment binding, (3) per-asset value
   balance, (4) Merkle membership of each spent note's commitment at
   `public.anchor` via `MerkleInclusionProof`.
-- **`kernel::proof`** — load-bearing state-transition circuit.
-  `Secret<S, O>` generic over `S: LedgerState + Clone` and
-  `O: Oracle + Clone`; `check` runs `apply_batch_refine`, applies the
-  delta to a clone, and asserts the resulting root matches
-  `public.root_after`. One kernel proof per batch discharges the
-  state-root half of every other proof anchored at the same
-  `(root_before, root_after)` pair.
 
 See [`docs/src/reference/proofs.md`](docs/src/reference/proofs.md) for the full pattern and
 [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD addition.
@@ -158,14 +147,14 @@ attacker observing length-mismatch timing learns nothing useful.
 
 ## Test coverage
 
-- 323 tests total (workspace-wide, `--all-features`). Includes:
+- 265 tests total (workspace-wide, `--all-features`). Includes:
   - `tests/kernel_*` — happy path, multi-entry, chains, voiding,
     flags, genesis, cross-feature, edge cases, replay,
     pending-flagged invariants.
   - `tests/wire_format_determinism.rs` — pinned domain tags + payload
     layouts for every wire-stable record (Account / Transfer /
     SettlementClaim /
-    Note commitment / kernel proof / per-circuit proof public-bytes /
+    Note commitment / per-circuit proof public-bytes /
     `Mode` envelope tag).
   - `tests/proptest_*` — shadow-ledger agreement, chain rollback,
     determinism, fuzz inputs, notes seal/open invariants, settlement

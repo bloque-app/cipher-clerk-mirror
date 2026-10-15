@@ -25,7 +25,7 @@ pub use crate::error::{EventResult, EventStatus};
 pub use crate::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 pub use crate::kernel::CreateAccount;
 pub use crate::proof::{Mode as ProofMode, Proof, ProofError};
-pub use crate::state::{LedgerState, Oracle, SnapshotLedger};
+pub use crate::state::{LedgerState, Oracle};
 pub use crate::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };

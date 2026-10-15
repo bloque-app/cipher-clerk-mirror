@@ -52,17 +52,7 @@ pub struct TransferPage {
 }
 
 /// In-memory `LedgerState` impl. Use for tests / prototyping; back
-/// production with persistent storage and Merkle proofs.
-///
-/// The state-root is maintained incrementally through three sub-SMTs
-/// (one per record kind) that update on every `put_*` call:
-/// `root() == smt_node_hash(smt_node_hash(accounts_root,
-/// transfers_root), journals_root)`. This avoids the previous
-/// walk-and-rebuild cost of `root()` (O(N × leaf-bytes) per call,
-/// which dominated at scale) for an O(log N) per-write update plus
-/// O(1) lookup. Side indexes (`external_ids`, `voided`,
-/// `pending_statuses`) are NOT in the root — they're auxiliary
-/// state, not committed to.
+/// production with persistent storage.
 #[derive(Default, Clone)]
 pub struct MemLedger {
     pub accounts: BTreeMap<[u8; 16], Account>,
@@ -74,12 +64,6 @@ pub struct MemLedger {
     /// Secondary index: per-account list of touched transfers in
     /// timestamp-ascending order. Maintained by `put_transfer`.
     pub account_transfers: BTreeMap<[u8; 16], Vec<HistoryEntry>>,
-    /// Per-record-kind SMTs. Updated incrementally on `put_*`; `root()`
-    /// reads them. Keyed by 16-byte ids matching the kernel's
-    /// `AccountId` / `TransferId` / `JournalId` shape.
-    pub accounts_smt: crate::merkle::SparseMerkleTree,
-    pub transfers_smt: crate::merkle::SparseMerkleTree,
-    pub journals_smt: crate::merkle::SparseMerkleTree,
 }
 
 impl MemLedger {
@@ -93,30 +77,8 @@ impl MemLedger {
     pub fn bootstrap_journal(&mut self, registrar: AuthKey, code: u16) -> JournalId {
         let id = JournalId::random();
         let journal = Journal::new(id, registrar, code);
-        self.journals_smt
-            .insert(id.0, &journal_leaf_content(&journal));
         self.journals.insert(id.0, journal);
         id
-    }
-
-    /// Rebuild the per-kind sub-SMTs from the current `accounts`,
-    /// `transfers`, and `journals` maps. Useful after bulk-loading
-    /// records from external storage (e.g. CSV) where direct
-    /// `BTreeMap::insert` was used instead of the SMT-aware `put_*`
-    /// methods. After this call, `root()` reflects the loaded state.
-    pub fn rebuild_smt_indexes(&mut self) {
-        self.accounts_smt = crate::merkle::SparseMerkleTree::new();
-        self.transfers_smt = crate::merkle::SparseMerkleTree::new();
-        self.journals_smt = crate::merkle::SparseMerkleTree::new();
-        for (id, a) in &self.accounts {
-            self.accounts_smt.insert(*id, &account_leaf_content(a));
-        }
-        for (id, t) in &self.transfers {
-            self.transfers_smt.insert(*id, &transfer_leaf_content(t));
-        }
-        for (id, j) in &self.journals {
-            self.journals_smt.insert(*id, &journal_leaf_content(j));
-        }
     }
 
     /// Pre-record the post-transfer net-balance opening for any account
@@ -467,62 +429,11 @@ impl MemLedger {
     }
 }
 
-// The SMT-leaf encoders live in `crate::state_root` (the ungated,
-// no_std, canonical home next to `composite_state_root`). Re-use them
-// here so MemLedger's incremental SMT and the alloc-free composite root
-// share ONE definition rather than two byte-pinned copies that could
-// drift. (D3 — de-duplicated 2026-06-04.)
-use crate::state_root::{account_leaf_content, journal_leaf_content, transfer_leaf_content};
-
 impl LedgerState for MemLedger {
-    /// Composite root over the full kernel-checked state — see
-    /// [`crate::state_root::composite_root_from_subroots`] for the
-    /// shape. The record sub-roots come from the incrementally
-    /// maintained `SparseMerkleTree`s (O(1)); the bookkeeping
-    /// sub-roots are recomputed from the sets on each call (they're
-    /// small, and MemLedger is the std-side reference, not the hot
-    /// path).
-    fn root(&self) -> [u8; 32] {
-        use crate::merkle::{SMT_DEPTH, build_empty_chain, smt_leaf_hash};
-        use crate::state_root::{
-            composite_root_from_subroots, external_id_key, external_id_leaf_content,
-            pending_leaf_content, sparse_root_sorted, voided_leaf_content,
-        };
-        let a = self.accounts_smt.root();
-        let t = self.transfers_smt.root();
-        let j = self.journals_smt.root();
-        let empty_chain = build_empty_chain();
-        let mut eid_leaves: Vec<([u8; 16], [u8; 32])> = self
-            .external_ids
-            .iter()
-            .map(|eid| {
-                (
-                    external_id_key(eid),
-                    smt_leaf_hash(&external_id_leaf_content(eid)),
-                )
-            })
-            .collect();
-        eid_leaves.sort_unstable_by(|x, y| x.0.cmp(&y.0));
-        let voided_leaves: Vec<([u8; 16], [u8; 32])> = self
-            .voided
-            .iter()
-            .map(|id| (*id, smt_leaf_hash(&voided_leaf_content(id))))
-            .collect();
-        let pending_leaves: Vec<([u8; 16], [u8; 32])> = self
-            .pending_statuses
-            .iter()
-            .map(|(id, st)| (*id, smt_leaf_hash(&pending_leaf_content(id, st.code()))))
-            .collect();
-        let e = sparse_root_sorted(&eid_leaves, 0, SMT_DEPTH, &empty_chain);
-        let v = sparse_root_sorted(&voided_leaves, 0, SMT_DEPTH, &empty_chain);
-        let p = sparse_root_sorted(&pending_leaves, 0, SMT_DEPTH, &empty_chain);
-        composite_root_from_subroots(&a, &t, &j, &e, &v, &p)
-    }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
     fn put_account(&mut self, a: Account, _: &mut dyn Oracle) {
-        self.accounts_smt.insert(a.id.0, &account_leaf_content(&a));
         self.accounts.insert(a.id.0, a);
     }
     fn get_transfer(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<Transfer> {
@@ -542,8 +453,6 @@ impl LedgerState for MemLedger {
                     });
             }
         }
-        self.transfers_smt
-            .insert(t.id.0, &transfer_leaf_content(&t));
         self.transfers.insert(t.id.0, t);
     }
     fn external_id_seen(&self, eid: &ExternalId, _: &mut dyn Oracle) -> bool {
@@ -562,7 +471,6 @@ impl LedgerState for MemLedger {
         self.journals.get(&id.0).cloned()
     }
     fn put_journal(&mut self, j: Journal, _: &mut dyn Oracle) {
-        self.journals_smt.insert(j.id.0, &journal_leaf_content(&j));
         self.journals.insert(j.id.0, j);
     }
     fn pending_status(&self, id: &TransferId, _: &mut dyn Oracle) -> Option<PendingStatus> {
@@ -657,8 +565,6 @@ impl Oracle for MemOracle {
             blinding: Blinding::ZERO,
         }
     }
-    // merkle_path: uses the `Oracle` default (no kernel path needs Merkle
-    // paths; for real proofs use `crate::merkle::SparseMerkleTree`).
     fn next_blinding(&mut self) -> Blinding {
         Blinding::random(&mut rand_core::OsRng)
     }

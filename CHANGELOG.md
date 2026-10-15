@@ -31,6 +31,15 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
 - **`settlement::proof`.** It only opened the claim's own commitment
   (F5). `SettlementClaim` keeps its signing payload, now written in
   place, byte for byte as before.
+- **Roots and witnesses (D4):** `state_root`, the depth-128
+  `SparseMerkleTree` and `BatchProof` in `merkle`, `succinct`,
+  `snapshot` (`VecLedger`, `OpeningsOracle`, `TransitionWitness`),
+  `kernel::proof`, `refine` (`apply_batch_refine`, `StateDelta`),
+  `SnapshotLedger`, `LedgerState::root`, `MerklePath` and
+  `Oracle::merkle_path`. The host owns roots, proofs and witnessed
+  reads; the kernel keeps point reads and writes. `merkle` keeps the
+  note pool's flat tree. `MemLedger` drops its SMTs and
+  `rebuild_smt_indexes`, and the CLI loses `inspect state-root`.
 
 ## v0.1.1
 

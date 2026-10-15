@@ -19,7 +19,7 @@ use cipher_clerk::crypto::{Amount, AuthKey, Blinding, Keypair, SecretKey, Signat
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::state::{LedgerState, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{Account, Direction, Entry, Journal, Layer, Transfer, TransferFlags};
 
 #[derive(Default)]
@@ -32,9 +32,6 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] {
-        [0u8; 32]
-    }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -81,13 +78,6 @@ impl Oracle for TestOracle {
     fn reveal_amount(&mut self, c: &Amount) -> Reveal {
         let (value, blinding) = self.openings.get(&c.0).copied().expect("missing opening");
         Reveal { value, blinding }
-    }
-    fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath {
-            leaf: [0u8; 32],
-            siblings: alloc::vec![],
-            directions: alloc::vec![],
-        }
     }
     fn next_blinding(&mut self) -> Blinding {
         Blinding::ZERO

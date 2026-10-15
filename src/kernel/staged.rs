@@ -59,10 +59,6 @@ impl<'s, S: LedgerState> StagedLedger<'s, S> {
 }
 
 impl<'s, S: LedgerState> LedgerState for StagedLedger<'s, S> {
-    fn root(&self) -> [u8; 32] {
-        self.base.root()
-    }
-
     fn get_account(&self, id: &AccountId, w: &mut dyn Oracle) -> Option<Account> {
         if let Some(a) = self.accounts.get(&id.0) {
             return Some(a.clone());

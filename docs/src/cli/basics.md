@@ -59,7 +59,6 @@ cipherclerk -p ./mystate close alice carol 100
 ```sh
 cipherclerk -p ./mystate balance alice
 cipherclerk -p ./mystate history alice
-cipherclerk -p ./mystate inspect state-root
 cipherclerk -p ./mystate inspect accounts
 ```
 

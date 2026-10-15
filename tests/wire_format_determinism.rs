@@ -164,56 +164,6 @@ fn note_commitment_is_deterministic_across_runs() {
     assert_eq!(c2.0, expected_commit_bytes);
 }
 
-#[test]
-fn memledger_root_is_deterministic_and_changes_on_writes() {
-    use cipher_clerk::helpers::{MemLedger, MemOracle};
-    use cipher_clerk::state::LedgerState;
-    let mut l1 = MemLedger::new();
-    let mut o1 = MemOracle::new();
-    let mut l2 = MemLedger::new();
-    let mut o2 = MemOracle::new();
-    let r_empty_1 = l1.root();
-    let r_empty_2 = l2.root();
-    assert_eq!(
-        r_empty_1, r_empty_2,
-        "empty ledgers must share the same root"
-    );
-
-    let pk = AuthKey([1u8; 32]);
-    let _j1 = l1.bootstrap_journal(pk, 1);
-    let r_after_1 = l1.root();
-    assert_ne!(r_empty_1, r_after_1, "bootstrap_journal must change root");
-
-    // Insert an account → root changes again.
-    let acct = sample_account();
-    l1.put_account(acct.clone(), &mut o1);
-    let r_after_acct = l1.root();
-    assert_ne!(r_after_1, r_after_acct);
-
-    // A second ledger that performs the same operations in the same
-    // order must converge to the same root.
-    // (Use the same JournalId so the journal leaves match.)
-    let same_pk = AuthKey([1u8; 32]);
-    // We can't easily replay the random journal id; instead verify
-    // that adding a transfer with deterministic id produces a
-    // matching root for two equivalent ledgers.
-    let mut l3 = MemLedger::new();
-    let mut o3 = MemOracle::new();
-    let _ = same_pk;
-    l3.put_account(acct, &mut o3);
-    // l3 has only the account, no journal — different root.
-    assert_ne!(l3.root(), r_after_acct);
-
-    // Rebuild SMT indexes from a freshly-loaded ledger should match.
-    let mut l_clone = l1.clone();
-    l_clone.rebuild_smt_indexes();
-    assert_eq!(
-        l1.root(),
-        l_clone.root(),
-        "rebuild_smt_indexes must produce the same root as incremental updates"
-    );
-}
-
 // ---------- proof-module domain tags (v0.2 trait-light proof API) ----------
 //
 // Each per-circuit `proof` submodule's `public_bytes` starts with a
@@ -235,24 +185,6 @@ fn notes_proof_domain_tag_is_pinned() {
     assert_eq!(
         bytes.len(),
         b"cipher-clerk/shielded-spend-proof/v1".len() + 4 + 4 + 32
-    );
-}
-
-#[test]
-fn kernel_proof_domain_tag_is_pinned() {
-    use cipher_clerk::kernel::proof as kp;
-    let p = kp::Public {
-        root_before: [0u8; 32],
-        root_after: [0u8; 32],
-        events_digest: [0u8; 32],
-        event_results_digest: [0u8; 32],
-        batch_seed_timestamp: 0,
-    };
-    let bytes = kp::public_bytes(&p);
-    assert!(bytes.starts_with(b"cipher-clerk/kernel-proof/v1"));
-    assert_eq!(
-        bytes.len(),
-        b"cipher-clerk/kernel-proof/v1".len() + 32 * 4 + 8
     );
 }
 

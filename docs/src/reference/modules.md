@@ -7,14 +7,13 @@ Quick map for contributors. For detailed API docs, run
 
 | Module | Purpose |
 |---|---|
-| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`, `apply_batch_refine`. |
+| `kernel` | The state-transition kernel: `apply_batch`, `apply_account_creations`. |
 | `types` | `Account`, `Transfer`, `Entry`, `Journal`, `Layer`, `Direction`, `AccountFlags`, `TransferFlags`. |
 | `crypto` | Pedersen commits (`Amount`), Schnorr-on-Ristretto (`Signature`, `verify_signature`), blake2b helpers. |
-| `merkle` | Flat `merkle_root` over sorted leaves; depth-128 `SparseMerkleTree` with inclusion + non-inclusion proofs. |
+| `merkle` | Flat `merkle_root` over a leaf list with inclusion proofs, for the note pool. |
 | `ids` | Newtype IDs (`AccountId`, `TransferId`, `JournalId`, etc.). |
 | `error` | `EventResult`, `EventStatus` (closed taxonomy with a `transient()` classifier). |
-| `state` | `LedgerState` and `Oracle` traits + `SnapshotLedger` adapter. |
-| `refine` | Refine-phase apply (`apply_batch_refine`, `StateDelta`). |
+| `state` | `LedgerState` and `Oracle` traits. |
 | `proof` | `Proof { mode, bytes }` envelope + signature-mode baseline. |
 | `batch` | `TransferBatch` collector. |
 | `conventions` | `AccountKind`, `Currency` trait, `Iso4217`, `AccountCode`, `BankCode`. |
@@ -41,7 +40,6 @@ Every privacy module ships a `proof` submodule with the
 `Public` / `Secret` / `check` / `public_bytes` shape:
 
 - `notes::proof`
-- `kernel::proof`
 
 ## Where the action is
 

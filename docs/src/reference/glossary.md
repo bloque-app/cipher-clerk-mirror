@@ -7,8 +7,7 @@ commitment, ECDH, AEAD, Schnorr, blake2b) are out of scope.
 accounting metadata (`ledger`, `code`, `normal_balance`), kernel
 flags, and a `BalancePair` per `Layer`.
 
-**`AccountId`.** 16-byte newtype. Used as a key in the per-account
-SMT.
+**`AccountId`.** 16-byte newtype; the key of an account's row.
 
 **Anchor.** A Merkle root of the [`NotePool`] at a specific point in
 time. Notes spent later carry a witness against the anchor at the
@@ -110,10 +109,6 @@ stealth-targeted envelopes.
 Higher γ → lower FP rate (`2^-γ`) → tighter prefilter → less
 privacy for the scanner (more confidence per match). Bounded
 `1..=24` matching Penumbra's `decaf377-fmd2::MAX_PRECISION`.
-
-**Refine.** VOS-style apply against an immutable snapshot.
-Captures writes into a `StateDelta` for the parent's accumulate
-phase. See `apply_batch_refine`.
 
 **Registrar.** The authority that may create new accounts in a
 journal. Bootstrapped off-kernel; stored on `Journal`.

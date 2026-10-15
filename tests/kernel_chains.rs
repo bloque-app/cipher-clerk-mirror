@@ -18,7 +18,7 @@ use cipher_clerk::crypto::{
 use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, EntryId, ExternalId, JournalId, TransferId, TxTemplateId};
 use cipher_clerk::kernel::apply::signing_message_for;
-use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::state::{LedgerState, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,
 };
@@ -34,9 +34,6 @@ struct MemState {
 }
 
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] {
-        [0u8; 32]
-    }
     fn get_account(&self, id: &AccountId, _w: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -94,13 +91,6 @@ impl Oracle for TestOracle {
         Reveal {
             value,
             blinding: Blinding(blinding.to_bytes()),
-        }
-    }
-    fn merkle_path(&mut self, _key: &[u8; 32]) -> MerklePath {
-        MerklePath {
-            leaf: [0u8; 32],
-            siblings: alloc::vec![],
-            directions: alloc::vec![],
         }
     }
     fn next_blinding(&mut self) -> Blinding {

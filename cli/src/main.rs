@@ -420,8 +420,6 @@ enum StealthCmd {
 /// Diagnostic / read-only inspection.
 #[derive(Subcommand)]
 enum InspectCmd {
-    /// Print the current ledger Merkle root.
-    StateRoot,
     /// List every account in the journal.
     Accounts,
 }
@@ -553,9 +551,6 @@ fn dispatch(cmd: Cmd, state: &mut State, save_path: Option<&Path>) -> Result<()>
             account_stealth_address(state, &name, index)?
         }
 
-        Cmd::Inspect(InspectCmd::StateRoot) => {
-            println!("{}", hex::encode(state.ledger.root()))
-        }
         Cmd::Inspect(InspectCmd::Accounts) => list_accounts(state)?,
     }
     Ok(())

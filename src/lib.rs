@@ -39,7 +39,7 @@
 //! - **Determinism.** No clock reads, no fresh randomness, no I/O
 //!   inside the kernel. Public/secret inputs come in through
 //!   [`LedgerState`] / [`Oracle`]; outputs are explicit return
-//!   values. This is what makes re-execution proofs sound.
+//!   values, so every replica reaches the same state.
 //! - **No rolling our own crypto.** Curve arithmetic via
 //!   `curve25519-dalek`, hashes via `blake2`, AEAD via
 //!   `chacha20poly1305`. Privacy modules port specific published
@@ -53,10 +53,10 @@
 //!
 //! 1. [`types`] — the data model: [`Account`], [`Transfer`],
 //!    [`Entry`], [`Layer`], [`Direction`].
-//! 2. [`kernel::apply_batch`] — the one function the zkVM has to run.
-//!    Everything else is built around it.
+//! 2. [`kernel::apply_batch`] — the kernel's entry point. Everything
+//!    else is built around it.
 //! 3. [`state::LedgerState`] / [`state::Oracle`] — the storage and
-//!    witness boundary. Implement these for your backend.
+//!    private-input boundary. Implement these for your backend.
 //! 4. [`proof`] — how integrity proofs are wired (Signature mode is
 //!    the built-in baseline; External mode is for plugging in a
 //!    privacy-preserving runtime).
@@ -93,11 +93,7 @@ pub mod ids;
 pub mod kernel;
 pub mod merkle;
 pub mod proof;
-pub mod refine;
-pub mod snapshot;
 pub mod state;
-pub mod state_root;
-pub mod succinct;
 pub mod types;
 
 #[cfg(feature = "helpers")]
@@ -130,7 +126,6 @@ pub use kernel::{apply_account_creations, apply_batch};
 
 pub use error::{Error, EventResult, EventStatus};
 pub use ids::{AccountId, EntryId, JournalId, TransferId};
-pub use snapshot::{OpeningsOracle, VecLedger};
 pub use state::{LedgerState, Oracle};
 pub use types::{
     Account, AccountFlags, BalancePair, Direction, Entry, Journal, Layer, Transfer, TransferFlags,

@@ -17,7 +17,7 @@ use cipher_clerk::error::EventStatus;
 use cipher_clerk::ids::{AccountId, ExternalId, JournalId, TransferId};
 use cipher_clerk::kernel::CreateAccount;
 use cipher_clerk::kernel::create_account::signing_message_for;
-use cipher_clerk::state::{LedgerState, MerklePath, Oracle, PendingStatus, Reveal};
+use cipher_clerk::state::{LedgerState, Oracle, PendingStatus, Reveal};
 use cipher_clerk::types::{
     Account, AccountFlags, BalancePair, Direction, Journal, Layer, Transfer,
 };
@@ -32,9 +32,6 @@ struct MemState {
     pending_statuses: BTreeMap<[u8; 16], PendingStatus>,
 }
 impl LedgerState for MemState {
-    fn root(&self) -> [u8; 32] {
-        [0u8; 32]
-    }
     fn get_account(&self, id: &AccountId, _: &mut dyn Oracle) -> Option<Account> {
         self.accounts.get(&id.0).cloned()
     }
@@ -78,13 +75,6 @@ struct NoopOracle;
 impl Oracle for NoopOracle {
     fn reveal_amount(&mut self, _: &cipher_clerk::crypto::Amount) -> Reveal {
         unreachable!("create_account does not call reveal_amount")
-    }
-    fn merkle_path(&mut self, _: &[u8; 32]) -> MerklePath {
-        MerklePath {
-            leaf: [0u8; 32],
-            siblings: alloc::vec![],
-            directions: alloc::vec![],
-        }
     }
     fn next_blinding(&mut self) -> cipher_clerk::crypto::Blinding {
         cipher_clerk::crypto::Blinding::ZERO
