@@ -45,3 +45,41 @@ pub fn check_signature(auth_key: &AuthKey, msg: &[u8], sig: &Signature) -> Resul
         Err(EventStatus::InvalidSignature)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::Blinding;
+    use crate::crypto::scalar::tests::non_canonical_with_bit_255_clear;
+
+    #[test]
+    fn verify_reveal_refuses_blindings_at_or_above_the_group_order() {
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        // `ℓ + 1` reduces to 1, so an unchecked reduction would open this.
+        let amount = Amount::commit(5, &Blinding(one));
+        for bytes in non_canonical_with_bit_255_clear() {
+            let reveal = Reveal {
+                value: 5,
+                blinding: Blinding(bytes),
+            };
+            assert_eq!(
+                verify_reveal(&amount, &reveal),
+                Err(EventStatus::BlindingMismatch),
+                "{bytes:02x?}"
+            );
+        }
+        let honest = Reveal {
+            value: 5,
+            blinding: Blinding(one),
+        };
+        assert_eq!(verify_reveal(&amount, &honest), Ok(5));
+    }
+
+    #[test]
+    #[should_panic(expected = "Blinding must be canonical")]
+    fn commit_refuses_a_blinding_above_the_group_order() {
+        let [_, above, _] = non_canonical_with_bit_255_clear();
+        Amount::commit(5, &Blinding(above));
+    }
+}

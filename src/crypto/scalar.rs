@@ -32,7 +32,6 @@ pub struct Blinding(pub [u8; 32]);
 
 /// The group order `ℓ = 2^252 + 27742317777372353535851937790883648493`,
 /// little-endian.
-#[cfg(feature = "notes")]
 pub(crate) const GROUP_ORDER_LE: [u8; 32] = [
     0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
@@ -42,7 +41,6 @@ pub(crate) const GROUP_ORDER_LE: [u8; 32] = [
 /// little-endian. Pure byte arithmetic with no early exit, so the host
 /// and the `pvm-precompile` guest decide identically and in the same
 /// time for every input.
-#[cfg(feature = "notes")]
 pub(crate) fn is_canonical_scalar(bytes: &[u8; 32]) -> bool {
     // `bytes - ℓ` borrows out of the top byte exactly when `bytes < ℓ`.
     let mut borrow: i16 = 0;
@@ -63,32 +61,22 @@ impl Blinding {
             .map(|_| Self(b))
     }
 
+    /// The blinding as a scalar, or `None` if its bytes are not below
+    /// `ℓ`. The host and `pvm-precompile` builds share one check,
+    /// [`is_canonical_scalar`], so both refuse the same blindings. The
+    /// guest then skips dalek's montgomery canonicality check, which
+    /// breaks a chip constraint on PVM.
     pub(crate) fn to_dalek(self) -> Option<DalekScalar> {
-        // Step 15: under pvm-precompile, skip dalek's montgomery
-        // canonicality check (it triggers a per-row chip-constraint
-        // failure on PVM).  Blinding's own contract says self.0 is
-        // canonical (validated at construction time via
-        // `Blinding::from_bytes` / `Blinding::random`), so the
-        // unchecked transmute is safe.
+        if !is_canonical_scalar(&self.0) {
+            return None;
+        }
         #[cfg(feature = "pvm-precompile")]
         {
-            // Validate the canonicality contract; transmute only
-            // when satisfied.  This keeps the result-shape (Option)
-            // and adds no PVM-level montgomery work.
-            // Manual check: bytes < ℓ — high bit of byte[31] must be 0.
-            // (The full ℓ check is what dalek's heavy validation
-            // covers; for a Blinding produced via from_bytes/random,
-            // < ℓ is already enforced.  We just guard against bit-7
-            // being set, which would definitely be > ℓ.)
-            if self.0[31] & 0x80 != 0 {
-                return None;
-            }
-            // Use the shim's unchecked path.
             return Some(zkpvm_precompiles::Scalar::from_canonical_bytes_unchecked(self.0).0);
         }
         #[cfg(not(feature = "pvm-precompile"))]
         {
-            DalekScalar::from_canonical_bytes(self.0).into_option()
+            Some(DalekScalar::from_bytes_mod_order(self.0))
         }
     }
 
@@ -112,8 +100,8 @@ impl Blinding {
     }
 }
 
-#[cfg(all(test, feature = "notes"))]
-mod tests {
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
     fn agrees_with_dalek(bytes: [u8; 32]) {
@@ -144,6 +132,26 @@ mod tests {
         }
         assert!(is_canonical_scalar(&below));
         assert!(!is_canonical_scalar(&GROUP_ORDER_LE));
+    }
+
+    /// `ℓ`, `ℓ + 1` and `2^255 - 1`: bit 255 clear, none below `ℓ`.
+    pub(crate) fn non_canonical_with_bit_255_clear() -> [[u8; 32]; 3] {
+        let mut above = GROUP_ORDER_LE;
+        above[0] += 1;
+        let mut max_bit7_clear = [0xffu8; 32];
+        max_bit7_clear[31] = 0x7f;
+        [GROUP_ORDER_LE, above, max_bit7_clear]
+    }
+
+    #[test]
+    fn to_dalek_refuses_blindings_at_or_above_the_group_order() {
+        for bytes in non_canonical_with_bit_255_clear() {
+            assert!(Blinding(bytes).to_dalek().is_none(), "{bytes:02x?}");
+        }
+        let mut below = GROUP_ORDER_LE;
+        below[0] -= 1;
+        assert!(Blinding(below).to_dalek().is_some());
+        assert_eq!(Blinding::ZERO.to_dalek(), Some(DalekScalar::ZERO));
     }
 
     #[test]

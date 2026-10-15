@@ -560,11 +560,8 @@ mod tests {
     #[test]
     fn commitment_refuses_blindings_at_or_above_the_group_order() {
         use crate::crypto::scalar::GROUP_ORDER_LE;
+        use crate::crypto::scalar::tests::non_canonical_with_bit_255_clear;
         let owner = Keypair::generate();
-        let mut above = GROUP_ORDER_LE;
-        above[0] += 1;
-        let mut max_bit7_clear = [0xffu8; 32];
-        max_bit7_clear[31] = 0x7f;
         let mut below = GROUP_ORDER_LE;
         below[0] -= 1;
         let note = |blinding: [u8; 32]| Note {
@@ -574,8 +571,7 @@ mod tests {
             blinding: Blinding(blinding),
             rho: [3u8; 32],
         };
-        // Each of these has bit 255 clear but is not below ℓ.
-        for bytes in [GROUP_ORDER_LE, above, max_bit7_clear] {
+        for bytes in non_canonical_with_bit_255_clear() {
             assert!(note(bytes).commitment().is_none(), "{bytes:02x?}");
         }
         assert!(note(below).commitment().is_some());
