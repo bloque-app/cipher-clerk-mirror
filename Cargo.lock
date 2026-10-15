@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-clerk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bech32",
  "blake2",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "cipherclerk-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cipher-clerk",

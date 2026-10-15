@@ -18,7 +18,9 @@ postponed (`docs/confidential-value.md`).
 
 ## Status
 
-- Version 0.2.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)).
+- Version 0.3.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)),
+  with randomness as a parameter: nothing reads the OS random source
+  unless the caller passes it or uses a `helpers` convenience.
 - 315 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.

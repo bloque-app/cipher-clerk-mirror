@@ -7,7 +7,7 @@ transfer, balance read.
 
 ```toml
 [dependencies]
-cipher-clerk = { version = "0.2", features = ["helpers"] }
+cipher-clerk = { version = "0.3", features = ["helpers"] }
 ```
 
 The `helpers` feature provides `MemLedger`, the in-memory reference
