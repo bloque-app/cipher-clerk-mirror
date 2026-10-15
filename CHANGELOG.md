@@ -7,6 +7,47 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
+## v0.3.0
+
+Breaking: randomness is a parameter. Nothing in the library reads the
+OS random source unless the caller passes it or uses a `helpers`
+convenience; built without `helpers`, the library does not link
+`getrandom`, which the fit check asserts on the dependency graph. A
+VOS agent derives ids from its batch's seed, so every replica agrees,
+and a PVM guest has no OS random source.
+
+### Changed: breaking signatures
+
+| Before | After |
+|---|---|
+| `Account::open(kind, journal, holder, ledger, code)` (`signing`) | `Account::open(id, kind, journal, holder, ledger, code)`, always |
+| `Transfer::builder(journal)` (`signing`) | `Transfer::builder(id, journal)`, always |
+| `MemLedger::bootstrap_journal(registrar, code)` | `MemLedger::bootstrap_journal(id, registrar, code)` |
+| `AccountId::random()` and the other ids' (`signing`) | `random(rng)` and `from_os_rng()`, `helpers` only |
+| `notes::seal(ledger, pool, journal, source, ..)`, `seal_many`, `open` (`signing`) | the transfer's id after `journal`, without `signing` |
+| `SpendKey::generate()` | `SpendKey::generate(rng)` |
+| `EncryptedEnvelope::seal(value, blinding, recipient, aad)` | `seal(value, blinding, recipient, aad, rng)` |
+| `EncryptedNoteEnvelope::seal_note(.., aad)`, `seal_note_to_address(.., aad)` | `(.., aad, rng)` |
+| `Keypair::generate()` | `Keypair::from_os_rng()`, `helpers` only |
+| `Keypair::generate_with(rng)` | `Keypair::generate(rng)` |
+| `Signed::sign(event, keys)` | removed; `Signed::sign_with(event, keys, rng)` |
+
+- **Features:** `signing` no longer enables `rand_core/getrandom`;
+  `helpers` does, for its conveniences. The private tier and
+  `signatures` build for `riscv32imac-unknown-none-elf` without it.
+- Already parameterized, unchanged: Schnorr signing with hedged
+  nonces, `Blinding::random(rng)`, stealth `generate(rng)` and
+  `sender_ecdh(rng)`, FMD `flag(precision, rng)`.
+- The CLI draws its ids and keys through `from_os_rng` and signs with
+  `sign_with`; the book's samples take fixed ids and say where ids come
+  from.
+
+### Added
+
+- The fit check's `without_helpers_the_library_links_no_os_randomness`:
+  every feature but `helpers` gives a dependency graph with `rand_core`
+  and no `getrandom`, and `helpers` brings `getrandom` in.
+
 ## v0.2.0
 
 Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following

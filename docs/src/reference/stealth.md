@@ -33,7 +33,7 @@ metadata privacy, this completes the L3 privacy ladder:
 use cipher_clerk::stealth::{Address, DiversifierKey};
 use cipher_clerk::viewing_keys::SpendKey;
 
-let sk = SpendKey::generate();
+let sk = SpendKey::generate(&mut rand_core::OsRng);
 let ivk = sk.incoming_viewing_key();
 let dk = DiversifierKey::derive_from_ivk(&ivk);
 

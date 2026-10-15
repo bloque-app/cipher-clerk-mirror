@@ -87,13 +87,7 @@ impl<T: Signable> Signed<T> {
         Ok(Authorized::new(self.event, authority))
     }
 
-    /// Signs `event` with each key, drawing nonces from `OsRng`.
-    #[cfg(feature = "signing")]
-    pub fn sign(event: T, keys: &[&crate::crypto::SecretKey]) -> Self {
-        Self::sign_with(event, keys, &mut rand_core::OsRng)
-    }
-
-    /// `sign` with a caller-supplied RNG.
+    /// Signs `event` with each key, hedging each nonce with `rng`.
     #[cfg(feature = "signing")]
     pub fn sign_with<R: rand_core::RngCore + rand_core::CryptoRng>(
         event: T,

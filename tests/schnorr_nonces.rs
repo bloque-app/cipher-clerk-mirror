@@ -31,7 +31,7 @@ impl CryptoRng for StuckRng {}
 
 #[test]
 fn a_stuck_rng_neither_repeats_nonces_nor_leaks_the_key() {
-    let kp = Keypair::generate();
+    let kp = Keypair::generate(&mut rand_core::OsRng);
     let sk = Scalar::from_canonical_bytes(kp.secret.to_bytes()).unwrap();
     let mut rs = Vec::new();
     for msg in [b"first".as_slice(), b"second".as_slice()] {

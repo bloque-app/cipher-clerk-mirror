@@ -18,7 +18,7 @@ use cipher_clerk::prelude::*;
 // =================================================================
 
 fn bench_signature_verify(c: &mut Criterion) {
-    let kp = Keypair::generate();
+    let kp = Keypair::generate(&mut rand_core::OsRng);
     let msg = vec![0xAB; 256];
     let sig = kp.secret.sign(&msg, &mut rand_core::OsRng);
     c.bench_function("crypto/verify_signature", |b| {
@@ -30,7 +30,7 @@ fn bench_signature_verify(c: &mut Criterion) {
 }
 
 fn bench_sign(c: &mut Criterion) {
-    let kp = Keypair::generate();
+    let kp = Keypair::generate(&mut rand_core::OsRng);
     let msg = vec![0xAB; 256];
     c.bench_function("crypto/sign", |b| {
         b.iter(|| {
@@ -51,8 +51,18 @@ const ALICE: Owner = [0xA1; 32];
 /// A ledger with the bank's cash and Alice's wallet.
 fn bootstrapped() -> (MemLedger, JournalId, Account<Value>, Account<Value>) {
     let mut ledger = MemLedger::new();
-    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
-    let open = |kind, holder| Account::open(kind, journal, holder, 840u32, 100u16).unwrap();
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), REGISTRAR, 1);
+    let open = |kind, holder| {
+        Account::open(
+            AccountId::from_os_rng(),
+            kind,
+            journal,
+            holder,
+            840u32,
+            100u16,
+        )
+        .unwrap()
+    };
     let cash = open(AccountKind::Asset, Holder::Operator(BANK));
     let wallet = open(AccountKind::Liability, Holder::User(ALICE));
     let _ = cipher_clerk::apply_account_creations(
@@ -70,7 +80,7 @@ fn bench_apply_one_transfer(c: &mut Criterion) {
                 // The kernel persists state, so each round needs a
                 // fresh ledger.
                 let (ledger, journal, cash, wallet) = bootstrapped();
-                let t = Transfer::builder(journal)
+                let t = Transfer::builder(TransferId::from_os_rng(), journal)
                     .debit(&cash, Layer::Settled, Value(100))
                     .credit(&wallet, Layer::Settled, Value(100))
                     .build();
@@ -100,7 +110,7 @@ fn bench_apply_chain(c: &mut Criterion) {
                             } else {
                                 TransferFlags::LINKED
                             };
-                            let t = Transfer::builder(journal)
+                            let t = Transfer::builder(TransferId::from_os_rng(), journal)
                                 .debit(&cash, Layer::Settled, Value(100))
                                 .credit(&wallet, Layer::Settled, Value(100))
                                 .flags(flags)
@@ -126,15 +136,15 @@ fn bench_apply_two_phase(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let (ledger, journal, cash, wallet) = bootstrapped();
-                let pending_id = TransferId::random();
-                let pending = Transfer::builder(journal)
+                let pending_id = TransferId::from_os_rng();
+                let pending = Transfer::builder(TransferId::from_os_rng(), journal)
                     .id(pending_id)
                     .debit(&cash, Layer::Pending, Value(100))
                     .credit(&wallet, Layer::Pending, Value(100))
                     .flags(TransferFlags::PENDING | TransferFlags::LINKED)
                     .timeout(1_000_000)
                     .build();
-                let post = Transfer::builder(journal)
+                let post = Transfer::builder(TransferId::from_os_rng(), journal)
                     .finalizing(pending_id)
                     .flags(TransferFlags::POST_PENDING_TRANSFER)
                     .build();

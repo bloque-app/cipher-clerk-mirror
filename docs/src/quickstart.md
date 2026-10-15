@@ -7,7 +7,7 @@ transfer, balance read.
 
 ```toml
 [dependencies]
-cipher-clerk = { version = "0.2", features = ["helpers"] }
+cipher-clerk = { version = "0.3", features = ["helpers"] }
 ```
 
 The `helpers` feature provides `MemLedger`, the in-memory reference
@@ -27,14 +27,18 @@ let registrar: Owner = [0xEE; 32];
 let bank: Owner = [0xB0; 32];
 let alice: Owner = [0xA1; 32];
 
+// Ids are the caller's too: a VOS agent derives them from its batch's
+// seed so every replica agrees; host tooling may draw them
+// (`AccountId::from_os_rng()`, feature `helpers`).
+
 // 1. The host writes a journal naming its registrar.
 let mut ledger = MemLedger::new();
-let journal = ledger.bootstrap_journal(registrar, /*code=*/ 1);
+let journal = ledger.bootstrap_journal(JournalId([1; 16]), registrar, /*code=*/ 1);
 
 // 2. Create the bank's vault (an asset) and Alice's wallet (what the
 //    bank owes her) under the registrar's authority.
-let vault = Account::open(AccountKind::Asset, journal, Holder::Operator(bank), Iso4217::USD, BankCode::Vault)?;
-let wallet = Account::open(AccountKind::Liability, journal, Holder::User(alice), Iso4217::USD, BankCode::Checking)?;
+let vault = Account::open(AccountId([2; 16]), AccountKind::Asset, journal, Holder::Operator(bank), Iso4217::USD, BankCode::Vault)?;
+let wallet = Account::open(AccountId([3; 16]), AccountKind::Liability, journal, Holder::User(alice), Iso4217::USD, BankCode::Checking)?;
 let created = cipher_clerk::apply_account_creations(
     &mut ledger,
     &[vault.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([registrar]))),
@@ -44,7 +48,7 @@ assert!(created.iter().all(|r| r.status == EventStatus::Created));
 
 // 3. A $100 deposit: the vault's cash grows, which only the bank can
 //    vouch for; Alice's wallet takes a push payment, which needs no one.
-let deposit = Transfer::builder(journal)
+let deposit = Transfer::builder(TransferId([4; 16]), journal)
     .debit(&vault, Layer::Settled, Value(100))
     .credit(&wallet, Layer::Settled, Value(100))
     .build();

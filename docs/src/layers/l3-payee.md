@@ -69,6 +69,7 @@ let envelope = EncryptedNoteEnvelope::seal_note_to_address(
     &note_blinding, &rho, &transfer_blinding,
     &addr,
     /*aad=*/ &record_bytes,
+    &mut rng, // the caller's CSPRNG
 )?;
 
 // Optionally attach an FMD flag against the address's bundled

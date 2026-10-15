@@ -273,3 +273,48 @@ fn fuzzing_under_abort_finds_no_panic() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Built with every feature but `helpers`, the library links no OS
+/// random source: every key, nonce and ephemeral secret comes from an
+/// rng its caller passes, and ids are the caller's.
+#[test]
+fn without_helpers_the_library_links_no_os_randomness() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let tree = |features: &str| -> Vec<String> {
+        let out = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
+            .arg("tree")
+            .arg("--manifest-path")
+            .arg(root.join("Cargo.toml"))
+            .args(["-p", "cipher-clerk", "-e", "normal", "--prefix", "none"])
+            .args(["--features", features])
+            .output()
+            .expect("run cargo tree");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .map(String::from)
+            .collect()
+    };
+    let every_but_helpers = "transport,signing,signatures,settlement,viewing-keys,notes,\
+                             fmd-experimental,stealth-experimental,pvm-precompile";
+    let without = tree(every_but_helpers);
+    assert!(
+        without.iter().any(|c| c == "rand_core"),
+        "the analysis sees rand_core"
+    );
+    assert!(
+        !without.iter().any(|c| c == "getrandom"),
+        "getrandom without `helpers`"
+    );
+    // `helpers` is where the OS source comes in.
+    assert!(tree("helpers").iter().any(|c| c == "getrandom"));
+    println!(
+        "every feature but `helpers`: {} crates, none of them getrandom",
+        without.len()
+    );
+}

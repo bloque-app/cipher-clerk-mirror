@@ -162,9 +162,12 @@ debit-normal account's owner to vouch that its asset grew. On a ledger
 holding deposits, debit-normal accounts therefore belong to a party
 trusted with that (the operator or a custodian), and an obligation
 belongs to its creditor: a customer owns the liability the ledger owes
-them. `Account::open` takes a `conventions::Holder` and refuses a
-`Holder::User` a debit-normal account; `Account::new` is the raw
-constructor and checks nothing. The kernel does not know who is a
+them. `Account::open(id, kind, journal, holder, ledger, code)` takes
+a `conventions::Holder` and refuses a `Holder::User` a debit-normal
+account; `Account::new` is the raw constructor and checks nothing.
+Both take the id from the caller, as `Transfer::builder(id, journal)`
+does: a VOS agent derives ids from its batch's seed, so every replica
+agrees, and nothing in the library draws one. The kernel does not know who is a
 user, so the enforcement that counts is the registrar's policy in the
 agent that creates accounts: a registrar that gives a user a
 debit-normal account lets that user vouch for assets that never

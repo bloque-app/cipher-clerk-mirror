@@ -31,7 +31,9 @@ pub fn init(state: &mut State, code: u16, space: Option<SpaceId>) -> Result<()> 
     });
     let registrar = state.new_owner();
     let operator = state.new_owner();
-    let journal = state.ledger.bootstrap_journal(registrar, code);
+    let journal = state
+        .ledger
+        .bootstrap_journal(JournalId::from_os_rng(), registrar, code);
     state.space = Some(SpaceMeta {
         id,
         journal,
@@ -91,15 +93,22 @@ pub fn open(state: &mut State, name: &str, how: Opening) -> Result<()> {
     } else {
         Holder::User(owner)
     };
-    let account = Account::open(how.kind, space.journal, holder, how.currency, how.code)
-        .map_err(|_| {
-            anyhow!(
-                "a user may not hold a debit-normal account ({:?}): its owner vouches for \
+    let account = Account::open(
+        AccountId::from_os_rng(),
+        how.kind,
+        space.journal,
+        holder,
+        how.currency,
+        how.code,
+    )
+    .map_err(|_| {
+        anyhow!(
+            "a user may not hold a debit-normal account ({:?}): its owner vouches for \
                  assets arriving (pass --operator)",
-                how.kind
-            )
-        })?
-        .with_flags(how.flags);
+            how.kind
+        )
+    })?
+    .with_flags(how.flags);
     let account = state.create(name, account)?;
     println!(
         "opened {:?} `{name}` ({}, {}, {}, owner {})",
@@ -130,8 +139,15 @@ fn standing(
     }
     let space = state.space()?;
     let holder = Holder::Operator(space.operator);
-    let account =
-        Account::open(kind, space.journal, holder, currency, code).map_err(|e| anyhow!("{e:?}"))?;
+    let account = Account::open(
+        AccountId::from_os_rng(),
+        kind,
+        space.journal,
+        holder,
+        currency,
+        code,
+    )
+    .map_err(|e| anyhow!("{e:?}"))?;
     let account = state.create(&name, account)?;
     println!("opened `{name}` ({})", hex::encode(account.id.0));
     Ok(account)
@@ -189,7 +205,7 @@ fn applied(state: &mut State, t: Transfer<Value>, by: &[String], what: &str) -> 
 pub fn deposit(state: &mut State, name: &str, amount: u64) -> Result<()> {
     let target = state.user_account(name)?;
     let vault = vault(state, target.ledger)?;
-    let t = Transfer::builder(state.space()?.journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .debit(&vault, Layer::Settled, Value(amount))
         .credit(&target, Layer::Settled, Value(amount))
         .build();
@@ -209,7 +225,7 @@ pub fn deposit(state: &mut State, name: &str, amount: u64) -> Result<()> {
 
 pub fn transfer(state: &mut State, from: &str, to: &str, amount: u64, by: &[String]) -> Result<()> {
     let (debited, credited) = (state.user_account(from)?, state.user_account(to)?);
-    let t = Transfer::builder(state.space()?.journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .debit(&debited, Layer::Settled, Value(amount))
         .credit(&credited, Layer::Settled, Value(amount))
         .build();
@@ -233,7 +249,7 @@ pub fn pending(
     by: &[String],
 ) -> Result<()> {
     let (payer, payee) = (state.user_account(from)?, state.user_account(to)?);
-    let t = Transfer::builder(state.space()?.journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .flags(TransferFlags::PENDING)
         .timeout(timeout)
         .debit(&payer, Layer::Pending, Value(amount))
@@ -257,7 +273,7 @@ pub fn finalize(state: &mut State, prefix: &str, post: bool, by: &[String]) -> R
     } else {
         TransferFlags::VOID_PENDING_TRANSFER
     };
-    let t = Transfer::builder(state.space()?.journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .finalizing(pending.id)
         .flags(flags)
         .build();
@@ -275,7 +291,7 @@ pub fn finalize(state: &mut State, prefix: &str, post: bool, by: &[String]) -> R
 /// the other way.
 pub fn reverse(state: &mut State, prefix: &str, by: &[String]) -> Result<()> {
     let original = transfer_by_prefix(state, prefix)?;
-    let t = original.mirrored(TransferId::random());
+    let t = original.mirrored(TransferId::from_os_rng());
     let id = t.id;
     let ts = applied(state, t, by, "void")?;
     println!(
@@ -289,7 +305,7 @@ pub fn reverse(state: &mut State, prefix: &str, by: &[String]) -> Result<()> {
 /// Drains `account` into `to` and closes it.
 pub fn close(state: &mut State, account: &str, to: &str, amount: u64) -> Result<()> {
     let (closed, credited) = (state.user_account(account)?, state.user_account(to)?);
-    let t = Transfer::builder(state.space()?.journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .flags(TransferFlags::CLOSING_DEBIT)
         .debit(&closed, Layer::Settled, Value(amount))
         .credit(&credited, Layer::Settled, Value(amount))
@@ -330,7 +346,7 @@ pub fn exchange(
     let total = from_amount
         .checked_add(fee)
         .ok_or_else(|| anyhow!("amount and fee overflow"))?;
-    let mut t = Transfer::builder(state.space()?.journal)
+    let mut t = Transfer::builder(TransferId::from_os_rng(), state.space()?.journal)
         .debit(&source, Layer::Settled, Value(total))
         .credit(&taken, Layer::Settled, Value(from_amount));
     if fee > 0 {

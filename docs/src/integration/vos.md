@@ -39,6 +39,14 @@ against its rule; the kernel checks no signature.
   external id through `conventions::client_external_id`, so it cannot
   collide with a payment's.
 
+### Ids and randomness come from the batch
+
+The kernel draws nothing. The agent derives every account, transfer and
+journal id it creates from its batch's seed, so every replica agrees,
+and passes any rng a helper needs (sealing, key generation). Nothing in
+the library reads the OS random source unless the caller passes it or
+uses a `helpers` convenience, and a guest has none.
+
 ### Storage: committed maps implement `LedgerState`
 
 - **One row per record,** its `Codec` encoding led by its version
@@ -160,6 +168,7 @@ from a wallet to a wallet.
 | No hashing, no curve | The unoptimized guest, whose every reachable function keeps its symbol, links nothing of `blake2`, `digest`, `sha2`, `curve25519-dalek` or `cipher_clerk::crypto` | 0 for any input |
 | Heap | The kernel's agent-side heap per event, against a handler's 64 KiB | At most 5.2 KB at peak for any event; 34 allocations and 7.4 KB asked per payment; a batch of 1000 payments peaks at 20.7 KB. The guest's own heap holds its in-guest store, so it is not an agent's |
 | Gas | The interpreter's metering of a payment on the guest's own store, including decoding it from the script and writing its rows out | About 175,000 gas per payment |
+| No OS randomness | Built with every feature but `helpers`, the library's dependency graph holds no `getrandom` | Asserted on the graph |
 | Panic-free | Arbitrary bytes, mutated scripts and arbitrary events, under `panic = "abort"` natively and on the PVM | 15,000 cases per run natively, of which about 5,800 run the kernel (150,000 in a longer run); 600 on the PVM, of which 237 run it |
 
 What it does not show: determinism for every input, as opposed to

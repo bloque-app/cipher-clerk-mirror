@@ -79,7 +79,7 @@ let note = Note {
     rho: rand_rho(),
 };
 seal(
-    &mut ledger, &mut pool, journal,
+    &mut ledger, &mut pool, journal, seal_id, // the transfer's id, from the host
     &alice_wallet, &shielded_pool,
     Authority::of([alice_wallet.owner, operator]),
     note.clone(), ts,
@@ -90,7 +90,7 @@ seal(
 // Bob spends it: the pool pays him on the operator's authority, and
 // the nullifier is published once the kernel accepts the transfer.
 open(
-    &mut ledger, &mut pool, journal,
+    &mut ledger, &mut pool, journal, open_id,
     &note,
     &bob_spend,        // must own the note
     &shielded_pool, &bob_wallet,
@@ -108,7 +108,7 @@ use cipher_clerk::notes::seal_many;
 
 let notes = vec![note_a, note_b, note_c]; // all asset_tag-equal
 seal_many(
-    &mut ledger, &mut pool, journal,
+    &mut ledger, &mut pool, journal, seal_many_id,
     &alice_wallet, &shielded_pool,
     Authority::of([alice_wallet.owner, operator]),
     notes, ts,

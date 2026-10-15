@@ -46,7 +46,7 @@ let event = Authorized::new(transfer, authority);
 
 Under VOS the host builds it from the logged origin and its roles or
 grants. A standalone host can build it from Schnorr signatures with
-the `signatures` feature: `Signed::sign(transfer, &[&key]).authorize()`.
+the `signatures` feature: `Signed::sign_with(transfer, &[&key], &mut rng).authorize()`.
 The kernel checks it against the rule: every entry needs its
 account's owner, except a credit to a credit-normal account.
 

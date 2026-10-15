@@ -386,7 +386,7 @@ impl State {
 
     /// A fresh owner, whose key the CLI keeps.
     pub fn new_owner(&mut self) -> Owner {
-        let keypair = Keypair::generate();
+        let keypair = Keypair::from_os_rng();
         self.keys.insert(keypair.public.0, keypair.secret);
         keypair.public.0
     }
@@ -425,7 +425,7 @@ impl State {
                     .ok_or_else(|| anyhow!("no key for owner {}", hex::encode(&owner[..6])))
             })
             .collect::<Result<Vec<_>>>()?;
-        Signed::sign(event, &keys)
+        Signed::sign_with(event, &keys, &mut rand_core::OsRng)
             .authorize()
             .map_err(|e| anyhow!("signatures refused: {e:?}"))
     }

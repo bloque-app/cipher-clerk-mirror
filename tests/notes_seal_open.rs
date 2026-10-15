@@ -27,12 +27,21 @@ struct Clerk {
 
 fn clerk(funds: u64) -> Clerk {
     let mut ledger = MemLedger::new();
-    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
-    let alice_kp = Keypair::generate();
-    let bob_kp = Keypair::generate();
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), REGISTRAR, 1);
+    let alice_kp = Keypair::generate(&mut rand_core::OsRng);
+    let bob_kp = Keypair::generate(&mut rand_core::OsRng);
     let usd = Iso4217::USD;
-    let open =
-        |kind, holder| Account::open(kind, journal, holder, usd, BankCode::Checking).unwrap();
+    let open = |kind, holder| {
+        Account::open(
+            AccountId::from_os_rng(),
+            kind,
+            journal,
+            holder,
+            usd,
+            BankCode::Checking,
+        )
+        .unwrap()
+    };
     let alice = open(AccountKind::Liability, Holder::User(alice_kp.public.0));
     let bob = open(AccountKind::Liability, Holder::User(bob_kp.public.0));
     let vault = open(AccountKind::Asset, Holder::Operator(BANK));
@@ -41,7 +50,7 @@ fn clerk(funds: u64) -> Clerk {
         .map(|a| Authorized::new(a.clone(), Authority::of([REGISTRAR])));
     let r = cipher_clerk::apply_account_creations(&mut ledger, &accounts, 500_000);
     assert!(r.iter().all(|r| r.status == EventStatus::Created));
-    let fund = Transfer::builder(journal)
+    let fund = Transfer::builder(TransferId::from_os_rng(), journal)
         .debit(&vault, Layer::Settled, Value(funds))
         .credit(&alice, Layer::Settled, Value(funds))
         .build();
@@ -75,6 +84,7 @@ impl Clerk {
             &mut self.ledger,
             pool,
             self.journal,
+            TransferId::from_os_rng(),
             &self.alice,
             &self.pool_account,
             authority,
@@ -97,6 +107,7 @@ impl Clerk {
             &mut self.ledger,
             pool,
             self.journal,
+            TransferId::from_os_rng(),
             note,
             &spend,
             &self.pool_account,
@@ -138,6 +149,7 @@ fn seal_open_round_trip_with_double_spend_protection() {
         &mut c.ledger,
         &mut pool,
         c.journal,
+        TransferId::from_os_rng(),
         &c.alice,
         &c.pool_account,
         Authority::of([c.alice.owner, BANK]),
@@ -174,6 +186,7 @@ fn a_refused_transfer_leaves_the_pool_and_the_note_as_they_were() {
         &mut c.ledger,
         &mut pool,
         c.journal,
+        TransferId::from_os_rng(),
         &c.alice,
         &c.pool_account,
         Authority::of([c.alice.owner]),
@@ -214,7 +227,7 @@ fn seal_many_mints_three_notes_from_one_debit() {
     let mut c = clerk(300);
     let mut pool = NotePool::new();
     let notes: Vec<Note> = [40, 60, 100]
-        .map(|v| note(v, Keypair::generate().public))
+        .map(|v| note(v, Keypair::generate(&mut rand_core::OsRng).public))
         .into();
 
     let created = c
@@ -246,7 +259,7 @@ fn seal_many_rejects_empty_input() {
 fn seal_many_refuses_a_note_already_sealed_before_debiting() {
     let mut c = clerk(0);
     let mut pool = NotePool::new();
-    let n = note(10, Keypair::generate().public);
+    let n = note(10, Keypair::generate(&mut rand_core::OsRng).public);
 
     assert_eq!(
         c.seal(&mut pool, vec![n.clone(), n.clone()], 700_000)
@@ -275,7 +288,7 @@ fn seal_many_refuses_a_note_already_sealed_before_debiting() {
 fn seal_many_rejects_mixed_assets() {
     let mut c = clerk(0);
     let mut pool = NotePool::new();
-    let owner = Keypair::generate().public;
+    let owner = Keypair::generate(&mut rand_core::OsRng).public;
     let n_usd = note(10, owner);
     let n_eur = Note {
         asset_tag: Iso4217::EUR.as_ledger_id(),
@@ -291,7 +304,7 @@ fn seal_many_rejects_mixed_assets() {
 fn seal_many_one_note_matches_seal() {
     let mut c = clerk(100);
     let mut pool = NotePool::new();
-    let n = note(25, Keypair::generate().public);
+    let n = note(25, Keypair::generate(&mut rand_core::OsRng).public);
     let created = c.seal(&mut pool, vec![n.clone()], 700_000).unwrap();
     assert_eq!(created, [n.commitment().unwrap().0]);
     assert_eq!(pool.version_count(), 1);

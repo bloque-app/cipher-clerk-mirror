@@ -18,7 +18,9 @@ postponed (`docs/confidential-value.md`).
 
 ## Status
 
-- Version 0.2.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)).
+- Version 0.3.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)),
+  with randomness as a parameter: nothing reads the OS random source
+  unless the caller passes it or uses a `helpers` convenience.
 - 315 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
@@ -41,11 +43,15 @@ use cipher_clerk::helpers::MemLedger;
 // The host knows who each event acts for: under VOS the caller's
 // identity, standalone verified signatures (feature `signatures`).
 let (registrar, bank, alice): (Owner, Owner, Owner) = ([0xEE; 32], [0xB0; 32], [0xA1; 32]);
+// Ids are the caller's too: a VOS agent derives them from its batch's
+// seed; host tooling may draw them (`AccountId::from_os_rng()`, feature
+// `helpers`). Nothing in the library reads the OS random source unless
+// asked to.
 let mut ledger = MemLedger::new();
-let journal = ledger.bootstrap_journal(registrar, /*code=*/ 1);
+let journal = ledger.bootstrap_journal(JournalId([1; 16]), registrar, /*code=*/ 1);
 
-let vault = Account::open(AccountKind::Asset, journal, Holder::Operator(bank), Iso4217::USD, BankCode::Vault)?;
-let wallet = Account::open(AccountKind::Liability, journal, Holder::User(alice), Iso4217::USD, BankCode::Checking)?;
+let vault = Account::open(AccountId([2; 16]), AccountKind::Asset, journal, Holder::Operator(bank), Iso4217::USD, BankCode::Vault)?;
+let wallet = Account::open(AccountId([3; 16]), AccountKind::Liability, journal, Holder::User(alice), Iso4217::USD, BankCode::Checking)?;
 cipher_clerk::apply_account_creations(
     &mut ledger,
     &[vault.clone(), wallet.clone()].map(|a| Authorized::new(a, Authority::of([registrar]))),
@@ -53,7 +59,7 @@ cipher_clerk::apply_account_creations(
 );
 
 // Debiting the vault records cash arriving: the bank vouches for it.
-let deposit = Transfer::builder(journal)
+let deposit = Transfer::builder(TransferId([4; 16]), journal)
     .debit(&vault, Layer::Settled, Value(100))
     .credit(&wallet, Layer::Settled, Value(100))
     .build();

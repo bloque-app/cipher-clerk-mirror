@@ -221,8 +221,8 @@ mod tests {
         // Spend two notes worth (60, 40) of asset 1; create one note
         // worth 100 of asset 1. Both inputs are inserted into a
         // NotePool so we can produce real anchor witnesses.
-        let sk1 = SpendKey::generate();
-        let sk2 = SpendKey::generate();
+        let sk1 = SpendKey::generate(&mut rand_core::OsRng);
+        let sk2 = SpendKey::generate(&mut rand_core::OsRng);
         let in1 = note(1, 60, &sk1);
         let in2 = note(1, 40, &sk2);
         let out1 = note(1, 100, &sk1);
@@ -316,7 +316,7 @@ mod tests {
         // sender's own key yields a fresh nullifier that would pass the
         // derivation rule; the owner rule refuses it.
         let (mut p, mut s) = balanced_sample();
-        let sender = SpendKey::generate();
+        let sender = SpendKey::generate(&mut rand_core::OsRng);
         p.spent_nullifiers[0] = s.spent_inputs[0].note.nullifier(&sender).unwrap();
         s.spent_inputs[0].spend_key = sender;
         check(&p, &s);
@@ -372,8 +372,8 @@ mod tests {
     fn check_handles_multiple_assets() {
         // Two assets, each balanced independently. Both inputs go into
         // a shared NotePool so we have a real anchor.
-        let sk1 = SpendKey::generate();
-        let sk2 = SpendKey::generate();
+        let sk1 = SpendKey::generate(&mut rand_core::OsRng);
+        let sk2 = SpendKey::generate(&mut rand_core::OsRng);
         let in_usd = note(1, 50, &sk1);
         let in_eur = note(2, 80, &sk2);
         let out_usd = note(1, 50, &sk1);

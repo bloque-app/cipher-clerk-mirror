@@ -3,7 +3,12 @@
 Forward-looking work. For shipped work see [CHANGELOG](CHANGELOG.md);
 for the current capability matrix see [STATUS](STATUS.md).
 
-## Now: v0.2.0
+## Now: v0.3.0
+
+v0.3.0 makes randomness a parameter on the v0.2 surface: ids are the
+caller's, every key, nonce and ephemeral secret comes from an rng the
+caller passes, and only `helpers` conveniences read the OS random
+source.
 
 The plan of record is [docs/viability-plan.md](docs/viability-plan.md),
 which answers the design and implementation review of 2026-10-15. All
@@ -22,13 +27,13 @@ of it is done but its postponed phase:
 
 ## Next
 
-1. **VOS's consumers move to v0.2.** `actors/clerk-ledger` re-pins and
+1. **VOS's consumers move to v0.3.** `actors/clerk-ledger` re-pins and
    wraps the v2 kernel: it builds an `Authority` per event from the
    logged origin, implements `LedgerState` over its committed maps,
    and enforces the agent rules (`docs/kernel-v2.md`, "What the agents
    must enforce"). The voucher's consumers (`clerk-bridge`, the
-   `voucher-check` fixture) go with the voucher. Tagging and
-   publishing v0.2.0 is the owner's call.
+   `voucher-check` fixture) go with the voucher. The agent derives ids
+   from its batch's seed. Tagging and publishing are the owner's call.
 2. **The settlement protocol is VOS's:** the cut at which windows
    close, the JAM agent's consecutive windows from the last settled
    anchor, and window numbers on one JAM-derived schedule.

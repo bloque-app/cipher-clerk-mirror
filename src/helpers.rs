@@ -72,14 +72,13 @@ impl<V: ValueModel> MemLedger<V> {
         self.journals.insert(journal.id.0, journal);
     }
 
-    /// Writes a fresh journal with a random id and returns the id.
-    #[cfg(feature = "signing")]
+    /// Writes a fresh journal under `id` and returns the id.
     pub fn bootstrap_journal(
         &mut self,
+        id: JournalId,
         registrar: impl Into<crate::ids::Owner>,
         code: u16,
     ) -> JournalId {
-        let id = JournalId::random();
         self.put_journal(Journal::new(id, registrar, code));
         id
     }

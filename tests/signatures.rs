@@ -30,10 +30,10 @@ struct Standalone {
 
 fn standalone() -> Standalone {
     let mut ledger = MemLedger::new();
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, 1);
-    let bank = Keypair::generate();
-    let alice = Keypair::generate();
+    let registrar = Keypair::generate(&mut rand_core::OsRng);
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), registrar.public, 1);
+    let bank = Keypair::generate(&mut rand_core::OsRng);
+    let alice = Keypair::generate(&mut rand_core::OsRng);
     let cash = open(AccountKind::Asset, journal, Holder::Operator(bank.public.0));
     let wallet = open(
         AccountKind::Liability,
@@ -42,7 +42,11 @@ fn standalone() -> Standalone {
     );
     let creations: Vec<_> = [cash.clone(), wallet.clone()]
         .into_iter()
-        .map(|a| Signed::sign(a, &[&registrar.secret]).authorize().unwrap())
+        .map(|a| {
+            Signed::sign_with(a, &[&registrar.secret], &mut rand_core::OsRng)
+                .authorize()
+                .unwrap()
+        })
         .collect();
     let results = apply_account_creations(&mut ledger, &creations, 10);
     assert!(results.iter().all(|r| r.status == EventStatus::Created));
@@ -56,11 +60,19 @@ fn standalone() -> Standalone {
 }
 
 fn open(kind: AccountKind, journal: JournalId, holder: Holder) -> Account<Value> {
-    Account::open(kind, journal, holder, 840u32, 1u16).unwrap()
+    Account::open(
+        AccountId::from_os_rng(),
+        kind,
+        journal,
+        holder,
+        840u32,
+        1u16,
+    )
+    .unwrap()
 }
 
 fn issue(s: &Standalone, amount: u64) -> Transfer<Value> {
-    Transfer::builder(s.cash.journal_id)
+    Transfer::builder(TransferId::from_os_rng(), s.cash.journal_id)
         .debit(&s.cash, Layer::Settled, Value(amount))
         .credit(&s.wallet, Layer::Settled, Value(amount))
         .build()
@@ -69,7 +81,7 @@ fn issue(s: &Standalone, amount: u64) -> Transfer<Value> {
 #[test]
 fn a_transfer_signed_by_its_owners_is_applied() {
     let mut s = standalone();
-    let event = Signed::sign(issue(&s, 100), &[&s.bank.secret])
+    let event = Signed::sign_with(issue(&s, 100), &[&s.bank.secret], &mut rand_core::OsRng)
         .authorize()
         .unwrap();
 
@@ -82,8 +94,8 @@ fn a_transfer_signed_by_its_owners_is_applied() {
 #[test]
 fn signatures_by_other_keys_or_none_authorize_nothing() {
     let mut s = standalone();
-    let attacker = Keypair::generate();
-    let by_attacker = Signed::sign(issue(&s, 50), &[&attacker.secret]);
+    let attacker = Keypair::generate(&mut rand_core::OsRng);
+    let by_attacker = Signed::sign_with(issue(&s, 50), &[&attacker.secret], &mut rand_core::OsRng);
     let unsigned = Signed {
         event: issue(&s, 50),
         signatures: vec![],
@@ -104,7 +116,11 @@ fn signatures_by_other_keys_or_none_authorize_nothing() {
 #[test]
 fn a_signature_covers_every_field_including_user_data() {
     let s = standalone();
-    let mut signed = Signed::sign(issue(&s, 100).with_user_data([0xAA; 32]), &[&s.bank.secret]);
+    let mut signed = Signed::sign_with(
+        issue(&s, 100).with_user_data([0xAA; 32]),
+        &[&s.bank.secret],
+        &mut rand_core::OsRng,
+    );
     signed.event.user_data = [0xBB; 32];
 
     assert_eq!(
@@ -118,8 +134,12 @@ fn a_signature_covers_every_field_including_user_data() {
 #[test]
 fn one_bad_signature_refuses_the_whole_event() {
     let s = standalone();
-    let alice = Keypair::generate();
-    let mut signed = Signed::sign(issue(&s, 100), &[&s.bank.secret, &alice.secret]);
+    let alice = Keypair::generate(&mut rand_core::OsRng);
+    let mut signed = Signed::sign_with(
+        issue(&s, 100),
+        &[&s.bank.secret, &alice.secret],
+        &mut rand_core::OsRng,
+    );
     signed.signatures[1].1 = Signature::ZERO;
 
     assert_eq!(
@@ -153,7 +173,7 @@ fn the_identity_key_signs_nothing() {
         Direction::Debit,
     );
     s.ledger.accounts.insert(orphan.id.0, orphan.clone());
-    let drain = Transfer::builder(orphan.journal_id)
+    let drain = Transfer::builder(TransferId::from_os_rng(), orphan.journal_id)
         .debit(&orphan, Layer::Settled, Value(100))
         .credit(&s.wallet, Layer::Settled, Value(100))
         .build();
@@ -168,15 +188,15 @@ fn the_identity_key_signs_nothing() {
 #[test]
 fn account_creation_follows_the_registrars_signature() {
     let mut s = standalone();
-    let attacker = Keypair::generate();
+    let attacker = Keypair::generate(&mut rand_core::OsRng);
     let journal = s.cash.journal_id;
     let fresh = || {
-        let holder = Holder::User(Keypair::generate().public.0);
+        let holder = Holder::User(Keypair::generate(&mut rand_core::OsRng).public.0);
         open(AccountKind::Liability, journal, holder)
     };
     let events = [
-        Signed::sign(fresh(), &[&attacker.secret]),
-        Signed::sign(fresh(), &[&s.registrar.secret]),
+        Signed::sign_with(fresh(), &[&attacker.secret], &mut rand_core::OsRng),
+        Signed::sign_with(fresh(), &[&s.registrar.secret], &mut rand_core::OsRng),
     ]
     .map(|signed| signed.authorize().unwrap());
 
@@ -205,7 +225,7 @@ fn sample_transfer() -> Transfer<Value> {
 #[test]
 fn a_stored_transfer_verifies_with_its_timestamp_zeroed() {
     let mut s = standalone();
-    let signed = Signed::sign(issue(&s, 100), &[&s.bank.secret]);
+    let signed = Signed::sign_with(issue(&s, 100), &[&s.bank.secret], &mut rand_core::OsRng);
     let id = signed.event.id;
     let event = signed.clone().authorize().unwrap();
     assert_eq!(

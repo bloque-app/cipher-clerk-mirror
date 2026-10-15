@@ -451,10 +451,24 @@ fn a_user_cannot_open_a_debit_normal_account() {
     use cipher_clerk::conventions::{AccountKind, Holder, UserMayNotHold};
     for kind in [AccountKind::Asset, AccountKind::Expense] {
         assert_eq!(
-            Account::<Value>::open(kind, JOURNAL, Holder::User(ALICE), USD, 1u16),
+            Account::<Value>::open(
+                AccountId([7; 16]),
+                kind,
+                JOURNAL,
+                Holder::User(ALICE),
+                USD,
+                1u16
+            ),
             Err(UserMayNotHold(kind))
         );
-        let custody = Account::<Value>::open(kind, JOURNAL, Holder::Operator(BANK), USD, 1u16);
+        let custody = Account::<Value>::open(
+            AccountId([7; 16]),
+            kind,
+            JOURNAL,
+            Holder::Operator(BANK),
+            USD,
+            1u16,
+        );
         assert_eq!(custody.map(|a| a.normal_balance), Ok(Direction::Debit));
     }
     for kind in [
@@ -462,7 +476,14 @@ fn a_user_cannot_open_a_debit_normal_account() {
         AccountKind::Equity,
         AccountKind::Revenue,
     ] {
-        let wallet = Account::<Value>::open(kind, JOURNAL, Holder::User(ALICE), USD, 1u16);
+        let wallet = Account::<Value>::open(
+            AccountId([7; 16]),
+            kind,
+            JOURNAL,
+            Holder::User(ALICE),
+            USD,
+            1u16,
+        );
         assert_eq!(
             wallet.map(|a| (a.owner, a.normal_balance)),
             Ok((ALICE, Direction::Credit))

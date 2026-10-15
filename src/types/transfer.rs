@@ -124,10 +124,9 @@ impl<V> Transfer<V> {
         self
     }
 
-    /// A builder for a transfer with a random id.
-    #[cfg(feature = "signing")]
-    pub fn builder(journal_id: JournalId) -> TransferBuilder<V> {
-        TransferBuilder::new(TransferId::random(), journal_id)
+    /// A builder for transfer `id` in `journal_id`.
+    pub fn builder(id: TransferId, journal_id: JournalId) -> TransferBuilder<V> {
+        TransferBuilder::new(id, journal_id)
     }
 
     /// The transfer that voids this one: the same entries with their
