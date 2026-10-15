@@ -6,8 +6,9 @@ This plan turns cipher-clerk into the library the VOS Clerk agent wraps:
 - later, if spaces choose it, private payments proven on the device.
 
 It answers the design and implementation review of 2026-10-15 (HEAD
-`e9a7b08`). Finding numbers (F1–F24) refer to that review. Version 2
-folds the review of this plan's first version. Work happens on the
+`e9a7b08`). Finding numbers (F1–F24) refer to that review; F25 is
+recorded [below](#f25-a-credit-drains-a-debit-normal-account). Version
+2 folds the review of this plan's first version. Work happens on the
 local branch `viability`; nothing is published.
 
 **The owner's principle:** VOS builds primitives, and each space chooses
@@ -47,6 +48,26 @@ of a space's ledger is not provable to another space, by design:
 Nobody should re-add a transition proof by reflex: what a space proves
 to others is its window's net, bound to its anchors.
 
+## F25: a credit drains a debit-normal account
+
+Found while settling the v2 kernel surface (`docs/kernel-v2.md`).
+**High** in any deployment where users own debit-normal accounts.
+- **The gap:** the kernel requires signatures from debited accounts
+  only (`src/kernel/apply.rs`), and master's `clerk-ledger` pre-gate
+  mirrors it. A credit to a debit-normal account reduces it.
+  - Mallory debits her own asset account and credits Alice's: only
+    Mallory signs, and Alice's asset moves to her.
+  - A customer debits their wallet and credits the bank's cash: the
+    bank pays out without agreeing.
+- **Present in v0.1.1.** The examples and the CLI make user accounts
+  credit-normal, but nothing enforces it, and the registrar chooses.
+- **v0.1.x mitigation:** the actor refuses to create debit-normal
+  accounts for owners other than the operator, and the hazard is
+  documented. Fixing the kernel there would change the convention that
+  orders signatures by debited account.
+- **Fixed in v2** by D2's rule: every entry needs its owner, except a
+  credit to a credit-normal account.
+
 ## Decisions
 
 - **D1: plain integers, behind a small `Value` seam.**
@@ -79,20 +100,25 @@ to others is its window's net, bound to its anchors.
   - The kernel test corpus is parameterized over `Value` once, during
     the port.
 - **D2: authority comes from the host, per event.**
-  - `apply_batch` takes `&[(Transfer, Authority)]`. An `Authority` is
-    the set of owners the caller proved control of (VOS: the origin's
-    identity, or the accounts its grants name), plus a host marker for
-    system inputs.
+  - `apply_batch` takes `&[Authorized<Transfer>]`, each carrying its
+    `Authority` and its value witness (`docs/kernel-v2.md`). An
+    `Authority` is the set of owners the caller proved control of (VOS:
+    the origin's identity, or the accounts its grants name), plus a
+    host marker for system inputs.
   - `Account.auth_key` becomes `owner: [u8; 32]`: an identity id under
     VOS, or a public key for standalone use.
-  - **The rules signatures used to encode, now explicit:**
-    - every debited account's owner is in the authority;
-    - posting or voiding a pending transfer needs authority over the
-      pending's debited accounts;
-    - a void needs authority over the original's credited accounts,
-      since directions flip;
-    - `CLOSING_CREDIT` needs the creditor's authority: closing an
-      account is its owner's decision;
+  - **The rules, explicit and stricter than the signatures were:**
+    - every entry needs its account owner's authority, except a credit
+      to a credit-normal account (a push payment). Signatures covered
+      debits only, which lets a credit drain a debit-normal account
+      (F25);
+    - posting or voiding a pending transfer applies the rule to the
+      pending's entries;
+    - a void applies it to its own mirrored entries, so it needs the
+      original's creditors, and its debtors where the void reduces
+      them;
+    - `CLOSING_DEBIT` and `CLOSING_CREDIT` need the owner of every
+      account they close: closing an account is its owner's decision;
     - `IMPORTED` is accepted only under the host marker, which closes
       F15 in the kernel.
   - **Account creation** is authorized against the journal's
@@ -229,7 +255,8 @@ In this order, with each step updating the docs it invalidates:
 1. **A trait spike:**
    - `LedgerState` over a key-value map, no_std, the per-event
      `Authority` and the `Value` seam;
-   - the shape settled before any test is ported.
+   - the shape settled before any test is ported, in
+     `docs/kernel-v2.md`.
 2. **Deletions:**
    - D4's modules;
    - `voucher`;

@@ -10,7 +10,8 @@ use core::cell::RefCell;
 use core::marker::PhantomData;
 
 use super::{
-    Account, BalancePair, Entry, Journal, LedgerState, Owner, PendingStatus, Transfer, ValueModel,
+    Account, BalancePair, Codec, Entry, Journal, LedgerState, Owner, PendingStatus, Transfer,
+    ValueModel, take,
 };
 use crate::ids::{AccountId, ExternalId, JournalId, TransferId};
 use crate::types::{AccountFlags, Direction, Layer, TransferFlags};
@@ -78,29 +79,35 @@ impl<V: ValueModel> KvLedger<V> {
     }
 }
 
+/// Decodes a whole row: one value and nothing after it.
+pub fn decode_row<T: Codec>(mut row: &[u8]) -> Option<T> {
+    let value = T::decode(&mut row)?;
+    row.is_empty().then_some(value)
+}
+
+pub fn encode_row<T: Codec>(value: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    value.encode(&mut out);
+    out
+}
+
 impl<V: ValueModel> LedgerState for KvLedger<V> {
     type Value = V;
 
     fn get_account(&self, id: &AccountId) -> Option<Account<V>> {
-        decode_account(self.read(key(Table::Accounts, &id.0))?)
+        decode_row(self.read(key(Table::Accounts, &id.0))?)
     }
 
     fn put_account(&mut self, account: Account<V>) {
-        self.write(
-            key(Table::Accounts, &account.id.0),
-            encode_account(&account),
-        );
+        self.write(key(Table::Accounts, &account.id.0), encode_row(&account));
     }
 
     fn get_transfer(&self, id: &TransferId) -> Option<Transfer<V>> {
-        decode_transfer(self.read(key(Table::Transfers, &id.0))?)
+        decode_row(self.read(key(Table::Transfers, &id.0))?)
     }
 
     fn put_transfer(&mut self, transfer: Transfer<V>) {
-        self.write(
-            key(Table::Transfers, &transfer.id.0),
-            encode_transfer(&transfer),
-        );
+        self.write(key(Table::Transfers, &transfer.id.0), encode_row(&transfer));
     }
 
     fn get_journal(&self, id: &JournalId) -> Option<Journal> {
@@ -140,139 +147,146 @@ impl<V: ValueModel> LedgerState for KvLedger<V> {
 
 // ----- rows -----
 
-fn encode_account<V: ValueModel>(a: &Account<V>) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&a.id.0);
-    out.extend_from_slice(&a.journal_id.0);
-    out.extend_from_slice(&a.owner);
-    out.extend_from_slice(&a.ledger.to_le_bytes());
-    out.extend_from_slice(&a.code.to_le_bytes());
-    out.extend_from_slice(&a.flags.0.to_le_bytes());
-    out.push(a.normal_balance as u8);
-    for pair in &a.balances {
-        pair.dr.encode(&mut out);
-        pair.cr.encode(&mut out);
+impl Codec for Direction {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(*self as u8);
     }
-    out.extend_from_slice(&a.timestamp.to_le_bytes());
-    out
-}
 
-fn decode_account<V: ValueModel>(bytes: &[u8]) -> Option<Account<V>> {
-    let mut r = Reader(bytes);
-    let account = Account {
-        id: AccountId(r.array()?),
-        journal_id: JournalId(r.array()?),
-        owner: r.array()?,
-        ledger: u32::from_le_bytes(r.array()?),
-        code: u16::from_le_bytes(r.array()?),
-        flags: AccountFlags(u16::from_le_bytes(r.array()?)),
-        normal_balance: direction(r.byte()?)?,
-        balances: [r.pair()?, r.pair()?, r.pair()?],
-        timestamp: u64::from_le_bytes(r.array()?),
-    };
-    r.0.is_empty().then_some(account)
-}
-
-fn encode_transfer<V: ValueModel>(t: &Transfer<V>) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&t.id.0);
-    out.extend_from_slice(&t.journal_id.0);
-    match &t.external_id {
-        None => out.push(0),
-        Some(eid) => {
-            out.push(1);
-            out.extend_from_slice(&eid.0);
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        match take(input)? {
+            [0] => Some(Direction::Debit),
+            [1] => Some(Direction::Credit),
+            _ => None,
         }
     }
-    out.extend_from_slice(&t.flags.0.to_le_bytes());
-    out.extend_from_slice(&t.timestamp.to_le_bytes());
-    out.extend_from_slice(&(t.entries.len() as u32).to_le_bytes());
-    for e in &t.entries {
-        out.extend_from_slice(&e.account_id.0);
-        out.push(e.direction as u8);
-        out.push(e.layer.as_byte());
-        e.amount.encode(&mut out);
-        out.extend_from_slice(&e.ledger.to_le_bytes());
-        out.extend_from_slice(&e.code.to_le_bytes());
-    }
-    out
 }
 
-fn decode_transfer<V: ValueModel>(bytes: &[u8]) -> Option<Transfer<V>> {
-    let mut r = Reader(bytes);
-    let id = TransferId(r.array()?);
-    let journal_id = JournalId(r.array()?);
-    let external_id = match r.byte()? {
-        0 => None,
-        1 => Some(ExternalId(r.array()?)),
-        _ => return None,
-    };
-    let flags = TransferFlags(u16::from_le_bytes(r.array()?));
-    let timestamp = u64::from_le_bytes(r.array()?);
-    let count = u32::from_le_bytes(r.array()?);
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        entries.push(Entry {
-            account_id: AccountId(r.array()?),
-            direction: direction(r.byte()?)?,
-            layer: layer(r.byte()?)?,
-            amount: r.value()?,
-            ledger: u32::from_le_bytes(r.array()?),
-            code: u16::from_le_bytes(r.array()?),
-        });
+impl Codec for Layer {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(self.as_byte());
     }
-    r.0.is_empty().then_some(Transfer {
-        id,
-        journal_id,
-        external_id,
-        flags,
-        timestamp,
-        entries,
-    })
-}
 
-fn direction(byte: u8) -> Option<Direction> {
-    match byte {
-        0 => Some(Direction::Debit),
-        1 => Some(Direction::Credit),
-        _ => None,
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        match take(input)? {
+            [0] => Some(Layer::Settled),
+            [1] => Some(Layer::Pending),
+            [2] => Some(Layer::Encumbrance),
+            _ => None,
+        }
     }
 }
 
-fn layer(byte: u8) -> Option<Layer> {
-    match byte {
-        0 => Some(Layer::Settled),
-        1 => Some(Layer::Pending),
-        2 => Some(Layer::Encumbrance),
-        _ => None,
-    }
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(head)
+impl<V: ValueModel> Codec for BalancePair<V> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.dr.encode(out);
+        self.cr.encode(out);
     }
 
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-        self.take(N)?.try_into().ok()
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        Some(self.array::<1>()?[0])
-    }
-
-    fn value<V: ValueModel>(&mut self) -> Option<V> {
-        V::decode(self.take(V::ENCODED_LEN)?)
-    }
-
-    fn pair<V: ValueModel>(&mut self) -> Option<BalancePair<V>> {
+    fn decode(input: &mut &[u8]) -> Option<Self> {
         Some(BalancePair {
-            dr: self.value()?,
-            cr: self.value()?,
+            dr: V::decode(input)?,
+            cr: V::decode(input)?,
+        })
+    }
+}
+
+impl<V: ValueModel> Codec for Account<V> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.id.0);
+        out.extend_from_slice(&self.journal_id.0);
+        out.extend_from_slice(&self.owner);
+        out.extend_from_slice(&self.ledger.to_le_bytes());
+        out.extend_from_slice(&self.code.to_le_bytes());
+        out.extend_from_slice(&self.flags.0.to_le_bytes());
+        self.normal_balance.encode(out);
+        for pair in &self.balances {
+            pair.encode(out);
+        }
+        out.extend_from_slice(&self.timestamp.to_le_bytes());
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        Some(Account {
+            id: AccountId(take(input)?),
+            journal_id: JournalId(take(input)?),
+            owner: take(input)?,
+            ledger: u32::from_le_bytes(take(input)?),
+            code: u16::from_le_bytes(take(input)?),
+            flags: AccountFlags(u16::from_le_bytes(take(input)?)),
+            normal_balance: Direction::decode(input)?,
+            balances: [
+                BalancePair::decode(input)?,
+                BalancePair::decode(input)?,
+                BalancePair::decode(input)?,
+            ],
+            timestamp: u64::from_le_bytes(take(input)?),
+        })
+    }
+}
+
+impl<V: ValueModel> Codec for Entry<V> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.account_id.0);
+        self.direction.encode(out);
+        self.layer.encode(out);
+        self.amount.encode(out);
+        out.extend_from_slice(&self.ledger.to_le_bytes());
+        out.extend_from_slice(&self.code.to_le_bytes());
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        Some(Entry {
+            account_id: AccountId(take(input)?),
+            direction: Direction::decode(input)?,
+            layer: Layer::decode(input)?,
+            amount: V::decode(input)?,
+            ledger: u32::from_le_bytes(take(input)?),
+            code: u16::from_le_bytes(take(input)?),
+        })
+    }
+}
+
+impl<V: ValueModel> Codec for Transfer<V> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.id.0);
+        out.extend_from_slice(&self.journal_id.0);
+        match &self.external_id {
+            None => out.push(0),
+            Some(eid) => {
+                out.push(1);
+                out.extend_from_slice(&eid.0);
+            }
+        }
+        out.extend_from_slice(&self.flags.0.to_le_bytes());
+        out.extend_from_slice(&self.timestamp.to_le_bytes());
+        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        for e in &self.entries {
+            e.encode(out);
+        }
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        let id = TransferId(take(input)?);
+        let journal_id = JournalId(take(input)?);
+        let external_id = match take(input)? {
+            [0] => None,
+            [1] => Some(ExternalId(take(input)?)),
+            _ => return None,
+        };
+        let flags = TransferFlags(u16::from_le_bytes(take(input)?));
+        let timestamp = u64::from_le_bytes(take(input)?);
+        let count = u32::from_le_bytes(take(input)?);
+        let mut entries = Vec::new();
+        for _ in 0..count {
+            entries.push(Entry::decode(input)?);
+        }
+        Some(Transfer {
+            id,
+            journal_id,
+            external_id,
+            flags,
+            timestamp,
+            entries,
         })
     }
 }

@@ -17,7 +17,15 @@ The design and implementation review of 2026-10-15 found critical
 flaws in the privacy stack and one in the kernel (F2, fixed in
 v0.1.1); the self-audit's "no fundamental soundness flaws" is
 withdrawn (see [docs/self-audit.md](docs/self-audit.md)). Build on
-the transparent kernel only. These modules must not hold real value:
+the transparent kernel only.
+
+A second kernel gap is open in v0.1.x (F25,
+[docs/viability-plan.md](docs/viability-plan.md)): signatures are
+required from debited accounts only, so a credit can drain a
+debit-normal account without its owner. Do not give users
+debit-normal accounts.
+
+These modules must not hold real value:
 
 | Module | Why |
 |---|---|

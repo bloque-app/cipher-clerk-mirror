@@ -1,8 +1,9 @@
 //! The v0.2 kernel surface of `docs/kernel-v2.md`: the `ValueModel`
 //! seam and its plain `Value(u64)`, the per-event `Authority`, and a
 //! `LedgerState` of point reads and writes, driven by a single-event
-//! kernel. Records carry only the fields this surface changes or this
-//! kernel reads. Uses only `core` and `alloc`.
+//! kernel. Accounts and transfers carry only the fields this kernel
+//! reads; entries carry their final field set. Uses only `core` and
+//! `alloc`.
 
 mod kv;
 mod tests;
@@ -19,9 +20,12 @@ pub type Owner = [u8; 32];
 pub enum Status {
     Created,
     IdMustNotBeZero,
+    JournalIdMustNotBeZero,
     LedgerMustNotBeZero,
     EntriesMustNotBeEmpty,
     TimestampMustBeZero,
+    ImportedTimestampMustBeNonzero,
+    ImportedTimestampMustPostdateAccount,
     AccountNotFound,
     JournalNotFound,
     AccountIdAlreadyExists,
@@ -35,9 +39,43 @@ pub enum Status {
     UnbalancedTransfer,
     BalanceMustNotBeNegative,
     OverflowsBalance,
+    InvalidWitness,
     InvalidOwner,
     Unauthorized,
     ImportedRequiresHost,
+}
+
+/// One event's outcome: the timestamp it was applied at, or 0 when it
+/// was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventResult {
+    pub timestamp: u64,
+    pub status: Status,
+}
+
+// ----- encodings -----
+
+/// A canonical byte form. `decode` reads one value off the front of
+/// `input` and refuses bytes `encode` never makes, so values sit inside
+/// larger records without a length of their own.
+pub trait Codec: Sized {
+    fn encode(&self, out: &mut Vec<u8>);
+    fn decode(input: &mut &[u8]) -> Option<Self>;
+}
+
+impl Codec for () {
+    fn encode(&self, _: &mut Vec<u8>) {}
+
+    fn decode(_: &mut &[u8]) -> Option<Self> {
+        Some(())
+    }
+}
+
+/// Reads `N` bytes off the front of `input`.
+pub fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
+    let (head, rest) = input.split_first_chunk::<N>()?;
+    *input = rest;
+    Some(*head)
 }
 
 // ----- the value seam -----
@@ -45,10 +83,10 @@ pub enum Status {
 /// How a ledger represents amounts. The kernel touches amounts only
 /// through these methods: zero-sum, delta application and the
 /// negativity check.
-pub trait ValueModel: Clone + PartialEq + core::fmt::Debug {
-    /// What the model needs beside an event's amounts to check them.
-    /// One per event; `()` when amounts are plain.
-    type Witness;
+pub trait ValueModel: Codec + Clone + PartialEq + core::fmt::Debug {
+    /// What the model needs beside an event's amounts to check them:
+    /// one per event, logged with it. `()` when amounts are plain.
+    type Witness: Codec;
 
     /// Every value encodes to exactly this many bytes.
     const ENCODED_LEN: usize;
@@ -62,16 +100,12 @@ pub trait ValueModel: Clone + PartialEq + core::fmt::Debug {
     fn sub(&self, rhs: &Self) -> Option<Self>;
 
     /// Every amount is a valid value, and each `(ledger, layer)` group
-    /// debits what it credits.
+    /// debits what it credits. A model with hidden amounts checks their
+    /// range proofs here, since `check_non_negative` sees only nets.
     fn check_zero_sum(entries: &[Entry<Self>], witness: &Self::Witness) -> Result<(), Status>;
 
     /// No net is below zero.
     fn check_non_negative(nets: &[Net<'_, Self>], witness: &Self::Witness) -> Result<(), Status>;
-
-    fn encode(&self, out: &mut Vec<u8>);
-
-    /// The inverse of `encode`; `None` for bytes it never produces.
-    fn decode(bytes: &[u8]) -> Option<Self>;
 }
 
 /// A flagged account's layer after an event's deltas.
@@ -89,6 +123,16 @@ pub struct Net<'a, V> {
 /// A plain amount, in its currency's smallest unit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Value(pub u64);
+
+impl Codec for Value {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0.to_le_bytes());
+    }
+
+    fn decode(input: &mut &[u8]) -> Option<Self> {
+        Some(Value(u64::from_le_bytes(take(input)?)))
+    }
+}
 
 impl ValueModel for Value {
     type Witness = ();
@@ -138,14 +182,6 @@ impl ValueModel for Value {
             Status::BalanceMustNotBeNegative,
         )
     }
-
-    fn encode(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.0.to_le_bytes());
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        Some(Value(u64::from_le_bytes(bytes.try_into().ok()?)))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,9 +213,10 @@ impl BalancePair<Value> {
 
 // ----- authority -----
 
-/// Who an event acts for: the owners its caller proved control of, and
-/// whether it is a system input. The host builds one per event. Owners
-/// are kept sorted and unique, so equal authorities encode equally.
+/// Who an event acts for: the ids its caller proved it holds (its
+/// identity, the roles and grants it carries), and whether it is a
+/// system input. The host builds one per event. Ids are kept sorted and
+/// unique, so equal authorities encode equally.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Authority {
     owners: Vec<Owner>,
@@ -187,8 +224,10 @@ pub struct Authority {
 }
 
 impl Authority {
+    /// The zero id is dropped: no account or registrar may be zero, so
+    /// holding it could only match a row written by mistake.
     pub fn of(owners: impl IntoIterator<Item = Owner>) -> Self {
-        let mut owners: Vec<Owner> = owners.into_iter().collect();
+        let mut owners: Vec<Owner> = owners.into_iter().filter(|o| *o != [0; 32]).collect();
         owners.sort_unstable();
         owners.dedup();
         Self {
@@ -205,13 +244,19 @@ impl Authority {
         }
     }
 
-    /// The same owners, as a system input.
+    /// The same ids, as a system input.
     pub fn with_host(self) -> Self {
         Self { host: true, ..self }
     }
 
-    pub fn controls(&self, owner: &Owner) -> bool {
-        self.owners.binary_search(owner).is_ok()
+    /// Whether the caller may act for `account`.
+    pub fn controls<V>(&self, account: &Account<V>) -> bool {
+        self.holds(&account.owner)
+    }
+
+    /// Whether the caller holds `id`, such as a journal's registrar.
+    pub fn holds(&self, id: &Owner) -> bool {
+        self.owners.binary_search(id).is_ok()
     }
 
     pub fn is_host(&self) -> bool {
@@ -241,6 +286,13 @@ impl<T> Authorized<T> {
 /// A transfer as `apply_batch` takes it.
 pub type TransferEvent<V> = Authorized<Transfer<V>, <V as ValueModel>::Witness>;
 
+/// Whether an entry needs its account owner's authority. Every entry
+/// does except a credit to a credit-normal account, a push payment its
+/// owner need not accept, unless the credit closes the account.
+pub fn needs_owner(direction: Direction, normal: Direction, closing_credit: bool) -> bool {
+    direction == Direction::Debit || normal == Direction::Debit || closing_credit
+}
+
 // ----- records -----
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,6 +315,8 @@ pub struct Journal {
     pub registrar: Owner,
 }
 
+/// One line of a transfer, addressed as the transfer's id and its
+/// position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry<V> {
     pub account_id: AccountId,
@@ -279,6 +333,7 @@ pub struct Transfer<V> {
     pub journal_id: JournalId,
     pub external_id: Option<ExternalId>,
     pub flags: TransferFlags,
+    /// Stamps the transfer and its entries.
     pub timestamp: u64,
     pub entries: Vec<Entry<V>>,
 }
@@ -294,7 +349,9 @@ pub enum PendingStatus {
 // ----- state -----
 
 /// The kernel's view of its state: point reads and writes on single
-/// keys. Journals are host rows the kernel only reads.
+/// keys. Journals are host rows the kernel only reads. A host that
+/// cannot serve or witness a read aborts the step: it never answers
+/// `None` for a row it could not see.
 pub trait LedgerState {
     type Value: ValueModel;
 
@@ -325,14 +382,14 @@ pub fn apply_batch<S: LedgerState>(
     state: &mut S,
     events: &[TransferEvent<S::Value>],
     batch_timestamp: u64,
-) -> Vec<Status> {
+) -> Vec<EventResult> {
     let n = events.len() as u64;
     let mut out = Vec::with_capacity(events.len());
     for (i, input) in events.iter().enumerate() {
         let stamp = batch_timestamp
             .saturating_sub(n)
             .saturating_add(i as u64 + 1);
-        out.push(status(apply_transfer(state, input, stamp)));
+        out.push(result(apply_transfer(state, input, stamp)));
     }
     out
 }
@@ -343,32 +400,31 @@ pub fn apply_account_creations<S: LedgerState>(
     state: &mut S,
     events: &[Authorized<Account<S::Value>>],
     batch_timestamp: u64,
-) -> Vec<Status> {
+) -> Vec<EventResult> {
     let n = events.len() as u64;
     let mut out = Vec::with_capacity(events.len());
     for (i, input) in events.iter().enumerate() {
         let stamp = batch_timestamp
             .saturating_sub(n)
             .saturating_add(i as u64 + 1);
-        out.push(status(create_account(state, input, stamp)));
+        out.push(result(create_account(state, input, stamp)));
     }
     out
 }
 
+/// Applies one transfer and returns the timestamp it was applied at.
 fn apply_transfer<S: LedgerState>(
     state: &mut S,
     input: &TransferEvent<S::Value>,
     stamp: u64,
-) -> Result<(), Status> {
+) -> Result<u64, Status> {
     let Authorized {
         event: t,
         authority,
         witness,
     } = input;
-    require(
-        !t.id.is_zero() && !t.journal_id.is_zero(),
-        Status::IdMustNotBeZero,
-    )?;
+    require(!t.id.is_zero(), Status::IdMustNotBeZero)?;
+    require(!t.journal_id.is_zero(), Status::JournalIdMustNotBeZero)?;
     require(!t.entries.is_empty(), Status::EntriesMustNotBeEmpty)?;
     let imported = t.flags.contains(TransferFlags::IMPORTED);
     require(
@@ -376,6 +432,10 @@ fn apply_transfer<S: LedgerState>(
         Status::ImportedRequiresHost,
     )?;
     require(imported || t.timestamp == 0, Status::TimestampMustBeZero)?;
+    require(
+        !imported || t.timestamp != 0,
+        Status::ImportedTimestampMustBeNonzero,
+    )?;
     let stamp = if imported { t.timestamp } else { stamp };
     require(
         state.get_transfer(&t.id).is_none(),
@@ -408,6 +468,10 @@ fn apply_transfer<S: LedgerState>(
         }
     }
     authorize(t, &accounts, &slots, authority)?;
+    require(
+        !imported || accounts.iter().all(|a| t.timestamp > a.timestamp),
+        Status::ImportedTimestampMustPostdateAccount,
+    )?;
 
     for (e, &i) in t.entries.iter().zip(&slots) {
         let pair = &mut accounts[i].balances[e.layer.as_index()];
@@ -439,11 +503,11 @@ fn apply_transfer<S: LedgerState>(
     if let Some(eid) = &t.external_id {
         state.mark_external_id(eid);
     }
-    Ok(())
+    Ok(stamp)
 }
 
-/// The rules a transfer's own entries decide: the owner of every
-/// debited account, and under `CLOSING_CREDIT` of every credited one.
+/// Every entry's account owner must be held, except where
+/// [`needs_owner`] exempts a push payment.
 fn authorize<V>(
     t: &Transfer<V>,
     accounts: &[Account<V>],
@@ -451,12 +515,10 @@ fn authorize<V>(
     authority: &Authority,
 ) -> Result<(), Status> {
     let closing_credit = t.flags.contains(TransferFlags::CLOSING_CREDIT);
-    let held = t
-        .entries
-        .iter()
-        .zip(slots)
-        .filter(|(e, _)| e.direction == Direction::Debit || closing_credit)
-        .all(|(_, &i)| authority.controls(&accounts[i].owner));
+    let held = t.entries.iter().zip(slots).all(|(e, &i)| {
+        let a = &accounts[i];
+        !needs_owner(e.direction, a.normal_balance, closing_credit) || authority.controls(a)
+    });
     require(held, Status::Unauthorized)
 }
 
@@ -525,12 +587,10 @@ fn create_account<S: LedgerState>(
     state: &mut S,
     input: &Authorized<Account<S::Value>>,
     stamp: u64,
-) -> Result<(), Status> {
+) -> Result<u64, Status> {
     let a = &input.event;
-    require(
-        !a.id.is_zero() && !a.journal_id.is_zero(),
-        Status::IdMustNotBeZero,
-    )?;
+    require(!a.id.is_zero(), Status::IdMustNotBeZero)?;
+    require(!a.journal_id.is_zero(), Status::JournalIdMustNotBeZero)?;
     require(a.ledger != 0, Status::LedgerMustNotBeZero)?;
     // The zero owner is also the Ristretto identity's encoding.
     require(a.owner != [0; 32], Status::InvalidOwner)?;
@@ -547,20 +607,29 @@ fn create_account<S: LedgerState>(
         .get_journal(&a.journal_id)
         .ok_or(Status::JournalNotFound)?;
     require(
-        input.authority.controls(&journal.registrar),
+        input.authority.holds(&journal.registrar),
         Status::Unauthorized,
     )?;
     state.put_account(Account {
         timestamp: stamp,
         ..a.clone()
     });
-    Ok(())
+    Ok(stamp)
 }
 
 fn require(holds: bool, otherwise: Status) -> Result<(), Status> {
     if holds { Ok(()) } else { Err(otherwise) }
 }
 
-fn status(outcome: Result<(), Status>) -> Status {
-    outcome.err().unwrap_or(Status::Created)
+fn result(outcome: Result<u64, Status>) -> EventResult {
+    match outcome {
+        Ok(timestamp) => EventResult {
+            timestamp,
+            status: Status::Created,
+        },
+        Err(status) => EventResult {
+            timestamp: 0,
+            status,
+        },
+    }
 }
