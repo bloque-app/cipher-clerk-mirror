@@ -57,6 +57,10 @@
 //!     side of a store split as VOS's is, against a VOS handler's 64 KiB.
 //!     The guest's own count includes its in-guest store, so it is not
 //!     an agent's.
+//! - **No OS randomness.** Built with every feature but `helpers`, the
+//!   library's dependency graph holds no `getrandom`: a guest has no OS
+//!   random source, and a VOS agent derives what it needs from its
+//!   batch's seed. The check reads the graph, not a run.
 //! - **Panic-free** ([`inputs`] and the `fuzz` binary). Arbitrary bytes,
 //!   valid scripts with bytes changed, and arbitrary events, through
 //!   the whole path: natively in a binary built with `panic = "abort"`
