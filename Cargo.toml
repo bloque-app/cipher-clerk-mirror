@@ -1,10 +1,10 @@
 [package]
 name = "cipher-clerk"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-description = "Double-entry ledger kernel for VOS agents: no_std + alloc, plain amounts behind a value-model seam, per-event authority from the host, point reads and writes. Privacy modules are opt-in and not for value."
+description = "Double-entry ledger kernel for VOS agents: no_std + alloc, plain amounts behind a value-model seam, per-event authority from the host, point reads and writes; payments and settlement between spaces. Privacy modules are opt-in and not for value."
 repository = "https://github.com/virto-network/cipher-clerk"
 documentation = "https://docs.rs/cipher-clerk"
 readme = "README.md"
@@ -29,26 +29,23 @@ signatures = []
 # random ids. Implies signing.
 helpers = ["signing"]
 
-# === Roadmap features ===
-# Module skeletons; bodies land in subsequent releases. Listed here so the
-# upcoming API surface is visible in `cargo doc` and so consumers can wire
-# them into their feature graph today.
-#
-
-# Per-account viewing keys (cross-cutting; needed at L1+). Pulls
-# in chacha20poly1305 for the envelope AEAD.
-viewing-keys = ["dep:chacha20poly1305"]
 # Settlement between spaces: the window statement over a space's
 # pseudo-accounts, and the bilateral check of two spaces' statements.
 settlement = []
-# L2 — parallel notes-and-nullifiers pool for graph privacy.
+
+# === The private tier: postponed, prototypes, not for value ===
+
+# Per-account viewing keys and sealed envelopes. Pulls in
+# chacha20poly1305 for the envelope AEAD.
+viewing-keys = ["dep:chacha20poly1305"]
+# L2: a notes-and-nullifiers pool beside the accounts, a prototype with
+# no spend proof.
 notes = ["viewing-keys"]
-# Fuzzy Message Detection (Phase 1, scheme port of Beck/Len/Miers/Green
-# FMD2 to Ristretto255). EXPERIMENTAL: implementation has not been
-# externally audited; see docs/src/reference/fmd.md for the construction and the
-# discipline rules. Do NOT deploy with real value until reviewed.
-# Behind a separate feature flag from `viewing-keys` so it can't be
-# accidentally enabled.
+# Fuzzy Message Detection, a port of Beck/Len/Miers/Green's FMD2 to
+# Ristretto255. EXPERIMENTAL: the implementation has not been externally
+# audited; docs/src/reference/fmd.md has the construction and the
+# discipline rules. Behind a flag of its own, apart from `viewing-keys`,
+# so it is never enabled by accident.
 fmd-experimental = ["signing", "dep:subtle"]
 # L3 stealth addresses (Ristretto-native port of Penumbra's diversifier
 # scheme). EXPERIMENTAL: implementation has not been externally audited.
@@ -56,7 +53,7 @@ fmd-experimental = ["signing", "dep:subtle"]
 # CompactClueKey (per-address FMD detection key). Do NOT deploy with real
 # value until reviewed.
 stealth-experimental = ["signing", "viewing-keys", "fmd-experimental", "dep:bech32"]
-# Umbrella turning on every roadmap module at once.
+# Settlement and the private tier's modules at once.
 roadmap = ["viewing-keys", "settlement", "notes"]
 
 # zkpvm precompile integration: replaces the four scalar-mult call

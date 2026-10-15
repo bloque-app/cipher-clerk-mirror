@@ -7,10 +7,12 @@ work see [PLAN](PLAN.md).
 The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/) once we hit 1.0.
 
-## Unreleased
+## v0.2.0
 
 Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
-`docs/viability-plan.md`.
+`docs/viability-plan.md`. It supersedes the 0.1 line's v0.1.1 and
+v0.1.2 fixes: holds replace v0.1.2's check on a post (F26), and the
+authority rule closes F25.
 
 ### Changed
 
@@ -55,10 +57,10 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   event needs one owner of an account it touches.
 - **Holds (F26).** On a flagged account a pending entry on the
   reducing side holds its amount, a pending credit counts once posted,
-  and the available balance and the Encumbrance net stay non-negative,
-  checked on creation, post and void. v0.1.1 skipped the check on
-  finalization, so a reservation could fund a spend that never
-  arrived.
+  and the available balance stays non-negative, checked on creation,
+  post and void. v0.1.1 skipped the check on finalization, so a
+  reservation could fund a spend that never arrived; v0.1.2 checked a
+  post, which holds make unnecessary.
 - **The Pending layer is the two-phase lifecycle's:** only a `PENDING`
   transfer writes it (`PendingLayerRequiresPendingFlag`); a void never
   names a two-phase transfer and a reservation voids nothing
@@ -164,6 +166,20 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   identity key (F13). The kernel never calls it.
 - **`docs/confidential-value.md`:** the Zether-style `ValueModel`
   instance on paper, postponed with its requirements.
+- **The VOS fit check (`fit/`),** its own workspace, run with
+  `cargo test --manifest-path fit/Cargo.toml`. It depends only on the
+  PVM interpreter and linker VOS master pins, and builds a guest for
+  `riscv64em-vos` with VOS's guest toolchain. Host and PVM agree byte
+  for byte on every status and row; every key the kernel touches is a
+  point key its event names; the kernel links no hash and no curve
+  arithmetic; its heap per event peaks near 5 KB against a handler's
+  64 KiB; and fuzzing under `panic = "abort"`, natively and on the
+  PVM, finds no panic. The book's "Running inside VOS" has the
+  numbers and what each check does not show.
+- **The book's "Running inside VOS":** the host's job (ingress into an
+  `Authority`, committed maps as `LedgerState`, the window statement
+  as an attestable method over witnessed rows, anchors) and the rules
+  the Clerk and JAM agents enforce.
 
 ### Removed
 
@@ -173,7 +189,6 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   `Transfer::signing_payload`, `Account::signing_payload`, `EntryId`,
   the unused `Error` and the `shadow` feature. `crypto::Amount` stays
   for the note pool.
-
 - **`voucher`** (feature removed), with `fmd::voucher`
   (`FlaggedShieldedVoucher`) and `FullViewingKey::scan_voucher`. A
   voucher named no recipient and no sequence (F4, F6, F10); cross-space
@@ -197,8 +212,7 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   loses `settle file`, `settle verify` and `settle reconcile`, which
   D8 replaces with a settled window.
 - **`settlement::proof`.** It only opened the claim's own commitment
-  (F5). `SettlementClaim` keeps its signing payload, now written in
-  place, byte for byte as before.
+  (F5).
 - **Roots and witnesses (D4):** `state_root`, the depth-128
   `SparseMerkleTree` and `BatchProof` in `merkle`, `succinct`,
   `snapshot` (`VecLedger`, `OpeningsOracle`, `TransitionWitness`),
@@ -214,6 +228,55 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   methods). `ShieldedTransfer.proof` is now plain bytes, and
   `Error::InvalidStateProof` goes with the roots it checked. The book
   loses the proof-envelope pages.
+
+## v0.1.2
+
+### Soundness fixes — kernel
+
+- **F26:** a pending post range-checks the post-state Settled net of
+  each account flagged `BALANCE_MUST_NOT_BE_NEGATIVE` that it moves
+  against its normal side. Finalization skipped the check on the
+  argument that the pending's creation had bounded it, which fails once
+  a pending debit is offset by a pending credit: a flagged wallet the
+  bank pended 100 could pend 100 onward and post that, ending with
+  Settled at dr 100, cr 0, while a direct spend of the same money was
+  refused. Releasing Pending, on a post or a void, stays unchecked:
+  Pending is not spendable, and a check there would let other parties'
+  Pending entries block a finalization.
+- **`void_of` on a pending:** a mirror void naming a `PENDING` transfer
+  reversed its entries but left it pending, so it could still be
+  posted or voided. A pending now ends only by its own post or void.
+
+No signature or wire change. Refusals that were accepts:
+
+- a post that would leave a flagged account's Settled negative, which
+  only a post moving that account against its normal side can do
+  (`BalanceMustNotBeNegative`);
+- `void_of` naming a `PENDING` transfer
+  (`PendingFinalizationMustNotVoid`, the status a post or void carrying
+  `void_of` already gets).
+
+Openings: a post that moves a flagged account against its normal side
+reveals that account's post-state Settled net, so a host that supplies
+its own oracle openings supplies that one too;
+`MemLedger::precompute_negativity_openings` and
+`apply_batch_with_openings` record it. No other post or void reveals
+anything, so a host whose pendings only move flagged accounts along
+their normal side, such as a bank's pending to a user's wallet, needs
+no new opening.
+
+### Known issue — F25 (kernel authority)
+
+The kernel requires a signature from each **debited** account only. A
+credit to a debit-normal account (an asset, such as a bank's cash
+account) lowers its balance, yet needs no signature from its owner: a
+user can debit their own wallet and credit the bank's cash account,
+recording a withdrawal the bank never agreed to. Fixing it in 0.1
+would change which accounts sign a transfer, so 0.1 keeps it. Until
+v2's rule (every entry needs its owner, except a credit to a
+credit-normal account), the host must not apply a transfer that
+credits a debit-normal account without that account's owner's
+approval, and must not give users debit-normal accounts.
 
 ## v0.1.1
 

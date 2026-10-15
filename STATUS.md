@@ -6,9 +6,10 @@ what's next, see [PLAN](PLAN.md).
 
 | | |
 |---|---|
-| Version | `0.1.1`: soundness fixes from the design and implementation review of 2026-10-15 (last tag: `v0.1.0`) |
-| Tests | **306 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
+| Version | `0.2.0`: the v0.2 kernel surface (`docs/kernel-v2.md`); not tagged (last tag: `v0.1.2`, on the 0.1 line) |
+| Tests | **313 passing** (lib + integration + property + doc; workspace-wide, `--all-features`) |
 | Build matrix | host workspace, `riscv32imac-unknown-none-elf` no_std, `cargo doc --all-features` — all build |
+| VOS fit | `cargo test --manifest-path fit/Cargo.toml`: a guest for `riscv64em-vos` on the PVM interpreter VOS master pins — passes |
 | MSRV | edition 2024, `rust-version = "1.85"` |
 
 ## Not for value
@@ -19,14 +20,15 @@ v0.1.1); the self-audit's "no fundamental soundness flaws" is
 withdrawn (see [docs/self-audit.md](docs/self-audit.md)). Build on
 the transparent kernel only.
 
-Two kernel gaps are open in v0.1.x
+Two kernel gaps were open in v0.1.x
 ([docs/viability-plan.md](docs/viability-plan.md)): signatures are
 required from debited accounts only, so a credit can drain a
-debit-normal account without its owner (F25); and posting or voiding
-a pending transfer skips the negativity check, so a reservation can
-fund a spend that never arrived (F26). The v2 kernel on this branch
-closes both: every entry needs its owner but a push payment, and
-holds keep a flagged account's available balance non-negative.
+debit-normal account without its owner (F25, a known issue of the 0.1
+line); and finalizing a pending transfer skipped the negativity check,
+so a reservation could fund a spend that never arrived (F26, checked
+on a post since v0.1.2). v0.2.0 closes both: every entry needs its
+owner but a push payment, and holds keep a flagged account's available
+balance non-negative.
 
 **Do not give users debit-normal accounts**, in v0.1.x or v2. The v2
 rule trusts a debit-normal account's owner to vouch that its asset
@@ -44,8 +46,9 @@ These modules must not hold real value:
 
 ## Solid — kernel + types
 
-The kernel surface is wire-stable. Behavior changes here would be a
-breaking release; v0.1.1's refusals below are soundness fixes.
+The kernel surface is the v0.2 one (`docs/kernel-v2.md`); its
+encodings are pinned, so a behaviour or layout change is a breaking
+release.
 
 - **Kernel (v2, `docs/kernel-v2.md`)** — `apply_batch` and
   `apply_account_creations` over per-event `Authority`, with the
@@ -148,7 +151,7 @@ See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md) for the FMD additio
 |---|---|
 | `viewing-keys` | `SpendKey` hierarchy (ivk/ovk/fvk + canonical byte round-trips, zero keys refused), ECDH-sealed `EncryptedEnvelope` (40-byte payload) and `EncryptedNoteEnvelope` (140-byte payload) under **ChaCha20-Poly1305** (RustCrypto) with caller-supplied associated data and separate key and nonce domains (`…/envelope-key/v3`, `…/envelope-nonce/v3`). Key types zeroize on drop. `FullViewingKey`: `to_bytes` / `from_bytes`. |
 | `notes` | `Note::commitment` (Pedersen, one blinding canonicality check on host and `pvm-precompile`), `Note::nullifier` (blake2b over the spend key and the commitment, `…/nullifier/v2`); `NotePool` with double-spend detection, append-only distinct commitments (a repeated one is refused), and **anchor history** (`anchor_at(version)`, `prove_inclusion_at(commit_idx, anchor_version)`); `seal` / `open` kernel bridges plus `seal_many` for N-output L2 splits. `notes::proof::{Public, Secret, SpentInput, check, public_bytes}` enforces owner binding, nullifier derivation, commitment binding, distinct output `rho`, per-asset Σ-input == Σ-output balance, and **Merkle membership at `anchor`** via `MerkleInclusionProof`. |
-| `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). CLI: `fmd clue-key`, `fmd detection-key`. **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
+| `fmd-experimental` | Two FMD constructions: standard S-FMD2 (Beck/Len/Miers/Green) with γ_max-independent secrets, and **compact** (port of Penumbra's `decaf377-fmd2` BIP32-HKD construction) with a 32-byte `CompactClueKey`. Variable precision γ ∈ 1..=24 (matches Penumbra's `decaf377-fmd2::MAX_PRECISION`; FP rate ceiling ≈ 1/16M). Shared 68-byte `Flag` wire (per-scheme; cross-scheme flags don't match). **EXPERIMENTAL — implementations unaudited.** See [`docs/src/reference/fmd.md`](docs/src/reference/fmd.md). |
 | `stealth-experimental` | Diversifier-based stealth addresses (Penumbra port to Ristretto255): `DiversifierKey`, `Diversifier`, **80-byte `Address(d, pk_d, ck_d)`** matching Penumbra's payment-address shape. `EncryptedNoteEnvelope::seal_note_to_address` uses the diversified basepoint `B_d` for the ephemeral keypair; receiver's `open_note(ivk)` is unchanged because ECDH collapses to `r * pk_d` regardless of basepoint. The bundled `ck_d` is a `CompactClueKey` derived per-address as `[scalar_from_wide(blake2b_512(domain, ivk_bytes, d))] · B`; receiver recovers via `IncomingViewingKey::compact_fmd_secret(d)`. **EXPERIMENTAL — implementation unaudited.** See [`docs/src/reference/stealth.md`](docs/src/reference/stealth.md). |
 
 ## Constant-time properties
@@ -183,6 +186,13 @@ attacker observing length-mismatch timing learns nothing useful.
     `tests/wire_format_determinism.rs` — the note pool.
   - `tests/wire_format.rs`, `tests/proptest_fuzz_inputs.rs` — rkyv
     round-trips and fuzzing, with `transport`.
+  - `cli/tests/showcase.rs` — the CLI command by command, two spaces'
+    payments and windows, and `examples/demo.sh` end to end.
+- The VOS fit check (`fit/`, its own workspace): host and PVM agree,
+  witnessable point keys, no hash and no curve arithmetic linked, the
+  heap per event, and fuzzing under `panic = "abort"`. The book's
+  [Running inside VOS](docs/src/integration/vos.md) has its numbers
+  and what each check does not show.
 - Benchmarks: `benches/kernel.rs` (`required-features = ["helpers"]`)
   and `benches/fmd.rs` (`required-features = ["fmd-experimental"]`).
   The FMD bench is also a CT sanity check — at fixed precision the
@@ -202,8 +212,8 @@ attacker observing length-mismatch timing learns nothing useful.
 - **`fmd-experimental` and `stealth-experimental` are unaudited** and
   not for value; the internal self-audit's conclusion is withdrawn.
   The flags stay on as structural reminders.
-- **No published crate yet.** Library is publication-ready (LICENSE
-  files, dry-run clean), but kept off crates.io until first real
-  consumer (a VOS actor in a sibling repo) validates the API surface.
+- **No published crate yet.** The library is kept off crates.io until
+  its first consumer, VOS's Clerk agent, runs on the v0.2 surface;
+  VOS's consumers still pin the 0.1 line.
 
 See [PLAN](PLAN.md) for what's next.

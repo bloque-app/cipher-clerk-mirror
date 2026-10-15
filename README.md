@@ -13,13 +13,20 @@ postponed (`docs/confidential-value.md`).
 
 > **📖 Read the [book](docs/src/SUMMARY.md)** for the tutorial path
 > through the privacy ladder, CLI walkthroughs, and integration
-> guides. Build locally with `cd docs && mdbook serve`.
+> guides, among them [running inside VOS](docs/src/integration/vos.md).
+> Build locally with `cd docs && mdbook serve`.
 
 ## Status
 
-- 306 tests passing across the workspace (`--all-features`).
+- Version 0.2.0: the v0.2 kernel surface ([docs/kernel-v2.md](docs/kernel-v2.md)).
+- 313 tests passing across the workspace (`--all-features`).
 - Builds clean for `riscv32imac-unknown-none-elf` (kernel) and the
   host workspace.
+- The VOS fit check passes: host and PVM agree byte for byte on
+  `riscv64em-vos`, the kernel touches only point keys its events name,
+  links no hash and no curve arithmetic, fits a handler's heap, and
+  fuzzing under `panic = "abort"` finds no panic
+  (`cargo test --manifest-path fit/Cargo.toml`).
 - All crypto schemes are ports of published constructions; `*-experimental`
   features stay gated until external review.
 - See [STATUS](STATUS.md) for the live capability matrix and
@@ -67,6 +74,7 @@ key and signs for whoever acts, so the authority rule's refusals show.
 ```sh
 cargo run -p cipherclerk-cli -- -p ./a init
 cargo run -p cipherclerk-cli -- -p ./a account open alice
+cargo run -p cipherclerk-cli -- -p ./a account open bob
 cargo run -p cipherclerk-cli -- -p ./a deposit alice 1000
 cargo run -p cipherclerk-cli -- -p ./a pending alice bob 250
 cargo run -p cipherclerk-cli -- -p ./a check alice at-least 700
@@ -78,11 +86,16 @@ cargo run -p cipherclerk-cli -- -p ./a check alice at-least 700
 
 ## Crate layout
 
-- `cipher-clerk` (this crate, `src/`) — the kernel, types, crypto
-  primitives, and feature-gated privacy modules.
+- `cipher-clerk` (this crate, `src/`) — the kernel, types, payments and
+  settlement between spaces, crypto primitives, and feature-gated
+  privacy modules.
 - `cipherclerk-cli` (`cli/`) — showcase binary and CSV state.
-- `docs/` — the book (tutorial + deep-dive references).
-- `examples/` — `quickstart.rs` (library) and `demo.sh` (CLI).
+- `fit/` — the VOS fit check, a workspace of its own with a PVM guest.
+- `docs/` — the book (tutorial + deep-dive references), the v0.2
+  kernel surface (`kernel-v2.md`) and the plan it follows
+  (`viability-plan.md`).
+- `examples/` — `quickstart.rs`, `shielded_send.rs` and
+  `stealth_send.rs` (library) and `demo.sh` (CLI).
 
 ## License
 
