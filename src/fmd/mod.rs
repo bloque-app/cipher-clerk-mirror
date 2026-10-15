@@ -44,6 +44,7 @@ use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::RngCore;
 use subtle::{Choice, ConstantTimeEq};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::crypto::{blake2b_256, blake2b_512};
 
@@ -119,6 +120,15 @@ pub struct RootKey {
     seed: [u8; 32],
     scalars: [Scalar; MAX_PRECISION],
 }
+
+impl Drop for RootKey {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+        self.scalars.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for RootKey {}
 
 impl RootKey {
     /// Draw a fresh root key from a CSPRNG. The 32-byte seed is the
@@ -196,14 +206,16 @@ impl ClueKey {
         // Step 1: r ← Z_q; P ← r · B.
         let mut r_buf = [0u8; 64];
         rng.fill_bytes(&mut r_buf);
-        let r = Scalar::from_bytes_mod_order_wide(&r_buf);
+        let mut r = Scalar::from_bytes_mod_order_wide(&r_buf);
+        r_buf.zeroize();
         let p_point = &r * RISTRETTO_BASEPOINT_TABLE;
         let p_enc = p_point.compress();
 
         // Step 2: z ← Z_q; Q ← z · B.
         let mut z_buf = [0u8; 64];
         rng.fill_bytes(&mut z_buf);
-        let z = Scalar::from_bytes_mod_order_wide(&z_buf);
+        let mut z = Scalar::from_bytes_mod_order_wide(&z_buf);
+        z_buf.zeroize();
         let q_point = &z * RISTRETTO_BASEPOINT_TABLE;
         let q_enc = q_point.compress();
 
@@ -221,6 +233,8 @@ impl ClueKey {
 
         // Step 5: y ← (z − m) · r⁻¹.
         let y = (z - m) * r.invert();
+        r.zeroize();
+        z.zeroize();
 
         Flag {
             p: p_enc,
@@ -269,6 +283,14 @@ pub struct DetectionKey {
     scalars: Vec<Scalar>,
     precision: Precision,
 }
+
+impl Drop for DetectionKey {
+    fn drop(&mut self) {
+        self.scalars.iter_mut().for_each(Zeroize::zeroize);
+    }
+}
+
+impl ZeroizeOnDrop for DetectionKey {}
 
 impl DetectionKey {
     pub fn precision(&self) -> Precision {

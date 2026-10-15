@@ -72,17 +72,19 @@ let bob_ivk_pk = bob_ivk.public(); // hex-shareable
 // Alice seals.
 let amount = 250u64;
 let blinding = Blinding::random(&mut rand_core::OsRng);
+// The associated data binds the envelope to the record it travels
+// with; the opener must pass the same bytes.
 let envelope = EncryptedEnvelope::seal(
     amount,
-    &bob_ivk_pk,
     &blinding,
-    /*aad=*/ &transfer_id_bytes,
+    &bob_ivk_pk,
+    /*aad=*/ &on_ledger_commit.0,
 )?;
 
 // ... envelope rides along the transfer ...
 
 // Bob, on receive:
-let (amount, blinding) = envelope.open(&bob_ivk)?;
+let (amount, blinding) = envelope.open(&bob_ivk, &on_ledger_commit.0)?;
 // Independently re-derive and check:
 assert_eq!(Amount::commit(amount, &blinding), on_ledger_commit);
 ```

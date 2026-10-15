@@ -125,7 +125,13 @@ fn cross_clerk_send_receive_settle_reconcile() {
     let bob_spend = SpendKey::from_bytes(bob_kp.secret.to_bytes()).unwrap();
     let bob_ivk = bob_spend.incoming_viewing_key();
 
-    let envelope = EncryptedEnvelope::seal(send_amount, &blinding, &bob_ivk.public()).unwrap();
+    let envelope = EncryptedEnvelope::seal(
+        send_amount,
+        &blinding,
+        &bob_ivk.public(),
+        &Voucher::envelope_aad(&amt),
+    )
+    .unwrap();
     let voucher = Voucher::sign(
         amt,
         envelope,
@@ -137,7 +143,10 @@ fn cross_clerk_send_receive_settle_reconcile() {
 
     // ----- clerk2: voucher in, decrypt, local credit -----
     assert_eq!(voucher.verify_signature(&c1_registrar.public), Ok(()));
-    let (recovered_value, recovered_blinding) = voucher.envelope.open(&bob_ivk).unwrap();
+    let (recovered_value, recovered_blinding) = voucher
+        .envelope
+        .open(&bob_ivk, &Voucher::envelope_aad(&voucher.amount_commit))
+        .unwrap();
     assert_eq!(recovered_value, send_amount);
     assert_eq!(recovered_blinding.0, blinding.0);
     // Re-commit must equal the voucher's amount_commit.

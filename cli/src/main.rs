@@ -1592,8 +1592,9 @@ fn cross_send(
         .get(&amt.0)
         .map(|(_, b)| *b)
         .ok_or_else(|| anyhow!("opening missing for committed amount"))?;
-    let envelope = EncryptedEnvelope::seal(amount, &blinding, &to_ivk_pk)
-        .ok_or_else(|| anyhow!("failed to seal envelope (recipient ivk_pk decoding)"))?;
+    let envelope =
+        EncryptedEnvelope::seal(amount, &blinding, &to_ivk_pk, &Voucher::envelope_aad(&amt))
+            .ok_or_else(|| anyhow!("failed to seal envelope (recipient ivk_pk decoding)"))?;
     let issuer_secret = state
         .registrar_secret
         .as_ref()
@@ -1708,7 +1709,7 @@ fn cross_receive(
     let to_ivk = to_spend.incoming_viewing_key();
     let (value, blinding) = voucher
         .envelope
-        .open(&to_ivk)
+        .open(&to_ivk, &Voucher::envelope_aad(&voucher.amount_commit))
         .ok_or_else(|| anyhow!("envelope MAC failed — wrong recipient or tampered voucher"))?;
 
     // Re-record the (commit, opening) so subsequent local operations
@@ -2215,6 +2216,7 @@ fn shielded_send(
         .commitment()
         .ok_or_else(|| anyhow!("note's blinding is non-canonical (internal error)"))?;
 
+    let envelope_aad = ShieldedVoucher::envelope_aad(&amt, &note_commit);
     let envelope = match (&to_ivk_pk, &stealth_dest) {
         (Some(pk), _) => EncryptedNoteEnvelope::seal_note(
             note.asset_tag,
@@ -2224,6 +2226,7 @@ fn shielded_send(
             &note.rho,
             &transfer_blinding,
             pk,
+            &envelope_aad,
         )
         .ok_or_else(|| anyhow!("envelope seal failed"))?,
         (None, Some(addr)) => EncryptedNoteEnvelope::seal_note_to_address(
@@ -2233,6 +2236,7 @@ fn shielded_send(
             &note.rho,
             &transfer_blinding,
             addr,
+            &envelope_aad,
         )
         .ok_or_else(|| anyhow!("stealth envelope seal failed"))?,
         _ => unreachable!(),

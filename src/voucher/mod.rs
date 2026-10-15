@@ -87,6 +87,17 @@ pub const VOUCHER_DOMAIN: &[u8] = b"cipher-clerk/voucher/v2";
 pub const VOUCHER_REDEMPTION_DOMAIN: &[u8] = b"clerk-bridge/voucher-redemption/v1";
 
 impl Voucher {
+    /// Associated data a voucher's [`EncryptedEnvelope`] is sealed and
+    /// opened with: [`VOUCHER_DOMAIN`] followed by the amount commitment
+    /// the envelope opens. Binds the envelope to that commitment, so it
+    /// cannot be lifted into a voucher for another amount.
+    pub fn envelope_aad(amount_commit: &Amount) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(VOUCHER_DOMAIN.len() + 32);
+        aad.extend_from_slice(VOUCHER_DOMAIN);
+        aad.extend_from_slice(&amount_commit.0);
+        aad
+    }
+
     /// Build and sign a voucher with the issuing clerk's secret key.
     /// `proof` may be a stub today; the signature still covers the
     /// proof bytes so a real proof can be plugged in later without
@@ -454,6 +465,18 @@ pub struct ShieldedVoucher {
 }
 
 impl ShieldedVoucher {
+    /// Associated data a shielded voucher's [`EncryptedNoteEnvelope`] is
+    /// sealed and opened with: [`SHIELDED_VOUCHER_DOMAIN`] followed by
+    /// the amount commitment and the note commitment the envelope opens.
+    /// [`Self::verify_with_envelope`] and [`Self::scan`] open with it.
+    pub fn envelope_aad(amount_commit: &Amount, note_commit: &Amount) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(SHIELDED_VOUCHER_DOMAIN.len() + 64);
+        aad.extend_from_slice(SHIELDED_VOUCHER_DOMAIN);
+        aad.extend_from_slice(&amount_commit.0);
+        aad.extend_from_slice(&note_commit.0);
+        aad
+    }
+
     pub fn signing_payload(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
             SHIELDED_VOUCHER_DOMAIN.len()
@@ -556,9 +579,10 @@ impl ShieldedVoucher {
         {
             return Err(VoucherError::StateRootMismatch);
         }
+        let aad = Self::envelope_aad(&self.amount_commit, &self.note_commit);
         let (asset_tag, value, owner, note_blinding, rho, transfer_blinding) = self
             .envelope
-            .open_note(recipient_ivk)
+            .open_note(recipient_ivk, &aad)
             .ok_or(VoucherError::PublicInputMismatch)?;
         let candidate = crate::notes::Note {
             asset_tag,
@@ -614,9 +638,10 @@ impl ShieldedVoucher {
         {
             return Err(VoucherError::StateRootMismatch);
         }
+        let aad = Self::envelope_aad(&self.amount_commit, &self.note_commit);
         for ivk in recipient_ivks {
             let Some((asset_tag, value, owner, note_blinding, rho, transfer_blinding)) =
-                self.envelope.open_note(ivk)
+                self.envelope.open_note(ivk, &aad)
             else {
                 continue;
             };
@@ -1090,6 +1115,7 @@ mod tests {
                 rho,
             };
             let note_commit = note.commitment().expect("canonical");
+            let amount_commit = Amount::commit(note.value, &transfer_blinding);
             let envelope = EncryptedNoteEnvelope::seal_note(
                 note.asset_tag,
                 note.value,
@@ -1098,9 +1124,9 @@ mod tests {
                 &note.rho,
                 &transfer_blinding,
                 recipient_ivk_pk,
+                &ShieldedVoucher::envelope_aad(&amount_commit, &note_commit),
             )
             .expect("seal");
-            let amount_commit = Amount::commit(note.value, &transfer_blinding);
             let v = ShieldedVoucher::sign(
                 amount_commit,
                 note_commit,
@@ -1150,6 +1176,39 @@ mod tests {
             let v = with_unopenable_amount(&ivk.public(), &issuer);
             assert!(matches!(
                 v.scan(&issuer.public, [&ivk], None),
+                Err(VoucherError::PublicInputMismatch)
+            ));
+        }
+
+        #[test]
+        fn verify_with_envelope_refuses_an_envelope_sealed_for_another_record() {
+            let issuer = Keypair::generate();
+            let target = SpendKey::generate();
+            let ivk = target.incoming_viewing_key();
+            let (v, note, tb) = build_for_recipient(&ivk.public(), &issuer);
+            // The same contents, sealed without the voucher's commitments.
+            let unbound = EncryptedNoteEnvelope::seal_note(
+                note.asset_tag,
+                note.value,
+                &note.owner,
+                &note.blinding,
+                &note.rho,
+                &tb,
+                &ivk.public(),
+                &[],
+            )
+            .expect("seal");
+            let lifted = ShieldedVoucher::sign(
+                v.amount_commit,
+                v.note_commit,
+                unbound,
+                v.state_root_before,
+                v.state_root_after,
+                v.proof,
+                &issuer.secret,
+            );
+            assert!(matches!(
+                lifted.verify_with_envelope(&issuer.public, &ivk, None),
                 Err(VoucherError::PublicInputMismatch)
             ));
         }

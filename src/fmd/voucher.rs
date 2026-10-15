@@ -214,6 +214,7 @@ mod tests {
             &[0u8; 32],
             &blinding,
             &recipient_kp.public,
+            &ShieldedVoucher::envelope_aad(&amount_commit, &amount_commit),
         )
         .expect("seal");
         ShieldedVoucher::sign(

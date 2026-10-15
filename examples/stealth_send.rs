@@ -79,6 +79,7 @@ fn main() {
         &rho,
         &transfer_blinding,
         &resolved,
+        &[],
     )
     .expect("seal_note_to_address");
     println!("Alice sealed {value} USD to bob's stealth address.");
@@ -91,7 +92,7 @@ fn main() {
     // recovers the full note. The owner field on the note matches
     // the address's pk_d, which lets bob match the note back to a
     // specific address if he wants to.
-    let opened = envelope.open_note(&bob_ivk).expect("decrypts");
+    let opened = envelope.open_note(&bob_ivk, &[]).expect("decrypts");
     let (rx_asset, rx_value, rx_owner, rx_note_blinding, rx_rho, rx_transfer_blinding) = opened;
     assert_eq!(rx_asset, asset_tag);
     assert_eq!(rx_value, value);

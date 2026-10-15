@@ -63,6 +63,8 @@ fn main() {
         blinding: note_blinding,
         rho,
     };
+    let amount_commit = Amount::commit(note.value, &transfer_blinding);
+    let note_commit = note.commitment().expect("canonical blinding");
     let envelope = EncryptedNoteEnvelope::seal_note(
         note.asset_tag,
         note.value,
@@ -71,11 +73,9 @@ fn main() {
         &note.rho,
         &transfer_blinding,
         &bob_ivk_pk,
+        &ShieldedVoucher::envelope_aad(&amount_commit, &note_commit),
     )
     .expect("seal");
-
-    let amount_commit = Amount::commit(note.value, &transfer_blinding);
-    let note_commit = note.commitment().expect("canonical blinding");
     let voucher = ShieldedVoucher::sign(
         amount_commit,
         note_commit,

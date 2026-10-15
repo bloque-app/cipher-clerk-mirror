@@ -172,7 +172,13 @@ fn cross_transfer(
     // opening from the shared (commit, blinding) above.
     let recipient_spend = SpendKey::from_bytes(receiver.user_kp.secret.to_bytes()).unwrap();
     let recipient_ivk_pk = recipient_spend.incoming_viewing_key().public();
-    let envelope = EncryptedEnvelope::seal(amount, &blinding, &recipient_ivk_pk).unwrap();
+    let envelope = EncryptedEnvelope::seal(
+        amount,
+        &blinding,
+        &recipient_ivk_pk,
+        &Voucher::envelope_aad(&amt),
+    )
+    .unwrap();
     let _voucher = Voucher::sign(
         amt,
         envelope,

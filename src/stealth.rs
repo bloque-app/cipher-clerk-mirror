@@ -120,6 +120,8 @@ impl Diversifier {
 #[derive(Clone)]
 pub struct DiversifierKey(pub SecretMaterial);
 
+impl zeroize::ZeroizeOnDrop for DiversifierKey {}
+
 impl DiversifierKey {
     /// Draw a fresh diversifier key from a CSPRNG. Use when a holder
     /// wants a stealth-address namespace independent of their
@@ -283,15 +285,18 @@ pub const ADDRESS_HRP: &str = "cclerk";
 /// Returned tuple: `(epk_compressed, shared_compressed)`. Caller is
 /// responsible for feeding both into a domain-separated KDF.
 pub fn sender_ecdh<R: RngCore>(address: &Address, rng: &mut R) -> Option<([u8; 32], [u8; 32])> {
-    let mut buf = [0u8; 64];
-    rng.fill_bytes(&mut buf);
-    let r = Scalar::from_bytes_mod_order_wide(&buf);
-    let b_d = address.basepoint();
+    use zeroize::Zeroize;
     let pk_d_point = CompressedRistretto::from_slice(&address.pk_d.0)
         .ok()?
         .decompress()?;
+    let mut buf = [0u8; 64];
+    rng.fill_bytes(&mut buf);
+    let mut r = Scalar::from_bytes_mod_order_wide(&buf);
+    buf.zeroize();
+    let b_d = address.basepoint();
     let epk = (r * b_d).compress().to_bytes();
     let shared = (r * pk_d_point).compress().to_bytes();
+    r.zeroize();
     Some((epk, shared))
 }
 

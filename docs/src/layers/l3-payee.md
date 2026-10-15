@@ -68,6 +68,7 @@ let envelope = EncryptedNoteEnvelope::seal_note_to_address(
     asset_tag, value,
     &note_blinding, &rho, &transfer_blinding,
     &addr,
+    /*aad=*/ &record_bytes,
 )?;
 
 // Optionally attach an FMD flag against the address's bundled
@@ -81,7 +82,7 @@ let flag = addr.ck_d.flag(Precision::new(8).unwrap(), &mut rand_core::OsRng);
 ```rust,ignore
 // Standard L1+L2 receive, unchanged. ECDH collapses to r * pk_d
 // regardless of basepoint.
-let (asset, value, owner, ...) = envelope.open_note(&bob_ivk)?;
+let (asset, value, owner, ...) = envelope.open_note(&bob_ivk, &record_bytes)?;
 
 // To recover per-address FMD detection capability:
 let secret = bob_ivk.compact_fmd_secret(&addr.d);

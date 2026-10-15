@@ -191,6 +191,9 @@ impl Drop for SecretKey {
 }
 
 #[cfg(feature = "signing")]
+impl zeroize::ZeroizeOnDrop for SecretKey {}
+
+#[cfg(feature = "signing")]
 impl core::fmt::Debug for SecretKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         // Don't print the secret. Useful for derive(Debug) in test

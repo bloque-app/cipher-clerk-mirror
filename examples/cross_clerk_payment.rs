@@ -185,8 +185,11 @@ fn main() {
         .map(|(_, b)| *b)
         .expect("opening recorded by oracle.commit");
 
-    // Seal the (value, blinding) opening under bob's ivk_pk.
-    let envelope = EncryptedEnvelope::seal(amount, &blinding, &bob_ivk_pk).expect("seal");
+    // Seal the (value, blinding) opening under bob's ivk_pk, bound to
+    // the amount commitment it opens.
+    let envelope =
+        EncryptedEnvelope::seal(amount, &blinding, &bob_ivk_pk, &Voucher::envelope_aad(&amt))
+            .expect("seal");
 
     // Build the inner integrity-rule proof. In Mode::Signature this
     // is a Schnorr sig over voucher::proof::public_bytes; for an
@@ -242,7 +245,10 @@ fn main() {
         .expect("clerk A sig + state-root match");
 
     // Decrypt the sealed opening with bob's IVK.
-    let (rx_value, rx_blinding) = parsed.envelope.open(&bob_ivk).expect("decrypts");
+    let (rx_value, rx_blinding) = parsed
+        .envelope
+        .open(&bob_ivk, &Voucher::envelope_aad(&parsed.amount_commit))
+        .expect("decrypts");
 
     // Defense-in-depth: confirm the opening binds to the on-voucher
     // amount_commit. Without this check, a malicious clerk could
