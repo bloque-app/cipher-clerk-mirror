@@ -326,7 +326,11 @@ or statement that leaves a space, has one `Codec` encoding:
   owners, its optional account set and its host marker.
 - **What is hashed or signed is a domain tag, then the record**
   (`codec::Tagged`, `codec::tagged`): `cipher-clerk/account` and
-  `cipher-clerk/transfer`. The tag names what the bytes are and the
+  `cipher-clerk/transfer`, which the `signatures` helper signs, and
+  `cipher-clerk/input/transfer` and `cipher-clerk/input/account` for a
+  logged input. The two kinds of input share `Authorized`'s layout, so
+  the host's log knows each entry's kind; hashed, their tags keep them
+  apart. The tag names what the bytes are and the
   version byte after it their layout, so a layout change bumps the
   version and never the tag. No tag is a prefix of another.
 - **Decoding refuses bytes encoding never makes:** another version, a

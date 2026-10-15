@@ -26,10 +26,12 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   (`codec::Record`): `Account`, `Transfer`, `Journal`, `EventResult`,
   the `PendingStatus` and `Marker` bookkeeping rows, and `Authorized`;
   the values nested in them (`Entry`, `BalancePair`, `Authority`)
-  carry none. What is signed is a domain tag, then the record
+  carry none. What is hashed or signed is a domain tag, then the record
   (`codec::Tagged`): the `signatures` payloads are now
   `cipher-clerk/transfer` and `cipher-clerk/account` followed by the
-  versioned encoding, replacing `…/transfer/v2` and `…/account/v2`.
+  versioned encoding, replacing `…/transfer/v2` and `…/account/v2`, and
+  a logged transfer and a logged account creation hash under
+  `cipher-clerk/input/transfer` and `…/input/account`.
   `EventStatus` gains `ALL`, `code` and `from_code`, and encodes as its
   `u32` number. `tests/encodings.rs` pins every layout and status
   number.

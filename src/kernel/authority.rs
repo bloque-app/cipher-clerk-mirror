@@ -21,7 +21,7 @@
 
 use alloc::vec::Vec;
 
-use crate::codec::{self, Codec, Record};
+use crate::codec::{self, Codec, Record, Tagged};
 use crate::ids::{AccountId, Owner};
 use crate::types::{Account, AccountFlags, Direction, Transfer};
 
@@ -189,6 +189,17 @@ impl<T: Codec, W: Codec> Codec for Authorized<T, W> {
             witness: Codec::decode(input)?,
         })
     }
+}
+
+/// A logged transfer input, as the host's log hashes it: distinct from
+/// an account input, whose layout it shares.
+impl<V: Codec, W: Codec> Tagged for Authorized<Transfer<V>, W> {
+    const DOMAIN: &'static [u8] = b"cipher-clerk/input/transfer";
+}
+
+/// A logged account creation, as the host's log hashes it.
+impl<V: Codec, W: Codec> Tagged for Authorized<Account<V>, W> {
+    const DOMAIN: &'static [u8] = b"cipher-clerk/input/account";
 }
 
 /// A transfer as [`super::apply_batch`] takes it.

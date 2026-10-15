@@ -299,6 +299,24 @@ fn a_logged_input_is_its_version_event_authority_and_witness() {
         .concat()
     );
     strict(&creation);
+
+    // Hashed, the two kinds of input have tags of their own.
+    assert_eq!(
+        hex(&codec::tagged(&transfer)),
+        [
+            hex(b"cipher-clerk/input/transfer"),
+            hex(&codec::to_bytes(&transfer))
+        ]
+        .concat()
+    );
+    assert_eq!(
+        hex(&codec::tagged(&creation)),
+        [
+            hex(b"cipher-clerk/input/account"),
+            hex(&codec::to_bytes(&creation))
+        ]
+        .concat()
+    );
 }
 
 #[test]
@@ -410,6 +428,8 @@ fn no_domain_tag_is_a_prefix_of_another() {
     let tags = [
         <Account<Value> as Tagged>::DOMAIN,
         <Transfer<Value> as Tagged>::DOMAIN,
+        <Authorized<Transfer<Value>> as Tagged>::DOMAIN,
+        <Authorized<Account<Value>> as Tagged>::DOMAIN,
         <cipher_clerk::payment::Payment as Tagged>::DOMAIN,
         cipher_clerk::payment::PAYMENT_EXTERNAL_ID_DOMAIN,
         cipher_clerk::conventions::PSEUDO_ACCOUNT_ID_DOMAIN,
