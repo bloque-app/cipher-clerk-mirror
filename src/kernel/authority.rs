@@ -12,6 +12,7 @@
 //! The rule: every entry needs its account owner's authority, except a
 //! credit to a credit-normal account, a push payment into a liability
 //! or equity account that its owner need not accept ([`needs_owner`]).
+//! An account flagged `CREDITS_NEED_OWNER` takes no such push.
 //! Posting or voiding a pending transfer needs the owners its credit
 //! entries name, so the payee captures or releases a reservation and
 //! the payer cannot take it back. Once the reservation expires it can
@@ -22,7 +23,7 @@ use alloc::vec::Vec;
 
 use crate::codec::{self, Codec, Record};
 use crate::ids::{AccountId, Owner};
-use crate::types::{Account, Direction, Transfer};
+use crate::types::{Account, AccountFlags, Direction, Transfer};
 
 use super::value::ValueModel;
 
@@ -193,16 +194,20 @@ impl<T: Codec, W: Codec> Codec for Authorized<T, W> {
 /// A transfer as [`super::apply_batch`] takes it.
 pub type TransferEvent<V> = Authorized<Transfer<V>, <V as ValueModel>::Witness>;
 
-/// Whether an entry needs its account owner's authority. Every entry
-/// does except a credit to a credit-normal account, unless the credit
-/// closes the account.
+/// Whether an entry in `direction` on `account` needs the account
+/// owner's authority. Every entry does except a credit to a
+/// credit-normal account, unless the credit closes the account or the
+/// account is flagged `CREDITS_NEED_OWNER`.
 ///
 /// | Entry | Effect | Owner needed |
 /// |---|---|---|
 /// | debit, debit-normal | an asset grows | yes: its owner vouches it arrived |
 /// | debit, credit-normal | a deposit is spent | yes |
 /// | credit, debit-normal | an asset shrinks | yes |
-/// | credit, credit-normal | a push payment | only when closing it |
-pub fn needs_owner(direction: Direction, normal: Direction, closing_credit: bool) -> bool {
-    direction == Direction::Debit || normal == Direction::Debit || closing_credit
+/// | credit, credit-normal | a push payment | only when closing it, or when the account refuses pushes |
+pub fn needs_owner<V>(direction: Direction, account: &Account<V>, closing_credit: bool) -> bool {
+    direction == Direction::Debit
+        || account.normal_balance == Direction::Debit
+        || closing_credit
+        || account.flags.contains(AccountFlags::CREDITS_NEED_OWNER)
 }

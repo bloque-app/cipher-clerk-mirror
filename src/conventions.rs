@@ -55,7 +55,7 @@
 use crate::crypto::blake2b_256;
 use crate::ids::{AccountId, ExternalId, JournalId, Owner, SpaceId};
 use crate::kernel::ValueModel;
-use crate::types::{Account, Direction};
+use crate::types::{Account, AccountFlags, Direction};
 
 /// Application taxonomy of account kinds. Five values mapping down to
 /// the kernel's two `Direction`s for `normal_balance`.
@@ -270,7 +270,9 @@ impl Flow {
 /// debit-normal, which the ownership convention gives only to a party
 /// trusted to vouch that an asset arrived: the agent debits it on the
 /// operator's authority when a payment message arrives. `outgoing_to`
-/// is what the space owes a peer, the operator's obligation. A space
+/// is what the space owes a peer, the operator's obligation, and it
+/// refuses pushes (`CREDITS_NEED_OWNER`), so the agent credits it only
+/// beside a payment message. A space
 /// keeps one of each per peer and currency, in the journal its payers
 /// and recipients transact in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,7 +317,10 @@ impl PseudoAccount {
         AccountId(id)
     }
 
-    /// The account to create in `journal`, owned by the operator.
+    /// The account to create in `journal`, owned by the operator and
+    /// flagged `CREDITS_NEED_OWNER`: only the operator's agent moves it,
+    /// so no user can credit `outgoing_to` outside a payment and leave a
+    /// window that the peer's cannot match.
     pub fn open<V: ValueModel>(&self, journal: JournalId, operator: Owner) -> Account<V> {
         Account::new(
             self.id(),
@@ -326,11 +331,12 @@ impl PseudoAccount {
             self.flow.normal_balance(),
         )
         .with_user_data(self.peer)
+        .with_flags(AccountFlags::CREDITS_NEED_OWNER)
     }
 
     /// What a pseudo-account's row says. `None` unless its code names a
-    /// flow, its normal side is that flow's, and its id is the one its
-    /// flow, peer and currency derive.
+    /// flow, its normal side is that flow's, it refuses pushes, and its
+    /// id is the one its flow, peer and currency derive.
     pub fn of<V>(account: &Account<V>) -> Option<Self> {
         let flow = Flow::from_code(account.code)?;
         let pseudo = Self {
@@ -338,8 +344,10 @@ impl PseudoAccount {
             peer: account.user_data,
             currency: account.ledger,
         };
-        (account.normal_balance == flow.normal_balance() && account.id == pseudo.id())
-            .then_some(pseudo)
+        (account.normal_balance == flow.normal_balance()
+            && account.flags.contains(AccountFlags::CREDITS_NEED_OWNER)
+            && account.id == pseudo.id())
+        .then_some(pseudo)
     }
 }
 

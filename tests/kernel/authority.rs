@@ -410,7 +410,29 @@ fn a_limited_registrar_creates_only_the_accounts_it_names<V: Model>() {
     );
 }
 
+fn an_account_may_refuse_pushes<V: Model>() {
+    let Bank {
+        mut book, reserve, ..
+    } = bank::<V>();
+    let merchant = book.open(CAROL, Direction::Credit, AccountFlags::CREDITS_NEED_OWNER);
+    let push = |book: &mut Book<V>| book.pay(&reserve, &merchant, 10);
+    let unsolicited = push(&mut book);
+    let accepted = push(&mut book);
+
+    let results = book.apply(vec![
+        (unsolicited, by(&[BANK])),
+        (accepted, by(&[BANK, CAROL])),
+    ]);
+
+    assert_eq!(
+        statuses(&results),
+        [EventStatus::Unauthorized, EventStatus::Created]
+    );
+    assert_eq!(book.net(merchant.id, Layer::Settled), 10);
+}
+
 spec!(
+    an_account_may_refuse_pushes,
     a_limited_authority_acts_only_for_the_accounts_it_names,
     a_limited_registrar_creates_only_the_accounts_it_names,
     a_credit_cannot_drain_a_debit_normal_account,

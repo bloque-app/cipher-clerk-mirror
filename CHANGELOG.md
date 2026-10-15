@@ -119,6 +119,11 @@ Breaking: the v0.2 kernel surface (`docs/kernel-v2.md`), following
   three), owned by the space's operator; `PseudoAccount::of` reads a
   row back and refuses a decoy. `conventions::client_external_id` gives
   client idempotency keys a namespace apart from payments'.
+- **`AccountFlags::CREDITS_NEED_OWNER`** (bit 3): every credit to the
+  account needs its owner, so it takes no unsolicited push. `needs_owner`
+  takes the account row to honour it. Pseudo-accounts carry it, so a
+  user cannot credit `outgoing_to` outside a payment and wedge the
+  pair's window; a payment's sending half needs the operator too.
 - **`Authority::limited_to`:** an optional account set, so an
   authority acts for an account only when it holds the owner and names
   the account; narrowing never widens, and account creation under a

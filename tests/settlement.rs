@@ -77,7 +77,10 @@ impl Peers {
             id,
         )
         .unwrap();
-        assert_eq!(from.apply(sent, &[payer.owner]), EventStatus::Created);
+        assert_eq!(
+            from.apply(sent, &[payer.owner, OPERATOR]),
+            EventStatus::Created
+        );
         message
     }
 

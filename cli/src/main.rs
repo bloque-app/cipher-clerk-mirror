@@ -1489,7 +1489,7 @@ fn owners_needed(ledger: &MemLedger, t: &Transfer<Value>) -> Vec<Owner> {
         .iter()
         .filter_map(|e| {
             let a = account(e)?;
-            needs_owner(e.direction, a.normal_balance, closing_credit).then_some(a.owner)
+            needs_owner(e.direction, a, closing_credit).then_some(a.owner)
         })
         .collect()
 }

@@ -135,13 +135,17 @@ pub fn apply_account_creations<S: LedgerState>(
 **The rule: every entry needs its account owner's authority, except a
 credit to a credit-normal account.** That credit is a push payment
 into a liability or equity account, which its owner need not accept.
+An account flagged `CREDITS_NEED_OWNER` (bit 3) refuses pushes: every
+credit to it needs its owner too. Pseudo-accounts carry it, so no user
+can credit `outgoing_to` outside a payment; a merchant that accepts
+payments only through its own flows may too.
 
 | Entry | Effect | Owner needed |
 |---|---|---|
 | debit, debit-normal | an asset grows | yes: its owner vouches it arrived |
 | debit, credit-normal | a deposit is spent | yes |
 | credit, debit-normal | an asset shrinks | yes |
-| credit, credit-normal | a push payment | no |
+| credit, credit-normal | a push payment | no, unless the account refuses pushes |
 
 - **Debits alone are not enough** (F25): a user debits their own
   wallet and credits the bank's cash, or debits their own asset and
@@ -452,10 +456,15 @@ pub fn receive(here, sender, payment, incoming, recipient, id) -> Result<Transfe
   trusted to vouch that an asset arrived; `outgoing_to` is the
   operator's obligation. Pseudo-accounts are moved by the agent on an
   authenticated message, never by an operator signature (F9).
+- **It refuses pushes** (`CREDITS_NEED_OWNER`), and `PseudoAccount::of`
+  refuses a row without the flag. Otherwise any user of A could credit
+  `outgoing_to(B)` with a plain transfer, outside any payment, and A's
+  window would exceed B's until the operator voided the stray.
 - **Space A's half** (`send`): debit the payer, credit
   `outgoing_to(B)`. The destination and the currency come from the
-  outgoing row; the payer's authority is the only one the transfer
-  needs, since crediting a credit-normal account is a push.
+  outgoing row. The transfer needs the payer's authority and the
+  operator's, since `outgoing_to` refuses pushes: the agent gives the
+  operator's as it sends the message.
 - **Space B's half** (`receive`): debit `incoming_from(A)`, credit the
   recipient, under the operator's authority. `sender` is the space the
   agent-pair transport authenticated, and a message whose `from_space`

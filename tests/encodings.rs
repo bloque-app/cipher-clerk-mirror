@@ -320,6 +320,20 @@ fn what_is_signed_is_a_domain_tag_then_the_record() {
     );
 }
 
+#[test]
+fn the_flag_bits_are_pinned() {
+    assert_eq!(AccountFlags::BALANCE_MUST_NOT_BE_NEGATIVE.0, 1 << 0);
+    assert_eq!(AccountFlags::CLOSED.0, 1 << 2);
+    assert_eq!(AccountFlags::CREDITS_NEED_OWNER.0, 1 << 3);
+    assert_eq!(TransferFlags::LINKED.0, 1 << 0);
+    assert_eq!(TransferFlags::IMPORTED.0, 1 << 1);
+    assert_eq!(TransferFlags::CLOSING_DEBIT.0, 1 << 3);
+    assert_eq!(TransferFlags::CLOSING_CREDIT.0, 1 << 4);
+    assert_eq!(TransferFlags::PENDING.0, 1 << 5);
+    assert_eq!(TransferFlags::POST_PENDING_TRANSFER.0, 1 << 6);
+    assert_eq!(TransferFlags::VOID_PENDING_TRANSFER.0, 1 << 7);
+}
+
 /// The number of each status, which never changes. Adding a status
 /// fails to compile here until it is pinned below.
 fn pinned(status: EventStatus) -> u32 {

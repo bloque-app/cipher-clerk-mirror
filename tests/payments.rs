@@ -72,7 +72,10 @@ impl Pair {
 fn a_payment_moves_its_amount_from_one_space_to_another() {
     let mut p = pair();
     let (sent, message) = p.send(1, 250);
-    assert_eq!(p.a.apply(sent.clone(), &[ALICE]), EventStatus::Created);
+    assert_eq!(
+        p.a.apply(sent.clone(), &[ALICE, OPERATOR]),
+        EventStatus::Created
+    );
 
     // The message crosses as bytes.
     let delivered: Payment = codec::from_bytes(&codec::to_bytes(&message)).unwrap();
@@ -106,7 +109,7 @@ fn a_payment_moves_its_amount_from_one_space_to_another() {
 fn a_payment_is_credited_once_per_sequence() {
     let mut p = pair();
     let (sent, message) = p.send(7, 100);
-    assert_eq!(p.a.apply(sent, &[ALICE]), EventStatus::Created);
+    assert_eq!(p.a.apply(sent, &[ALICE, OPERATOR]), EventStatus::Created);
     let first = p.receive(&message);
     let again = p.receive(&message);
     // The same sequence with another amount is the same payment.
@@ -137,7 +140,10 @@ fn a_payment_is_credited_once_per_sequence() {
 fn a_replayed_transfer_and_a_reused_sequence_are_refused() {
     let mut p = pair();
     let (sent, message) = p.send(1, 100);
-    assert_eq!(p.a.apply(sent.clone(), &[ALICE]), EventStatus::Created);
+    assert_eq!(
+        p.a.apply(sent.clone(), &[ALICE, OPERATOR]),
+        EventStatus::Created
+    );
     let received = p.receive(&message);
     assert_eq!(
         p.b.apply(received.clone(), &[OPERATOR]),
@@ -146,7 +152,7 @@ fn a_replayed_transfer_and_a_reused_sequence_are_refused() {
 
     // The same transfers again, byte for byte.
     assert_eq!(
-        p.a.apply(sent, &[ALICE]),
+        p.a.apply(sent, &[ALICE, OPERATOR]),
         EventStatus::TransferIdAlreadyExists
     );
     assert_eq!(
@@ -156,7 +162,7 @@ fn a_replayed_transfer_and_a_reused_sequence_are_refused() {
     // A cannot send a second payment under a sequence it used.
     let (reused, _) = p.send(1, 50);
     assert_eq!(
-        p.a.apply(reused, &[ALICE]),
+        p.a.apply(reused, &[ALICE, OPERATOR]),
         EventStatus::ExternalIdAlreadyUsed
     );
     assert_eq!(p.a.account(p.alice.id).net(Layer::Settled), 900);
@@ -185,6 +191,25 @@ fn a_payment_from_a_space_other_than_its_sender_is_refused() {
     let received = payment::receive(SPACE_B, SPACE_A, &forged, &p.b_incoming, &p.bob, id);
     assert!(received.is_ok());
     assert_eq!(p.b.account(p.b_incoming.id).net(Layer::Settled), 0);
+}
+
+#[test]
+fn only_a_payment_credits_what_a_space_owes_its_peer() {
+    let mut p = pair();
+    // Alice credits `outgoing_to(B)` with a plain transfer, outside any
+    // payment: A's window would exceed B's with nothing to match it.
+    let stray = TransferBuilder::new(p.a.fresh(), p.a.journal)
+        .debit(&p.alice, Layer::Settled, Value(10))
+        .credit(&p.a_outgoing, Layer::Settled, Value(10))
+        .build();
+    let (sent, _) = p.send(1, 10);
+
+    assert_eq!(p.a.apply(stray, &[ALICE]), EventStatus::Unauthorized);
+    // The payment's own transfer needs the operator too, which the agent
+    // gives beside the message.
+    assert_eq!(p.a.apply(sent.clone(), &[ALICE]), EventStatus::Unauthorized);
+    assert_eq!(p.a.apply(sent, &[ALICE, OPERATOR]), EventStatus::Created);
+    assert_eq!(p.a.account(p.a_outgoing.id).net(Layer::Settled), 10);
 }
 
 #[test]
@@ -302,7 +327,7 @@ proptest! {
             prop_assert_eq!(e.ledger, currency);
         }
         prop_assert_eq!((message.sequence, message.currency), (sequence, currency));
-        prop_assert_eq!(a.apply(sent, &[ALICE]), EventStatus::Created);
+        prop_assert_eq!(a.apply(sent, &[ALICE, OPERATOR]), EventStatus::Created);
         prop_assert_eq!(b.apply(received, &[OPERATOR]), EventStatus::Created);
         prop_assert_eq!(a.account(alice.id).net(Layer::Settled), 0);
         prop_assert_eq!(a.account(outgoing.id).net(Layer::Settled), i128::from(amount));
@@ -319,6 +344,7 @@ fn a_pseudo_account_is_read_back_and_a_decoy_is_not() {
         (row.code, row.normal_balance, row.user_data, row.ledger),
         (OUTGOING, Direction::Credit, SPACE_B, USD)
     );
+    assert_eq!(row.flags, AccountFlags::CREDITS_NEED_OWNER);
     assert_eq!(PseudoAccount::of(&row), Some(outgoing));
     let incoming: Account<Value> =
         PseudoAccount::incoming_from(SPACE_B, USD).open(JournalId([1; 16]), OPERATOR);
@@ -327,9 +353,13 @@ fn a_pseudo_account_is_read_back_and_a_decoy_is_not() {
         (INCOMING, Direction::Debit)
     );
 
-    // Its id, its normal side and its code must all agree with what it
-    // claims.
+    // Its id, its normal side, its code and its flag must all agree with
+    // what it claims.
     let decoys = [
+        Account {
+            flags: AccountFlags::NONE,
+            ..row.clone()
+        },
         Account {
             id: AccountId([9; 16]),
             ..row.clone()

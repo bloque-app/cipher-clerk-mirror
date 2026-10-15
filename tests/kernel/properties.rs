@@ -515,10 +515,16 @@ fn chains_commit_or_roll_back_whole<V: Model>() {
 // ----- the authority rule -----
 
 /// The rule's table, restated: only a credit to a credit-normal
-/// account goes without its owner, and not when it closes it.
-fn owner_needed(direction: Direction, normal: Direction, closing_credit: bool) -> bool {
+/// account goes without its owner, and not when it closes it or the
+/// account refuses pushes.
+fn owner_needed(
+    direction: Direction,
+    normal: Direction,
+    closing_credit: bool,
+    refuses_pushes: bool,
+) -> bool {
     match (direction, normal) {
-        (Direction::Credit, Direction::Credit) => closing_credit,
+        (Direction::Credit, Direction::Credit) => closing_credit || refuses_pushes,
         _ => true,
     }
 }
@@ -529,46 +535,59 @@ fn the_authority_rule_holds_for_any_shape_and_authority<V: Model>() {
         prop::bool::weighted(0.2),
         0..32u8,
         prop::option::weighted(0.3, 0..64u8),
+        0..64u8,
     );
-    check(256, strategy, |(pairs, closing_credit, mask, named)| {
-        let (mut book, accounts) = universe::<V>(false);
-        let mut t = book.builder();
-        for &(d, c, amount) in &pairs {
-            t = t
-                .debit(&accounts[d], Layer::Settled, V::amount(amount))
-                .credit(&accounts[c], Layer::Settled, V::amount(amount));
-        }
-        if closing_credit {
-            t = t.flags(TransferFlags::CLOSING_CREDIT);
-        }
-        let t = t.build();
-        // Now and then limited to the accounts whose bits are set.
-        let in_set = |i: usize| named.is_none_or(|bits| bits >> i & 1 == 1);
-        let authority = match named {
-            None => owners_in(mask),
-            Some(_) => owners_in(mask)
-                .limited_to((0..IN_USD).filter(|&i| in_set(i)).map(|i| accounts[i].id)),
-        };
-        let index = |e: &Entry<V>| accounts.iter().position(|a| a.id == e.account_id).unwrap();
-        let acts_for = |e: &Entry<V>| {
-            let a = book.account(e.account_id);
-            authority.holds(&a.owner) && in_set(index(e))
-        };
-        let allowed = t.entries.iter().all(|e| {
-            let a = book.account(e.account_id);
-            !owner_needed(e.direction, a.normal_balance, closing_credit) || acts_for(e)
-        }) && t.entries.iter().any(acts_for);
+    check(
+        256,
+        strategy,
+        |(pairs, closing_credit, mask, named, refusing)| {
+            let (mut book, accounts) = universe::<V>(false);
+            // Now and then accounts that refuse pushes, as their rows say.
+            for (i, account) in accounts.iter().enumerate().take(IN_USD) {
+                if refusing >> i & 1 == 1 {
+                    let row = book.ledger.accounts.get_mut(&account.id.0).unwrap();
+                    row.flags = row.flags | AccountFlags::CREDITS_NEED_OWNER;
+                }
+            }
+            let mut t = book.builder();
+            for &(d, c, amount) in &pairs {
+                t = t
+                    .debit(&accounts[d], Layer::Settled, V::amount(amount))
+                    .credit(&accounts[c], Layer::Settled, V::amount(amount));
+            }
+            if closing_credit {
+                t = t.flags(TransferFlags::CLOSING_CREDIT);
+            }
+            let t = t.build();
+            // Now and then limited to the accounts whose bits are set.
+            let in_set = |i: usize| named.is_none_or(|bits| bits >> i & 1 == 1);
+            let authority = match named {
+                None => owners_in(mask),
+                Some(_) => owners_in(mask)
+                    .limited_to((0..IN_USD).filter(|&i| in_set(i)).map(|i| accounts[i].id)),
+            };
+            let index = |e: &Entry<V>| accounts.iter().position(|a| a.id == e.account_id).unwrap();
+            let acts_for = |e: &Entry<V>| {
+                let a = book.account(e.account_id);
+                authority.holds(&a.owner) && in_set(index(e))
+            };
+            let allowed = t.entries.iter().all(|e| {
+                let a = book.account(e.account_id);
+                let refuses = a.flags.contains(AccountFlags::CREDITS_NEED_OWNER);
+                !owner_needed(e.direction, a.normal_balance, closing_credit, refuses) || acts_for(e)
+            }) && t.entries.iter().any(acts_for);
 
-        let status = book.apply(vec![(t, authority)])[0].status;
+            let status = book.apply(vec![(t, authority)])[0].status;
 
-        let expected = if allowed {
-            EventStatus::Created
-        } else {
-            EventStatus::Unauthorized
-        };
-        prop_assert_eq!(status, expected);
-        Ok(())
-    });
+            let expected = if allowed {
+                EventStatus::Created
+            } else {
+                EventStatus::Unauthorized
+            };
+            prop_assert_eq!(status, expected);
+            Ok(())
+        },
+    );
 }
 
 /// F25's two attacks, with any accomplices but the victim: a credit

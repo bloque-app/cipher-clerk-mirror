@@ -128,8 +128,10 @@ pub enum PaymentError {
 /// and credits `outgoing`, this space's `outgoing_to` pseudo-account
 /// for the destination, and the message to send beside it.
 ///
-/// The destination and the currency come from the `outgoing` row; the
-/// payer's authority, which the transfer needs, is the host's to give.
+/// The destination and the currency come from the `outgoing` row. The
+/// transfer needs the payer's authority and the operator's, since
+/// `outgoing_to` refuses pushes: the agent gives the operator's when it
+/// sends the message.
 pub fn send(
     here: SpaceId,
     sequence: u64,

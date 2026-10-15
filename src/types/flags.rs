@@ -72,7 +72,12 @@ impl AccountFlags {
     pub const BALANCE_MUST_NOT_BE_NEGATIVE: Self = Self(1 << 0);
     // Bit 1 reserved.
     pub const CLOSED: Self = Self(1 << 2);
-    // bits 3..16 reserved.
+    /// Every credit needs the owner's authority, so the account takes
+    /// no unsolicited push: on a credit-normal account, which otherwise
+    /// any payer may credit. A pseudo-account carries it, and so may a
+    /// merchant who accepts payments only through its own flows.
+    pub const CREDITS_NEED_OWNER: Self = Self(1 << 3);
+    // bits 4..16 reserved.
 
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0

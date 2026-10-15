@@ -53,7 +53,8 @@ breaking release; v0.1.1's refusals below are soundness fixes.
   marker for `IMPORTED` and the registrar for creation; every entry's
   `ledger` and `code` equal to its account's; per-`(ledger, layer)`
   zero-sum; holds and a non-negative available balance on flagged
-  accounts; two balance layers (Settled / Pending); kernel-stamped
+  accounts; accounts that refuse pushes (`CREDITS_NEED_OWNER`); two
+  balance layers (Settled / Pending); kernel-stamped
   strictly-monotonic timestamps; linked chains with atomic rollback;
   voiding via mirror entries with double-void protection; two-phase
   transfers the payee captures or releases, which expire after their

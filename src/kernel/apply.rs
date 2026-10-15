@@ -389,9 +389,10 @@ fn authorize<V: ValueModel>(
 ) -> Result<(), EventStatus> {
     let closing_credit = t.flags.contains(TransferFlags::CLOSING_CREDIT);
     require(
-        touched.pairs(&t.entries).all(|(e, a)| {
-            !needs_owner(e.direction, a.normal_balance, closing_credit) || authority.controls(a)
-        }) && acts_for_someone(touched, authority),
+        touched
+            .pairs(&t.entries)
+            .all(|(e, a)| !needs_owner(e.direction, a, closing_credit) || authority.controls(a))
+            && acts_for_someone(touched, authority),
         EventStatus::Unauthorized,
     )
 }
