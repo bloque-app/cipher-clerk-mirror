@@ -61,20 +61,20 @@ book is another `ledger`.
 ```rust,ignore
 // Alice reserves $100 for a merchant: a debit of her wallet and a
 // credit of the merchant's, both on Pending, under Alice's authority.
-let reserve = Transfer::builder(journal)
+// The host chooses each transfer's id.
+let reserve = Transfer::builder(reserve_id, journal)
     .debit(&alice_wallet, Layer::Pending, Value(100))
     .credit(&merchant, Layer::Pending, Value(100))
     .flags(TransferFlags::PENDING)
     .timeout(ONE_DAY) // in the units of the host's timestamps
     .build();
-let reserve_id = reserve.id;
 cipher_clerk::apply_batch(&mut ledger, &[Authorized::new(reserve, Authority::of([alice]))], ts);
 
 // ... time passes ...
 
 // The merchant captures it: the reservation moves to Settled. Posting
 // or voiding needs the payee, so the payer cannot claw it back.
-let post = Transfer::builder(journal)
+let post = Transfer::builder(post_id, journal)
     .finalizing(reserve_id)
     .flags(TransferFlags::POST_PENDING_TRANSFER)
     .build(); // no entries: the kernel derives them

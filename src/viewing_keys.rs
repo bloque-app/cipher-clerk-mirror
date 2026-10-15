@@ -7,9 +7,9 @@
 //!
 //! ## What works today
 //!
-//! - `SpendKey::generate()` / `from_bytes()` and the `ovk` / `ivk` /
+//! - `SpendKey::generate(rng)` / `from_bytes()` and the `ovk` / `ivk` /
 //!   `fvk` derivation chain.
-//! - `EncryptedEnvelope::seal()` / `open()` and `EncryptedNoteEnvelope`
+//! - `EncryptedEnvelope::seal(.., rng)` / `open()` and `EncryptedNoteEnvelope`
 //!   using ECDH on Ristretto for the shared secret, blake2b for the
 //!   KDF, and **ChaCha20-Poly1305** AEAD (RustCrypto's vetted impl)
 //!   with caller-supplied associated data binding each envelope to
@@ -100,15 +100,14 @@ impl Drop for SpendKey {
 impl ZeroizeOnDrop for SpendKey {}
 
 impl SpendKey {
-    /// Draw a fresh spend key.
+    /// A fresh spend key drawn from `rng`.
     #[cfg(feature = "signing")]
-    pub fn generate() -> Self {
-        use rand_core::RngCore;
+    pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
         let mut buf = [0u8; 64];
-        rand_core::OsRng.fill_bytes(&mut buf);
-        Self {
-            scalar: Scalar::from_bytes_mod_order_wide(&buf),
-        }
+        rng.fill_bytes(&mut buf);
+        let scalar = Scalar::from_bytes_mod_order_wide(&buf);
+        buf.zeroize();
+        Self { scalar }
     }
 
     /// Build from canonical 32 bytes; returns `None` if non-canonical
@@ -328,18 +327,19 @@ impl EncryptedEnvelope {
     /// Seal an opening (`value`, `blinding`) under a recipient ivk
     /// pubkey, binding `aad`: the bytes that identify the record the
     /// envelope travels with, or an empty slice when there is none.
-    /// Picks a fresh ephemeral key.
+    /// Draws its ephemeral key from `rng`.
     #[cfg(feature = "signing")]
-    pub fn seal(
+    pub fn seal<R: rand_core::RngCore + rand_core::CryptoRng>(
         value: u64,
         blinding: &Blinding,
         recipient_ivk_pk: &AuthKey,
         aad: &[u8],
+        rng: &mut R,
     ) -> Option<Self> {
         let mut payload = [0u8; PAYLOAD_LEN];
         payload[..8].copy_from_slice(&value.to_le_bytes());
         payload[8..].copy_from_slice(&blinding.0);
-        let sealed = ecdh_seal(recipient_ivk_pk, None, &payload, aad);
+        let sealed = ecdh_seal(recipient_ivk_pk, None, &payload, aad, rng);
         payload.zeroize();
         let (ephemeral_pub, ciphertext) = sealed?;
         Some(Self {
@@ -371,23 +371,23 @@ impl EncryptedEnvelope {
     }
 }
 
-/// Draw an ephemeral key on `basepoint` (the standard generator when
-/// `None`), agree a secret with `recipient`, and encrypt `plaintext`
-/// under it with `aad`. Returns the ephemeral public key and the
-/// ciphertext.
+/// Draw an ephemeral key from `rng` on `basepoint` (the standard
+/// generator when `None`), agree a secret with `recipient`, and encrypt
+/// `plaintext` under it with `aad`. Returns the ephemeral public key
+/// and the ciphertext.
 #[cfg(feature = "signing")]
-fn ecdh_seal(
+fn ecdh_seal<R: rand_core::RngCore + rand_core::CryptoRng>(
     recipient: &AuthKey,
     basepoint: Option<curve25519_dalek::ristretto::RistrettoPoint>,
     plaintext: &[u8],
     aad: &[u8],
+    rng: &mut R,
 ) -> Option<(AuthKey, Vec<u8>)> {
-    use rand_core::RngCore;
     let recipient_point = CompressedRistretto::from_slice(&recipient.0)
         .ok()?
         .decompress()?;
     let mut buf = [0u8; 64];
-    rand_core::OsRng.fill_bytes(&mut buf);
+    rng.fill_bytes(&mut buf);
     let mut e_sk = Scalar::from_bytes_mod_order_wide(&buf);
     buf.zeroize();
     let e_pk = match basepoint {
@@ -507,7 +507,7 @@ impl EncryptedNoteEnvelope {
     /// pubkey, binding `aad` (see [`EncryptedEnvelope::seal`]).
     #[cfg(feature = "signing")]
     #[allow(clippy::too_many_arguments)]
-    pub fn seal_note(
+    pub fn seal_note<R: rand_core::RngCore + rand_core::CryptoRng>(
         asset_tag: u32,
         value: u64,
         owner: &AuthKey,
@@ -516,6 +516,7 @@ impl EncryptedNoteEnvelope {
         transfer_blinding: &Blinding,
         recipient_ivk_pk: &AuthKey,
         aad: &[u8],
+        rng: &mut R,
     ) -> Option<Self> {
         let mut payload = note_payload(
             asset_tag,
@@ -525,7 +526,7 @@ impl EncryptedNoteEnvelope {
             rho,
             transfer_blinding,
         );
-        let sealed = ecdh_seal(recipient_ivk_pk, None, &payload, aad);
+        let sealed = ecdh_seal(recipient_ivk_pk, None, &payload, aad, rng);
         payload.zeroize();
         let (ephemeral_pub, ciphertext) = sealed?;
         Some(Self {
@@ -551,7 +552,8 @@ impl EncryptedNoteEnvelope {
     /// EXPERIMENTAL — gated behind both `viewing-keys` and
     /// `stealth-experimental`.
     #[cfg(all(feature = "signing", feature = "stealth-experimental"))]
-    pub fn seal_note_to_address(
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_note_to_address<R: rand_core::RngCore + rand_core::CryptoRng>(
         asset_tag: u32,
         value: u64,
         note_blinding: &Blinding,
@@ -559,6 +561,7 @@ impl EncryptedNoteEnvelope {
         transfer_blinding: &Blinding,
         address: &crate::stealth::Address,
         aad: &[u8],
+        rng: &mut R,
     ) -> Option<Self> {
         let mut payload = note_payload(
             asset_tag,
@@ -568,7 +571,7 @@ impl EncryptedNoteEnvelope {
             rho,
             transfer_blinding,
         );
-        let sealed = ecdh_seal(&address.pk_d, Some(address.basepoint()), &payload, aad);
+        let sealed = ecdh_seal(&address.pk_d, Some(address.basepoint()), &payload, aad, rng);
         payload.zeroize();
         let (ephemeral_pub, ciphertext) = sealed?;
         Some(Self {
@@ -635,7 +638,7 @@ mod tests {
 
     #[test]
     fn spend_key_round_trips() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let bytes = sk.scalar.to_bytes();
         let sk2 = SpendKey::from_bytes(bytes).unwrap();
         assert_eq!(sk.scalar, sk2.scalar);
@@ -644,9 +647,16 @@ mod tests {
 
     #[test]
     fn envelope_binds_its_associated_data() {
-        let ivk = SpendKey::generate().incoming_viewing_key();
+        let ivk = SpendKey::generate(&mut rand_core::OsRng).incoming_viewing_key();
         let blinding = Blinding::random(&mut rand_core::OsRng);
-        let env = EncryptedEnvelope::seal(9, &blinding, &ivk.public(), b"record-a").unwrap();
+        let env = EncryptedEnvelope::seal(
+            9,
+            &blinding,
+            &ivk.public(),
+            b"record-a",
+            &mut rand_core::OsRng,
+        )
+        .unwrap();
         assert!(env.open(&ivk, b"record-b").is_none());
         assert!(env.open(&ivk, &[]).is_none());
         assert_eq!(env.open(&ivk, b"record-a").unwrap().0, 9);
@@ -654,7 +664,7 @@ mod tests {
 
     #[test]
     fn note_envelope_binds_its_associated_data() {
-        let ivk = SpendKey::generate().incoming_viewing_key();
+        let ivk = SpendKey::generate(&mut rand_core::OsRng).incoming_viewing_key();
         let b = Blinding::random(&mut rand_core::OsRng);
         let env = EncryptedNoteEnvelope::seal_note(
             840,
@@ -665,6 +675,7 @@ mod tests {
             &b,
             &ivk.public(),
             b"record-a",
+            &mut rand_core::OsRng,
         )
         .unwrap();
         assert!(env.open_note(&ivk, b"record-b").is_none());
@@ -690,7 +701,9 @@ mod tests {
     #[test]
     fn degenerate_viewing_keys_are_refused() {
         assert!(IncomingViewingKey::from_bytes(&[0u8; 32]).is_none());
-        let fvk = SpendKey::generate().full_viewing_key().to_bytes();
+        let fvk = SpendKey::generate(&mut rand_core::OsRng)
+            .full_viewing_key()
+            .to_bytes();
         let mut zero_ovk = fvk;
         zero_ovk[..32].fill(0);
         assert!(FullViewingKey::from_bytes(&zero_ovk).is_none());
@@ -702,7 +715,7 @@ mod tests {
 
     #[test]
     fn ivk_ovk_derivations_are_deterministic_and_distinct() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk1 = sk.incoming_viewing_key();
         let ivk2 = sk.incoming_viewing_key();
         assert_eq!(ivk1.scalar, ivk2.scalar);
@@ -715,11 +728,12 @@ mod tests {
 
     #[test]
     fn envelope_round_trip() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let ivk_pk = ivk.public();
         let blinding = Blinding::random(&mut rand_core::OsRng);
-        let env = EncryptedEnvelope::seal(12345, &blinding, &ivk_pk, &[]).unwrap();
+        let env =
+            EncryptedEnvelope::seal(12345, &blinding, &ivk_pk, &[], &mut rand_core::OsRng).unwrap();
         let (value, blinding_back) = env.open(&ivk, &[]).unwrap();
         assert_eq!(value, 12345);
         assert_eq!(blinding_back.0, blinding.0);
@@ -727,28 +741,36 @@ mod tests {
 
     #[test]
     fn envelope_rejects_other_recipient() {
-        let sk1 = SpendKey::generate();
-        let sk2 = SpendKey::generate();
+        let sk1 = SpendKey::generate(&mut rand_core::OsRng);
+        let sk2 = SpendKey::generate(&mut rand_core::OsRng);
         let blinding = Blinding::random(&mut rand_core::OsRng);
-        let env = EncryptedEnvelope::seal(42, &blinding, &sk1.incoming_viewing_key().public(), &[])
-            .unwrap();
+        let env = EncryptedEnvelope::seal(
+            42,
+            &blinding,
+            &sk1.incoming_viewing_key().public(),
+            &[],
+            &mut rand_core::OsRng,
+        )
+        .unwrap();
         // sk2's ivk derives a different ECDH shared secret → MAC fails.
         assert!(env.open(&sk2.incoming_viewing_key(), &[]).is_none());
     }
 
     #[test]
     fn envelope_tampering_invalidates_mac() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let blinding = Blinding::random(&mut rand_core::OsRng);
-        let mut env = EncryptedEnvelope::seal(7, &blinding, &ivk.public(), &[]).unwrap();
+        let mut env =
+            EncryptedEnvelope::seal(7, &blinding, &ivk.public(), &[], &mut rand_core::OsRng)
+                .unwrap();
         env.ciphertext[0] ^= 1;
         assert!(env.open(&ivk, &[]).is_none());
     }
 
     #[test]
     fn ivk_round_trips_through_bytes() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let bytes = ivk.to_bytes();
         let recovered = IncomingViewingKey::from_bytes(&bytes).expect("canonical");
@@ -765,7 +787,7 @@ mod tests {
 
     #[test]
     fn ovk_round_trips_through_bytes() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ovk = sk.outgoing_viewing_key();
         let bytes = ovk.to_bytes();
         let recovered = OutgoingViewingKey::from_bytes(&bytes);
@@ -774,7 +796,7 @@ mod tests {
 
     #[test]
     fn fvk_round_trips_through_64_bytes() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let fvk = sk.full_viewing_key();
         let bytes = fvk.to_bytes();
         assert_eq!(bytes.len(), 64);
@@ -801,7 +823,7 @@ mod tests {
         // holder opens it with their plain ivk. Decryption is
         // diversifier-INDEPENDENT.
         use crate::stealth::{Address, DiversifierKey};
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 7);
@@ -820,6 +842,7 @@ mod tests {
             &transfer_blinding,
             &addr,
             &[],
+            &mut rand_core::OsRng,
         )
         .expect("seal");
 
@@ -840,8 +863,8 @@ mod tests {
         // Holder A's address; sender seals; Holder B (different ivk)
         // tries to open — must fail.
         use crate::stealth::{Address, DiversifierKey};
-        let sk_a = SpendKey::generate();
-        let sk_b = SpendKey::generate();
+        let sk_a = SpendKey::generate(&mut rand_core::OsRng);
+        let sk_b = SpendKey::generate(&mut rand_core::OsRng);
         let ivk_a = sk_a.incoming_viewing_key();
         let ivk_b = sk_b.incoming_viewing_key();
         let dk_a = DiversifierKey::derive_from_ivk(&ivk_a);
@@ -855,6 +878,7 @@ mod tests {
             &Blinding::random(&mut rand_core::OsRng),
             &addr_a,
             &[],
+            &mut rand_core::OsRng,
         )
         .expect("seal");
 
@@ -868,7 +892,7 @@ mod tests {
     #[test]
     fn fmd_root_key_derived_from_spend_works_end_to_end() {
         use crate::fmd::Precision;
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let root = sk.fmd_root_key();
         let ck = root.clue_key();
         let prec = Precision::new(8).unwrap();
@@ -889,8 +913,8 @@ mod tests {
         use crate::fmd::Precision;
         // Two SpendKeys yield two unrelated FMD roots — the FP rate
         // between them should be the standard 2^-γ.
-        let sk_a = SpendKey::generate();
-        let sk_b = SpendKey::generate();
+        let sk_a = SpendKey::generate(&mut rand_core::OsRng);
+        let sk_b = SpendKey::generate(&mut rand_core::OsRng);
         let prec = Precision::new(8).unwrap();
         let dk_b = sk_b.fmd_root_key().detection_key(prec);
         let flag_a = sk_a

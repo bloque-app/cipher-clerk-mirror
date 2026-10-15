@@ -28,14 +28,21 @@ macro_rules! id_newtype {
                 &self.0
             }
 
-            /// Generate a random ID using `OsRng`. Available with the
-            /// `signing` feature (which is implied by `helpers`).
-            #[cfg(feature = "signing")]
-            pub fn random() -> Self {
-                use rand_core::RngCore;
+            /// A random id drawn from `rng`, for host-side tooling. A VOS
+            /// agent derives ids from its batch's seed instead, so every
+            /// replica agrees.
+            #[cfg(feature = "helpers")]
+            pub fn random(rng: &mut (impl rand_core::RngCore + rand_core::CryptoRng)) -> Self {
                 let mut buf = [0u8; $size];
-                rand_core::OsRng.fill_bytes(&mut buf);
+                rng.fill_bytes(&mut buf);
                 Self(buf)
+            }
+
+            /// A random id from the operating system's source: the
+            /// host-side convenience over [`Self::random`].
+            #[cfg(feature = "helpers")]
+            pub fn from_os_rng() -> Self {
+                Self::random(&mut rand_core::OsRng)
             }
         }
 

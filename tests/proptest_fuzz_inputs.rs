@@ -16,8 +16,9 @@ const OWNER: Owner = [0xA1; 32];
 
 fn fresh_ledger() -> MemLedger {
     let mut ledger = MemLedger::new();
-    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), REGISTRAR, 1);
     let account = Account::open(
+        AccountId::from_os_rng(),
         AccountKind::Asset,
         journal,
         Holder::Operator(OWNER),

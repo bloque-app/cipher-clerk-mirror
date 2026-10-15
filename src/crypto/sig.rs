@@ -295,14 +295,17 @@ pub struct Keypair {
 
 #[cfg(feature = "signing")]
 impl Keypair {
-    /// Generate using `OsRng`. Equivalent to `Keypair::generate_with(&mut OsRng)`.
-    pub fn generate() -> Self {
-        Self::generate_with(&mut rand_core::OsRng)
-    }
-
-    pub fn generate_with<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
+    /// A keypair drawn from `rng`.
+    pub fn generate<R: rand_core::RngCore + rand_core::CryptoRng>(rng: &mut R) -> Self {
         let secret = SecretKey::generate(rng);
         let public = secret.public_key();
         Self { secret, public }
+    }
+
+    /// A keypair from the operating system's source: the host-side
+    /// convenience over [`Self::generate`].
+    #[cfg(feature = "helpers")]
+    pub fn from_os_rng() -> Self {
+        Self::generate(&mut rand_core::OsRng)
     }
 }

@@ -25,7 +25,7 @@ fn blinding_from_non_canonical_bytes_returns_none() {
 
 #[test]
 fn secret_key_from_canonical_bytes_round_trips() {
-    let kp = Keypair::generate();
+    let kp = Keypair::generate(&mut rand_core::OsRng);
     // Sign-verify cycles work on a freshly-generated key, confirming
     // generate produced a usable scalar.
     let msg = b"hello";

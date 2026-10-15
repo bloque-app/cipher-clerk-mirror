@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn address_round_trips_through_bytes() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 42);
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn from_bytes_rejects_non_canonical_ck_d() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 0);
@@ -406,7 +406,7 @@ mod tests {
         // Address bundles ck_d = [dtk_d] · B; the holder, given ivk + d,
         // can independently recompute the matching compact secret. The
         // address's ck_d must equal that secret's clue_key().
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         for index in [0u32, 1, 42, u32::MAX] {
@@ -420,7 +420,7 @@ mod tests {
     fn ck_d_diverges_per_address() {
         // Two addresses from the same holder MUST have different ck_d
         // (otherwise FMD detection would link them).
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let a = Address::new(&ivk, &dk, 0);
@@ -433,7 +433,7 @@ mod tests {
         // Sender flags using the address's bundled ck_d; receiver
         // tests using the holder-derived dtk_d at chosen precision.
         use crate::fmd::Precision;
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 7);
@@ -448,7 +448,7 @@ mod tests {
         assert!(dk_compact.test(&flag));
 
         // A different holder's detection key does NOT match (modulo FP).
-        let sk_other = SpendKey::generate();
+        let sk_other = SpendKey::generate(&mut rand_core::OsRng);
         let ivk_other = sk_other.incoming_viewing_key();
         let other_secret = ivk_other.compact_fmd_secret(&addr.d);
         let other_dk = other_secret.detection_key(prec);
@@ -467,7 +467,7 @@ mod tests {
     fn address_pk_d_decompresses() {
         // pk_d = ivk * B_d must always be a valid Ristretto point
         // (the multiplication is closed in the prime-order group).
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         for i in [0u32, 1, 100, u32::MAX] {
@@ -486,7 +486,7 @@ mod tests {
         // unlinkable without ivk: an observer sees random-looking d
         // and pk_d. We can only test that the bytes are distinct
         // (collision probability ≈ 2⁻¹²⁸ per byte string).
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let a = Address::new(&ivk, &dk, 0);
@@ -499,7 +499,7 @@ mod tests {
     fn ecdh_round_trip() {
         // Sender computes (epk, shared); receiver with ivk recomputes
         // shared = ivk * epk. They must agree.
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 99);
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn address_round_trips_through_bech32() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 17);
@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn from_bech32_rejects_wrong_hrp() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 0);
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn from_bech32_rejects_typo() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk = DiversifierKey::derive_from_ivk(&ivk);
         let addr = Address::new(&ivk, &dk, 0);
@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn dk_derived_from_ivk_is_deterministic() {
-        let sk = SpendKey::generate();
+        let sk = SpendKey::generate(&mut rand_core::OsRng);
         let ivk = sk.incoming_viewing_key();
         let dk1 = DiversifierKey::derive_from_ivk(&ivk);
         let dk2 = DiversifierKey::derive_from_ivk(&ivk);

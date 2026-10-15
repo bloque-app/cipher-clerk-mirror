@@ -13,8 +13,18 @@ const REGISTRAR: Owner = [0xEE; 32];
 /// needs the bank.
 fn setup() -> (MemLedger, JournalId, Account<Value>, Account<Value>) {
     let mut ledger = MemLedger::new();
-    let journal = ledger.bootstrap_journal(REGISTRAR, 1);
-    let open = |kind, holder| Account::open(kind, journal, holder, 840u32, 100u16).unwrap();
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), REGISTRAR, 1);
+    let open = |kind, holder| {
+        Account::open(
+            AccountId::from_os_rng(),
+            kind,
+            journal,
+            holder,
+            840u32,
+            100u16,
+        )
+        .unwrap()
+    };
     let cash = open(AccountKind::Asset, Holder::Operator(BANK));
     let wallet = open(AccountKind::Liability, Holder::User(ALICE));
     let creates = cipher_clerk::apply_account_creations(
@@ -34,7 +44,7 @@ fn pay(
     wallet: &Account<Value>,
     value: u64,
 ) -> TransferEvent<Value> {
-    let t = Transfer::builder(journal)
+    let t = Transfer::builder(TransferId::from_os_rng(), journal)
         .debit(cash, Layer::Settled, Value(value))
         .credit(wallet, Layer::Settled, Value(value))
         .build();
@@ -92,7 +102,7 @@ fn account_history_returns_empty_for_unknown_account_or_zero_limit() {
     let (mut ledger, journal, cash, wallet) = setup();
     cipher_clerk::apply_batch(&mut ledger, &[pay(journal, &cash, &wallet, 5)], 1_000_000);
 
-    let p = ledger.account_history(&AccountId::random(), None, 10);
+    let p = ledger.account_history(&AccountId::from_os_rng(), None, 10);
     assert!(p.transfers.is_empty());
     assert!(p.next_cursor.is_none());
 

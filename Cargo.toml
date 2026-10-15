@@ -20,14 +20,16 @@ default = []
 # rkyv. Every hashed, signed or stored form is the `Codec` encoding, so
 # the default build omits rkyv.
 transport = ["dep:rkyv"]
-# Off-VM helpers: signing, commitment generation, hash-to-curve. Pulls in rand.
-signing = ["dep:rand_core", "rand_core/getrandom"]
+# Off-VM helpers: signing, key generation, sealing. Each draws from an
+# rng its caller passes; nothing here reads the OS random source.
+signing = ["dep:rand_core"]
 # Edge helper turning Schnorr-signed events into kernel authorities, for
 # standalone hosts. The kernel never calls it.
 signatures = []
-# Off-VM convenience: `MemLedger`, the in-memory reference store, and
-# random ids. Implies signing.
-helpers = ["signing"]
+# Host-side conveniences: `MemLedger`, the in-memory reference store,
+# and the only conveniences that draw from the OS random source
+# (`from_os_rng`). Implies signing.
+helpers = ["signing", "rand_core/getrandom"]
 
 # Settlement between spaces: the window statement over a space's
 # pseudo-accounts, and the bilateral check of two spaces' statements.

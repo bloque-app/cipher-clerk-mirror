@@ -39,9 +39,11 @@
 //!   them.
 //! - `signatures`: `signatures::Signed`, which turns Schnorr-signed
 //!   events into authorities for a standalone host.
-//! - `signing`: key generation, signing and random ids, for off-VM
-//!   tooling. Pulls in `rand`.
-//! - `helpers`: `helpers::MemLedger`, the in-memory reference store.
+//! - `signing`: key generation, signing and sealing, for off-VM
+//!   tooling, each drawing from an rng its caller passes.
+//! - `helpers`: `helpers::MemLedger`, the in-memory reference store, and
+//!   the only conveniences that read the OS random source
+//!   (`AccountId::from_os_rng()` and its kin, `Keypair::from_os_rng()`).
 //! - `settlement`: the window statement over a space's pseudo-accounts
 //!   and the bilateral check of two spaces' statements.
 //! - `viewing-keys`, `notes`, `fmd-experimental`,
@@ -57,6 +59,11 @@
 //!   kernel: inputs come through [`state::LedgerState`] and each
 //!   event's authority, outputs are return values, so every replica
 //!   reaches the same state.
+//! - **Randomness is a parameter.** Ids are the caller's, and every key,
+//!   nonce and ephemeral secret comes from an rng the caller passes.
+//!   Nothing in the library reads the OS random source unless the
+//!   caller passes it or uses a `helpers` convenience (`from_os_rng`):
+//!   built without `helpers`, it does not link `getrandom`.
 //! - **No rolling our own crypto.** Curve arithmetic via
 //!   `curve25519-dalek`, hashes via `blake2`, AEAD via
 //!   `chacha20poly1305`. The private-tier modules port published

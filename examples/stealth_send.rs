@@ -41,7 +41,7 @@ fn main() {
     // `Address::new(&ivk, &dk, index)` produces an 80-byte
     // (d, pk_d, ck_d) triple. Two addresses at different indices
     // are unlinkable to anyone without `ivk`.
-    let bob_spend = SpendKey::generate();
+    let bob_spend = SpendKey::generate(&mut rand_core::OsRng);
     let bob_ivk = bob_spend.incoming_viewing_key();
     let bob_dk = DiversifierKey::derive_from_ivk(&bob_ivk);
     let addr = Address::new(&bob_ivk, &bob_dk, /* index */ 0);
@@ -78,6 +78,7 @@ fn main() {
         &transfer_blinding,
         &resolved,
         &[],
+        &mut rand_core::OsRng,
     )
     .expect("seal_note_to_address");
     println!("Alice sealed {value} USD to bob's stealth address.");

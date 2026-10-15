@@ -39,8 +39,12 @@ fn main() {
     // Under VOS an owner is an identity id and the host knows who is
     // calling. Standalone, an owner is a public key and the host learns
     // who is calling from signatures: here, the `signatures` helper.
-    let registrar = Keypair::generate();
-    let journal = ledger.bootstrap_journal(registrar.public, /* code */ 1);
+    let registrar = Keypair::generate(&mut rand_core::OsRng);
+    let journal = ledger.bootstrap_journal(
+        JournalId::from_os_rng(),
+        registrar.public,
+        /* code */ 1,
+    );
 
     // ============================================================
     // 3. Accounts.
@@ -55,16 +59,24 @@ fn main() {
     // The `ledger` field (840 = ISO 4217 USD) tags the currency;
     // accounts in different currencies cannot transact directly. The
     // `code` is an application tag the kernel does not interpret.
-    let bank = Keypair::generate();
-    let alice_kp = Keypair::generate();
+    let bank = Keypair::generate(&mut rand_core::OsRng);
+    let alice_kp = Keypair::generate(&mut rand_core::OsRng);
     let open = |kind, holder| {
-        Account::open(kind, journal, holder, Iso4217::USD, BankCode::Checking)
-            .expect("the holder may hold this kind")
+        Account::open(
+            AccountId::from_os_rng(),
+            kind,
+            journal,
+            holder,
+            Iso4217::USD,
+            BankCode::Checking,
+        )
+        .expect("the holder may hold this kind")
     };
     let vault = open(AccountKind::Asset, Holder::Operator(bank.public.0));
     let alice = open(AccountKind::Liability, Holder::User(alice_kp.public.0));
     assert!(
         Account::<Value>::open(
+            AccountId::from_os_rng(),
             AccountKind::Asset,
             journal,
             Holder::User(alice_kp.public.0),
@@ -79,7 +91,7 @@ fn main() {
     // registrar, that balances are zero (creation cannot mint), and
     // stores the account.
     let creations = [vault.clone(), alice.clone()].map(|account| {
-        Signed::sign(account, &[&registrar.secret])
+        Signed::sign_with(account, &[&registrar.secret], &mut rand_core::OsRng)
             .authorize()
             .expect("our own signatures verify")
     });
@@ -99,14 +111,16 @@ fn main() {
     // account it touches. Debiting the vault records cash arriving,
     // which only the bank can vouch for; crediting Alice's deposit is a
     // push payment, which needs no one. So the bank alone signs.
-    let deposit = Transfer::builder(journal)
+    let deposit = Transfer::builder(TransferId::from_os_rng(), journal)
         .debit(&vault, Layer::Settled, Value(100))
         .credit(&alice, Layer::Settled, Value(100))
         .build();
-    let by_alice = Signed::sign(deposit.clone(), &[&alice_kp.secret])
+    let by_alice = Signed::sign_with(deposit.clone(), &[&alice_kp.secret], &mut rand_core::OsRng)
         .authorize()
         .unwrap();
-    let by_bank = Signed::sign(deposit, &[&bank.secret]).authorize().unwrap();
+    let by_bank = Signed::sign_with(deposit, &[&bank.secret], &mut rand_core::OsRng)
+        .authorize()
+        .unwrap();
 
     // `apply_batch` validates and applies each event and returns one
     // `EventResult` apiece: `Created`, or the status saying why not.

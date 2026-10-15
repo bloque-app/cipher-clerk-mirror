@@ -54,20 +54,21 @@ it matches the on-ledger commitment.
 use cipher_clerk::viewing_keys::{SpendKey, EncryptedEnvelope};
 
 // Bob publishes ivk_pk so Alice can seal to him.
-let bob_spend = SpendKey::generate();
+let bob_spend = SpendKey::generate(&mut rand_core::OsRng);
 let bob_ivk = bob_spend.incoming_viewing_key();
 let bob_ivk_pk = bob_ivk.public(); // hex-shareable
 
-// Alice seals.
+// Alice seals. The associated data binds the envelope to the record
+// it travels with; the opener must pass the same bytes. The ephemeral
+// key comes from the rng she passes, as all randomness does.
 let amount = 250u64;
 let blinding = Blinding::random(&mut rand_core::OsRng);
-// The associated data binds the envelope to the record it travels
-// with; the opener must pass the same bytes.
 let envelope = EncryptedEnvelope::seal(
     amount,
     &blinding,
     &bob_ivk_pk,
     /*aad=*/ &on_ledger_commit.0,
+    &mut rand_core::OsRng,
 )?;
 
 // ... envelope rides along the transfer ...

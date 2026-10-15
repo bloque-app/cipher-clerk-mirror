@@ -52,12 +52,12 @@ proptest! {
     #[test]
     fn note_pool_invariants_hold(ops in proptest::collection::vec(op_strategy(), 1..30)) {
         let mut ledger = MemLedger::new();
-        let journal = ledger.bootstrap_journal(REGISTRAR, 1);
+        let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), REGISTRAR, 1);
         let usd = Iso4217::USD;
         let initial_funding: u64 = 100_000;
-        let alice_kp = Keypair::generate();
-        let bob_kp = Keypair::generate();
-        let open = |kind, holder| Account::open(kind, journal, holder, usd, BankCode::Checking).unwrap();
+        let alice_kp = Keypair::generate(&mut rand_core::OsRng);
+        let bob_kp = Keypair::generate(&mut rand_core::OsRng);
+        let open = |kind, holder| Account::open(AccountId::from_os_rng(), kind, journal, holder, usd, BankCode::Checking).unwrap();
         let alice = open(AccountKind::Liability, Holder::User(alice_kp.public.0));
         let bob = open(AccountKind::Liability, Holder::User(bob_kp.public.0));
         let vault = open(AccountKind::Asset, Holder::Operator(BANK));
@@ -67,7 +67,7 @@ proptest! {
         cipher_clerk::apply_account_creations(&mut ledger, &creations, 500_000);
 
         // Fund alice with a generous initial balance.
-        let fund = Transfer::builder(journal)
+        let fund = Transfer::builder(TransferId::from_os_rng(), journal)
             .debit(&vault, Layer::Settled, Value(initial_funding))
             .credit(&alice, Layer::Settled, Value(initial_funding))
             .build();
@@ -104,6 +104,7 @@ proptest! {
                         &mut ledger,
                         &mut pool,
                         journal,
+                        TransferId::from_os_rng(),
                         &alice,
                         &pool_acct,
                         seal_authority.clone(),
@@ -120,6 +121,7 @@ proptest! {
                             &mut ledger,
                             &mut pool,
                             journal,
+                            TransferId::from_os_rng(),
                             &note,
                             &bob_spend,
                             &pool_acct,
@@ -137,6 +139,7 @@ proptest! {
                             &mut ledger,
                             &mut pool,
                             journal,
+                            TransferId::from_os_rng(),
                             &note,
                             &bob_spend,
                             &pool_acct,

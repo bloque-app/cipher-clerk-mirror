@@ -37,8 +37,15 @@ fn open_account(
     holder: Holder,
     currency: u32,
 ) -> Account<Value> {
-    let account = Account::open(kind, journal, holder, currency, BankCode::Checking)
-        .expect("the holder may hold this kind");
+    let account = Account::open(
+        AccountId::from_os_rng(),
+        kind,
+        journal,
+        holder,
+        currency,
+        BankCode::Checking,
+    )
+    .expect("the holder may hold this kind");
     let r = cipher_clerk::apply_account_creations(
         ledger,
         &[Authorized::new(account.clone(), Authority::of([registrar]))],
@@ -67,10 +74,10 @@ fn main() {
     // host: it names the owners each event acts for.
     let mut ledger = MemLedger::new();
     let operator: Owner = [0x0C; 32];
-    let journal = ledger.bootstrap_journal(operator, /* code */ 1);
+    let journal = ledger.bootstrap_journal(JournalId::from_os_rng(), operator, /* code */ 1);
     let usd = Iso4217::USD.as_ledger_id();
-    let alice_kp = Keypair::generate();
-    let bob_kp = Keypair::generate();
+    let alice_kp = Keypair::generate(&mut rand_core::OsRng);
+    let bob_kp = Keypair::generate(&mut rand_core::OsRng);
 
     let mut create = |kind, holder| open_account(&mut ledger, journal, operator, kind, holder, usd);
     let alice = create(AccountKind::Liability, Holder::User(alice_kp.public.0));
@@ -86,7 +93,7 @@ fn main() {
     // A normal transparent transfer. The vault is debited, alice is
     // credited; the kernel checks zero-sum and the operator's authority
     // over the vault, and applies.
-    let fund_t = Transfer::builder(journal)
+    let fund_t = Transfer::builder(TransferId::from_os_rng(), journal)
         .debit(&vault, Layer::Settled, Value(200))
         .credit(&alice, Layer::Settled, Value(200))
         .build();
@@ -144,6 +151,7 @@ fn main() {
         &mut ledger,
         &mut pool,
         journal,
+        TransferId::from_os_rng(),
         &alice,
         &shielded_pool,
         Authority::of([alice.owner, operator]),
@@ -177,6 +185,7 @@ fn main() {
         &mut ledger,
         &mut pool,
         journal,
+        TransferId::from_os_rng(),
         &note,
         &bob_spend,
         &shielded_pool,
@@ -203,6 +212,7 @@ fn main() {
         &mut ledger,
         &mut pool,
         journal,
+        TransferId::from_os_rng(),
         &note,
         &bob_spend,
         &shielded_pool,

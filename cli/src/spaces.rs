@@ -55,7 +55,7 @@ pub fn pay(
             outgoing,
             recipient,
             Value(amount),
-            TransferId::random(),
+            TransferId::from_os_rng(),
         )
         .map_err(|e| anyhow!("no payment: {e:?}"))
     };
@@ -112,7 +112,7 @@ pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()>
         &message,
         &would_be,
         &recipient,
-        TransferId::random(),
+        TransferId::from_os_rng(),
     )
     .map_err(|e| anyhow!("payment refused: {e:?}"))?;
     let incoming = pseudo_account(state, pseudo)?;
@@ -122,7 +122,7 @@ pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()>
         &message,
         &incoming,
         &recipient,
-        TransferId::random(),
+        TransferId::from_os_rng(),
     )
     .map_err(|e| anyhow!("payment refused: {e:?}"))?;
     let result = state.apply_as(t, &[space.operator], &[incoming.id])?;

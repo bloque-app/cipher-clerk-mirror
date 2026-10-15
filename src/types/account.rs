@@ -3,9 +3,7 @@
 use alloc::vec::Vec;
 
 use crate::codec::{self, Codec, Record, Tagged};
-use crate::conventions::{AccountCode, Currency};
-#[cfg(feature = "signing")]
-use crate::conventions::{AccountKind, Holder, UserMayNotHold};
+use crate::conventions::{AccountCode, AccountKind, Currency, Holder, UserMayNotHold};
 use crate::ids::{AccountId, JournalId, Owner};
 use crate::kernel::ValueModel;
 use crate::types::flags::{AccountFlags, Direction, Layer};
@@ -126,12 +124,14 @@ impl<V: ValueModel> Account<V> {
         self
     }
 
-    /// A fresh account of `kind` for `holder`, with a random id: the
-    /// constructor that keeps the ownership convention. A user may not
-    /// hold a debit-normal account (see [`Holder`]); `new` is the raw
-    /// constructor, which checks nothing.
-    #[cfg(feature = "signing")]
+    /// A fresh account `id` of `kind` for `holder`: the constructor that
+    /// keeps the ownership convention. A user may not hold a
+    /// debit-normal account (see [`Holder`]); `new` is the raw
+    /// constructor, which checks nothing. The caller chooses the id: a
+    /// VOS agent derives it from its batch's seed, so every replica
+    /// agrees.
     pub fn open(
+        id: AccountId,
         kind: AccountKind,
         journal_id: JournalId,
         holder: Holder,
@@ -142,7 +142,7 @@ impl<V: ValueModel> Account<V> {
             return Err(UserMayNotHold(kind));
         }
         Ok(Self::new(
-            AccountId::random(),
+            id,
             journal_id,
             holder.owner(),
             ledger,

@@ -69,11 +69,9 @@ use curve25519_dalek::scalar::Scalar;
 use crate::crypto::pedersen_h;
 use crate::crypto::{Amount, AuthKey, Blinding, blake2b_256, blake2b_512};
 use crate::error::EventStatus;
-#[cfg(feature = "signing")]
+use crate::ids::{JournalId, TransferId};
 use crate::kernel::{Authority, Authorized, Value};
-#[cfg(feature = "signing")]
 use crate::state::LedgerState;
-#[cfg(feature = "signing")]
 use crate::types::{Account, Layer, Transfer};
 use crate::viewing_keys::SpendKey;
 
@@ -336,14 +334,17 @@ pub enum NotePoolError {
 /// transfer runs under `authority`, which the rule makes hold
 /// `source`'s owner, and the pool's when the pool is debit-normal.
 ///
+/// The transparent transfer is `transfer_id` in `journal`: the caller
+/// chooses it, as every kernel transfer's id.
+///
 /// No zk proof yet: an observer can link a seal to its later open by
 /// the transparent amount.
-#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
 pub fn seal<S: LedgerState<Value = Value>>(
     ledger: &mut S,
     pool: &mut NotePool,
-    journal: crate::ids::JournalId,
+    journal: JournalId,
+    transfer_id: TransferId,
     source: &Account<Value>,
     shielded_pool: &Account<Value>,
     authority: Authority,
@@ -354,6 +355,7 @@ pub fn seal<S: LedgerState<Value = Value>>(
         ledger,
         pool,
         journal,
+        transfer_id,
         source,
         shielded_pool,
         authority,
@@ -373,12 +375,12 @@ pub fn seal<S: LedgerState<Value = Value>>(
 /// `UnbalancedShieldedTransfer` on empty input, mixed assets or a total
 /// past `u64::MAX`; `InvalidProof` for a non-canonical blinding;
 /// `Refused` when the kernel refuses the debit.
-#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
 pub fn seal_many<S: LedgerState<Value = Value>>(
     ledger: &mut S,
     pool: &mut NotePool,
-    journal: crate::ids::JournalId,
+    journal: JournalId,
+    transfer_id: TransferId,
     source: &Account<Value>,
     shielded_pool: &Account<Value>,
     authority: Authority,
@@ -406,7 +408,7 @@ pub fn seal_many<S: LedgerState<Value = Value>>(
             .ok_or(NotePoolError::UnbalancedShieldedTransfer)?;
     }
 
-    let t = Transfer::builder(journal)
+    let t = Transfer::builder(transfer_id, journal)
         .debit(source, Layer::Settled, Value(total_value))
         .credit(shielded_pool, Layer::Settled, Value(total_value))
         .build();
@@ -435,12 +437,12 @@ pub fn seal_many<S: LedgerState<Value = Value>>(
 ///
 /// `spend_key` authorizes the nullifier; a zk proof would show
 /// knowledge of it without revealing it.
-#[cfg(feature = "signing")]
 #[allow(clippy::too_many_arguments)]
 pub fn open<S: LedgerState<Value = Value>>(
     ledger: &mut S,
     pool: &mut NotePool,
-    journal: crate::ids::JournalId,
+    journal: JournalId,
+    transfer_id: TransferId,
     note: &Note,
     spend_key: &SpendKey,
     shielded_pool: &Account<Value>,
@@ -463,7 +465,7 @@ pub fn open<S: LedgerState<Value = Value>>(
         return Err(NotePoolError::DoubleSpend);
     }
 
-    let t = Transfer::builder(journal)
+    let t = Transfer::builder(transfer_id, journal)
         .debit(shielded_pool, Layer::Settled, Value(note.value))
         .credit(dest, Layer::Settled, Value(note.value))
         .build();
@@ -479,7 +481,6 @@ pub fn open<S: LedgerState<Value = Value>>(
 }
 
 /// Applies one transfer of a seal or open.
-#[cfg(feature = "signing")]
 fn apply<S: LedgerState<Value = Value>>(
     ledger: &mut S,
     transfer: Transfer<Value>,
@@ -511,7 +512,7 @@ mod tests {
 
     #[test]
     fn note_commit_is_deterministic() {
-        let kp = Keypair::generate();
+        let kp = Keypair::generate(&mut rand_core::OsRng);
         let blinding = random_blinding();
         let rho = random_rho();
         let note = Note {
@@ -528,8 +529,8 @@ mod tests {
 
     #[test]
     fn changing_any_field_changes_the_commit() {
-        let kp = Keypair::generate();
-        let kp2 = Keypair::generate();
+        let kp = Keypair::generate(&mut rand_core::OsRng);
+        let kp2 = Keypair::generate(&mut rand_core::OsRng);
         let blinding = random_blinding();
         let rho = random_rho();
         let base = Note {
@@ -566,7 +567,7 @@ mod tests {
     fn commitment_refuses_blindings_at_or_above_the_group_order() {
         use crate::crypto::scalar::GROUP_ORDER_LE;
         use crate::crypto::scalar::tests::non_canonical_with_bit_255_clear;
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let mut below = GROUP_ORDER_LE;
         below[0] -= 1;
         let note = |blinding: [u8; 32]| Note {
@@ -584,7 +585,7 @@ mod tests {
 
     #[test]
     fn nullifier_is_deterministic_per_note() {
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
         let blinding = random_blinding();
         let rho = random_rho();
@@ -602,7 +603,7 @@ mod tests {
 
     #[test]
     fn different_rho_yields_different_nullifier() {
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
         let blinding = random_blinding();
 
@@ -620,7 +621,7 @@ mod tests {
 
     #[test]
     fn notes_sharing_rho_have_distinct_nullifiers() {
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
         let rho = random_rho();
         let make = |value| Note {
@@ -646,7 +647,7 @@ mod tests {
     #[test]
     fn faerie_gold_across_transactions_is_refused_by_the_pool() {
         let mut pool = NotePool::new();
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
         let note = Note {
             asset_tag: 840,
@@ -671,7 +672,7 @@ mod tests {
     #[test]
     fn note_pool_double_spend_detected() {
         let mut pool = NotePool::new();
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let spend = SpendKey::from_bytes(owner.secret.to_bytes()).unwrap();
         let note = Note {
             asset_tag: 840,
@@ -692,7 +693,7 @@ mod tests {
     fn note_pool_anchor_changes_on_insert() {
         let mut pool = NotePool::new();
         let r0 = pool.anchor();
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let note = Note {
             asset_tag: 840,
             value: 1,
@@ -708,7 +709,7 @@ mod tests {
     #[test]
     fn note_pool_finds_inserted_commitment() {
         let mut pool = NotePool::new();
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         let note = Note {
             asset_tag: 840,
             value: 1,
@@ -723,7 +724,7 @@ mod tests {
     }
 
     fn make_note(value: u64) -> Note {
-        let owner = Keypair::generate();
+        let owner = Keypair::generate(&mut rand_core::OsRng);
         Note {
             asset_tag: 840,
             value,
