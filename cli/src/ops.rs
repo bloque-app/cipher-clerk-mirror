@@ -77,12 +77,16 @@ pub fn open(state: &mut State, name: &str, how: Opening) -> Result<()> {
     if let Some(prefix) = RESERVED.iter().find(|p| name.starts_with(*p)) {
         bail!("`{prefix}*` names the operator's standing accounts");
     }
+    if name == "operator" {
+        bail!("`operator` names the space's operator in `--by`");
+    }
     let owner = match (&how.owner_of, how.operator) {
-        (Some(other), _) => state.account(other)?.owner,
+        (Some(other), _) => state.user_account(other)?.owner,
         (None, true) => space.operator,
         (None, false) => state.new_owner(),
     };
-    let holder = if how.operator || owner == space.operator {
+    // The operator holds what the operator owns, and nothing else.
+    let holder = if owner == space.operator {
         Holder::Operator(owner)
     } else {
         Holder::User(owner)
@@ -144,7 +148,7 @@ fn vault(state: &mut State, currency: u32) -> Result<Account<Value>> {
     )
 }
 
-/// Names a pseudo-account for display: its flow, the peer's first four
+/// Names a pseudo-account for display: its flow, the peer's first eight
 /// bytes, and the currency.
 pub fn pseudo_name(pseudo: &PseudoAccount) -> String {
     let flow = match pseudo.flow {
@@ -153,7 +157,7 @@ pub fn pseudo_name(pseudo: &PseudoAccount) -> String {
     };
     format!(
         "{flow}-{}-{}",
-        hex::encode(&pseudo.peer[..4]),
+        hex::encode(&pseudo.peer[..8]),
         currency_display(pseudo.currency)
     )
 }
@@ -180,16 +184,22 @@ fn applied(state: &mut State, t: Transfer<Value>, by: &[String], what: &str) -> 
 }
 
 /// Issues `amount` into `account` from its currency's vault, on the
-/// operator's authority.
+/// operator's authority alone, acting only for the vault: a push, so an
+/// account that refuses pushes refuses it.
 pub fn deposit(state: &mut State, name: &str, amount: u64) -> Result<()> {
-    let target = state.account(name)?;
+    let target = state.user_account(name)?;
     let vault = vault(state, target.ledger)?;
     let t = Transfer::builder(state.space()?.journal)
         .debit(&vault, Layer::Settled, Value(amount))
         .credit(&target, Layer::Settled, Value(amount))
         .build();
     let id = t.id;
-    let ts = applied(state, t, &[], "deposit")?;
+    let operator = state.space()?.operator;
+    let result = state.apply_as(t, &[operator], &[vault.id])?;
+    if result.status != EventStatus::Created {
+        bail!("the kernel refused the deposit: {:?}", result.status);
+    }
+    let ts = result.timestamp;
     println!(
         "deposited {amount} into `{name}` (transfer {}, ts {ts})",
         hex::encode(id.0)
@@ -198,7 +208,7 @@ pub fn deposit(state: &mut State, name: &str, amount: u64) -> Result<()> {
 }
 
 pub fn transfer(state: &mut State, from: &str, to: &str, amount: u64, by: &[String]) -> Result<()> {
-    let (debited, credited) = (state.account(from)?, state.account(to)?);
+    let (debited, credited) = (state.user_account(from)?, state.user_account(to)?);
     let t = Transfer::builder(state.space()?.journal)
         .debit(&debited, Layer::Settled, Value(amount))
         .credit(&credited, Layer::Settled, Value(amount))
@@ -222,7 +232,7 @@ pub fn pending(
     timeout: u64,
     by: &[String],
 ) -> Result<()> {
-    let (payer, payee) = (state.account(from)?, state.account(to)?);
+    let (payer, payee) = (state.user_account(from)?, state.user_account(to)?);
     let t = Transfer::builder(state.space()?.journal)
         .flags(TransferFlags::PENDING)
         .timeout(timeout)
@@ -260,17 +270,11 @@ pub fn finalize(state: &mut State, prefix: &str, post: bool, by: &[String]) -> R
     Ok(())
 }
 
-/// Voids a settled transfer with its mirror. The agent's rule: a
-/// payment between spaces is never voided; a reversal is a payment the
-/// other way.
+/// Voids a settled transfer with its mirror. A payment between spaces
+/// is never voided, since it moves a pseudo-account: it is paid back
+/// the other way.
 pub fn reverse(state: &mut State, prefix: &str, by: &[String]) -> Result<()> {
     let original = transfer_by_prefix(state, prefix)?;
-    let touches_pseudo = original.entries.iter().any(|e| {
-        (state.ledger.get_account(&e.account_id)).is_some_and(|a| PseudoAccount::of(&a).is_some())
-    });
-    if touches_pseudo {
-        bail!("a payment between spaces is not voided; pay the other way instead");
-    }
     let t = original.mirrored(TransferId::random());
     let id = t.id;
     let ts = applied(state, t, by, "void")?;
@@ -284,7 +288,7 @@ pub fn reverse(state: &mut State, prefix: &str, by: &[String]) -> Result<()> {
 
 /// Drains `account` into `to` and closes it.
 pub fn close(state: &mut State, account: &str, to: &str, amount: u64) -> Result<()> {
-    let (closed, credited) = (state.account(account)?, state.account(to)?);
+    let (closed, credited) = (state.user_account(account)?, state.user_account(to)?);
     let t = Transfer::builder(state.space()?.journal)
         .flags(TransferFlags::CLOSING_DEBIT)
         .debit(&closed, Layer::Settled, Value(amount))
@@ -316,7 +320,7 @@ pub fn exchange(
     amounts: (u64, u64),
     fee: u64,
 ) -> Result<()> {
-    let (source, target) = (state.account(from)?, state.account(to)?);
+    let (source, target) = (state.user_account(from)?, state.user_account(to)?);
     if source.ledger == target.ledger {
         bail!("an exchange is between currencies; use `transfer` within one");
     }

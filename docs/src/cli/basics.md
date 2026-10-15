@@ -41,16 +41,19 @@ cipherclerk -p ./a account id alice
 cipherclerk -p ./a accounts
 ```
 
-Accounts may not go negative unless `--allow-negative`. The operator's
-standing accounts open on first use: `vault-<currency>` backs
-deposits, `fx_position-<currency>` and `fx_revenue-<currency>` carry
-exchanges, and `outgoing_to-…` and `incoming_from-…` carry payments
-between spaces.
+Accounts may not go negative unless `--allow-negative`. `--operator`
+opens an account the operator owns; `--owner-of` shares another
+account's owner, and the account is the operator's only when that owner
+is. The operator's standing accounts open on first use:
+`vault-<currency>` backs deposits, `fx_position-<currency>` and
+`fx_revenue-<currency>` carry exchanges, and `outgoing_to-…` and
+`incoming_from-…` carry payments between spaces. Only `pay` and
+`receive` move those last two; every other command refuses them.
 
 ## Moving funds
 
 ```sh
-cipherclerk -p ./a deposit alice 1000             # the vault issues, on the operator's authority
+cipherclerk -p ./a deposit alice 1000             # a push from the vault, on the operator's authority alone
 cipherclerk -p ./a transfer alice chuck 50        # the payer's authority
 cipherclerk -p ./a transfer alice chuck 5 --by chuck   # refused: Unauthorized
 cipherclerk -p ./a exchange alice alice-eur 100 90 --fee 2

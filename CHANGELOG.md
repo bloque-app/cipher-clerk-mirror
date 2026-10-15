@@ -23,6 +23,8 @@ authority rule closes F25.
   over the model: `Account.owner` and `Journal.registrar` are
   `Owner = [u8; 32]`, `Transfer` loses `signatures`, and `Entry` is
   `{ account_id, direction, layer, amount, ledger, code }`.
+  `LedgerState::put_journal` goes: the host writes journals, and the
+  kernel only reads them (`MemLedger::put_journal` stays).
 - **Explicit encodings (D3).** Every record a host stores, logs, hashes
   or signs has one `Codec` layout that leads with its version byte
   (`codec::Record`): `Account`, `Transfer`, `Journal`, `EventResult`,
@@ -104,7 +106,13 @@ authority rule closes F25.
   `payment::send` and `receive` with the message in a file, `anchor`
   records a window's stand-in root and pseudo-account rows, `window`
   states a space's net and `reconcile` checks two statements.
-  Exchanges go through the operator's `fx_position-*` accounts.
+  Exchanges go through the operator's `fx_position-*` accounts. Only
+  `pay` and `receive` move a pseudo-account, and they sign as the agent
+  does: the operator acting only for the accounts the payment moves.
+  `account create` is now `account open`, and `inspect accounts` is
+  `accounts`. A space saves each file whole, the external-id set before
+  the balances, and a payment saves before its message is written.
+  0.1 ledger directories no longer load.
   `cli/tests/showcase.rs` runs it, and `examples/demo.sh` end to end.
 - **Gone from the CLI:** `account ivk-pk`, `clerk-pubkey`, `audit
   export`, `fmd clue-key` / `detection-key` and `stealth address`,

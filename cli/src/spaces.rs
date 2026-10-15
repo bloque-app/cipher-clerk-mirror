@@ -25,58 +25,60 @@ use crate::state::{AnchorRecord, State, decode, decode_row};
 /// Domain of the stand-in root the CLI records at an anchor.
 const ANCHOR_ROOT_DOMAIN: &[u8] = b"cipherclerk/anchor-root";
 
-/// Space A's half: debit the payer into `outgoing_to(peer)`, under the
-/// payer's and the operator's authority, and write the message.
+/// Space A's half: debit the payer into `outgoing_to(peer)`, signed
+/// by the payer and the operator and acting only for those two
+/// accounts. Returns the message's hex, which the caller writes once
+/// the space is saved, so a message never leaves before its debit is on
+/// disk.
 pub fn pay(
     state: &mut State,
     payer: &str,
     peer: SpaceId,
     recipient: AccountId,
     amount: u64,
-    out: Option<&Path>,
-) -> Result<()> {
+) -> Result<String> {
     let space = state.space()?;
-    let payer_row = state.account(payer)?;
-    let outgoing = pseudo_account(
-        state,
-        PseudoAccount::outgoing_to(space.journal, peer, payer_row.ledger),
-    )?;
+    let payer_row = state.user_account(payer)?;
+    let pseudo = PseudoAccount::outgoing_to(space.journal, peer, payer_row.ledger);
     let sequence = state.sequences.get(&peer).copied().unwrap_or(0) + 1;
-    let (t, message) = payment::send(
-        space.id,
-        sequence,
-        &payer_row,
-        &outgoing,
-        recipient,
-        Value(amount),
-        TransferId::random(),
-    )
-    .map_err(|e| anyhow!("no payment: {e:?}"))?;
-    let result = state.apply(t, &[])?;
+    let send = |outgoing: &Account<Value>| {
+        payment::send(
+            space.id,
+            sequence,
+            &payer_row,
+            outgoing,
+            recipient,
+            Value(amount),
+            TransferId::random(),
+        )
+        .map_err(|e| anyhow!("no payment: {e:?}"))
+    };
+    // The checks first, against the row the pseudo-account would have,
+    // so a refused payment opens nothing.
+    let would_be =
+        (state.ledger.get_account(&pseudo.id())).unwrap_or_else(|| pseudo.open(space.operator));
+    send(&would_be)?;
+    let outgoing = pseudo_account(state, pseudo)?;
+    let (t, message) = send(&outgoing)?;
+    let signers = [payer_row.owner, space.operator];
+    let result = state.apply_as(t, &signers, &[payer_row.id, outgoing.id])?;
     if result.status != EventStatus::Created {
         bail!("the kernel refused the payment: {:?}", result.status);
     }
     state.sequences.insert(peer, sequence);
-    let bytes = hex::encode(codec::to_bytes(&message));
     println!(
         "paid {amount} {} from `{payer}` to {} in space {}, sequence {sequence}",
         currency_display(message.currency),
         hex::encode(&recipient.0[..6]),
-        hex::encode(&peer[..4]),
+        hex::encode(&peer[..8]),
     );
-    match out {
-        Some(path) => {
-            std::fs::write(path, &bytes).with_context(|| format!("write {}", path.display()))?;
-            println!("  message → {}", path.display());
-        }
-        None => println!("  message {bytes}"),
-    }
-    Ok(())
+    Ok(hex::encode(codec::to_bytes(&message)))
 }
 
 /// Space B's half: credit the recipient from `incoming_from(sender)`,
-/// under the operator's authority. `sender` is what the transport
-/// authenticated, never a field of the message.
+/// signed by the operator alone and acting only for that
+/// pseudo-account. `sender` is what the transport authenticated, never
+/// a field of the message.
 pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()> {
     let space = state.space()?;
     let text =
@@ -117,7 +119,7 @@ pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()>
         TransferId::random(),
     )
     .map_err(|e| anyhow!("payment refused: {e:?}"))?;
-    let result = state.apply(t, &[])?;
+    let result = state.apply_as(t, &[space.operator], &[incoming.id])?;
     if result.status != EventStatus::Created {
         bail!("the kernel refused the payment: {:?}", result.status);
     }
@@ -126,7 +128,7 @@ pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()>
         message.amount.0,
         currency_display(message.currency),
         state.name_of(&recipient.id),
-        hex::encode(&sender[..4]),
+        hex::encode(&sender[..8]),
         message.sequence,
     );
     Ok(())
@@ -136,13 +138,9 @@ pub fn receive(state: &mut State, message: &Path, sender: SpaceId) -> Result<()>
 /// account row, and every pseudo-account row as read now.
 pub fn anchor(state: &mut State, window: u64) -> Result<()> {
     state.space()?;
-    if let Some(last) = state.anchors.last()
-        && window <= last.anchor.window
-    {
-        bail!(
-            "anchor {window} does not follow anchor {}",
-            last.anchor.window
-        );
+    let last = state.anchors.last().map(|a| a.anchor.window);
+    if let Some(last) = last.filter(|last| window <= *last) {
+        bail!("anchor {window} does not follow anchor {last}");
     }
     let rows: Vec<Vec<u8>> = (state.ledger.accounts.values())
         .map(codec::to_bytes)
@@ -202,8 +200,8 @@ pub fn window(
         "window {i}..{j}: net {} {} from space {} to space {}",
         flow.net,
         currency_display(flow.currency),
-        hex::encode(&flow.from_space[..4]),
-        hex::encode(&flow.to_space[..4]),
+        hex::encode(&flow.from_space[..8]),
+        hex::encode(&flow.to_space[..8]),
     );
     let bytes = hex::encode(codec::to_bytes(&flow));
     match out {
@@ -234,8 +232,8 @@ pub fn reconcile(a: &Path, b: &Path) -> Result<()> {
         "settled windows {}..{}: space {} pays space {} {net} {}",
         a.anchor_i.window,
         a.anchor_j.window,
-        hex::encode(&debtor[..4]),
-        hex::encode(&creditor[..4]),
+        hex::encode(&debtor[..8]),
+        hex::encode(&creditor[..8]),
         currency_display(a.currency),
     );
     Ok(())

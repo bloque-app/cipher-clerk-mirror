@@ -91,6 +91,45 @@ fn one_space_ledger() {
         a.refused(&["account", "open", "vault-x"])
             .contains("operator's standing")
     );
+    assert!(
+        a.refused(&["account", "open", "operator"])
+            .contains("`--by`")
+    );
+    // The operator holds only what the operator owns: a user's key does
+    // not become the operator's by a flag.
+    let both = [
+        "account",
+        "open",
+        "hoard2",
+        "--kind",
+        "asset",
+        "--operator",
+        "--owner-of",
+        "alice",
+    ];
+    assert!(a.refused(&both).contains("cannot be used with"));
+    let users = [
+        "account",
+        "open",
+        "hoard2",
+        "--kind",
+        "asset",
+        "--owner-of",
+        "alice",
+    ];
+    assert!(
+        a.refused(&users)
+            .contains("may not hold a debit-normal account")
+    );
+    a.ok(&[
+        "account",
+        "open",
+        "hoard2",
+        "--kind",
+        "asset",
+        "--owner-of",
+        "hoard",
+    ]);
 
     // Deposits, transfers, and the rule's refusals.
     a.ok(&["deposit", "alice", "1000"]);
@@ -178,6 +217,27 @@ fn one_space_ledger() {
     assert!(accounts.contains("(closed)"));
     let history = a.ok(&["history", "alice", "--limit", "3"]);
     assert!(history.contains("dave") && history.contains("more"));
+
+    // A deposit is a push on the operator's authority alone, so an
+    // account that refuses pushes refuses it.
+    a.ok(&["account", "open", "shop", "--refuse-pushes"]);
+    assert!(
+        a.refused(&["deposit", "shop", "1"])
+            .contains("Unauthorized")
+    );
+
+    // Every file of the space was placed whole.
+    let staged = std::fs::read_dir(&a.0)
+        .unwrap()
+        .filter(|f| {
+            f.as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|e| e == "tmp")
+        })
+        .count();
+    assert_eq!(staged, 0);
 }
 
 #[test]
@@ -275,7 +335,41 @@ fn two_spaces_pay_and_settle_their_windows() {
         .unwrap()
         .to_string();
     let refusal = a.refused(&["reverse", &payment]);
-    assert!(refusal.contains("pay the other way"));
+    assert!(refusal.contains("paid back the other way"));
+
+    // Only payments move pseudo-accounts: no other command takes one.
+    let outgoing = format!("outgoing_to-{}-USD", &space_b[..16]);
+    let incoming = format!("incoming_from-{}-USD", &space_b[..16]);
+    for command in [
+        vec!["transfer", &incoming, "alice", "500"],
+        vec!["transfer", "alice", &outgoing, "5"],
+        vec!["transfer", "alice", "alice", "1", "--by", &incoming],
+        vec!["pending", "alice", &outgoing, "5"],
+        vec!["deposit", &outgoing, "5"],
+        vec!["close", &outgoing, "alice", "0"],
+        vec!["pay", &incoming, "--to", &space_b, "--recipient", &bob, "7"],
+    ] {
+        assert!(
+            a.refused(&command).contains("pseudo-account"),
+            "{command:?}"
+        );
+    }
+
+    // B credits neither its own pseudo-accounts nor an account that
+    // refuses pushes.
+    let own = b.line(&[
+        "account",
+        "id",
+        &format!("outgoing_to-{}-USD", &space_a[..16]),
+    ]);
+    pay(&a, "alice", &space_b, &own, "50", &file("pay-own"));
+    let refusal = b.refused(&["receive", &file("pay-own"), "--from", &space_a]);
+    assert!(refusal.contains("PseudoAccountAsParty"));
+    b.ok(&["account", "open", "shop", "--refuse-pushes"]);
+    let shop = b.line(&["account", "id", "shop"]);
+    pay(&a, "alice", &space_b, &shop, "5", &file("pay-shop"));
+    let refusal = b.refused(&["receive", &file("pay-shop"), "--from", &space_a]);
+    assert!(refusal.contains("RecipientRefusesPushes"));
 }
 
 #[test]

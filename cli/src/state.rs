@@ -15,7 +15,9 @@
 //!   pseudo-account row as read at it.
 //!
 //! `load` hydrates the reference store, `MemLedger`, and `save` writes
-//! it all back: snapshot persistence, enough for a showcase.
+//! it all back: snapshot persistence, enough for a showcase. Each file
+//! is written whole and renamed into place, the bookkeeping sets before
+//! the balances.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -210,26 +212,32 @@ impl State {
         Ok(state)
     }
 
+    /// Writes the space to `path`. Each file is written whole beside its
+    /// place and renamed into it, so none is ever half-written. The
+    /// bookkeeping sets go first and the balances last: after a crash
+    /// between renames the external-id set is never behind the
+    /// balances, so a payment it credited is never credited again.
     pub fn save(&self, path: &Path) -> Result<()> {
         let Some(space) = self.space else {
             return Ok(());
         };
         std::fs::create_dir_all(path).context("create ledger dir")?;
+        let mut files: Vec<(&str, Vec<u8>)> = Vec::new();
         let journal = self
             .ledger
             .get_journal(&space.journal)
             .ok_or_else(|| anyhow!("journal missing"))?;
-        write_all(
-            &path.join("meta.csv"),
-            &[MetaRow {
+        files.push((
+            "meta.csv",
+            csv_bytes(&[MetaRow {
                 space_hex: hex::encode(space.id),
                 journal_id_hex: hex::encode(space.journal.0),
                 journal_code: journal.code,
                 registrar_hex: hex::encode(space.registrar),
                 operator_hex: hex::encode(space.operator),
                 clock: self.clock,
-            }],
-        )?;
+            }])?,
+        ));
         let keys: Vec<KeyRow> = self
             .keys
             .iter()
@@ -238,7 +246,7 @@ impl State {
                 secret_hex: hex::encode(secret.to_bytes()),
             })
             .collect();
-        write_all(&path.join("keys.csv"), &keys)?;
+        files.push(("keys.csv", csv_bytes(&keys)?));
 
         let accounts: Vec<AccountRow> = self
             .ledger
@@ -254,7 +262,7 @@ impl State {
                 row_hex: hex::encode(codec::to_bytes(account)),
             })
             .collect();
-        write_all(&path.join("accounts.csv"), &accounts)?;
+        files.push(("accounts.csv", csv_bytes(&accounts)?));
 
         let mut transfers: Vec<TransferRow> = self
             .ledger
@@ -273,7 +281,7 @@ impl State {
             })
             .collect();
         transfers.sort_by_key(|r| r.timestamp);
-        write_all(&path.join("transfers.csv"), &transfers)?;
+        files.push(("transfers.csv", csv_bytes(&transfers)?));
 
         let pending: Vec<PendingStatusRow> = self
             .ledger
@@ -284,19 +292,19 @@ impl State {
                 row_hex: hex::encode(codec::to_bytes(status)),
             })
             .collect();
-        write_all(&path.join("pending.csv"), &pending)?;
+        files.push(("pending.csv", csv_bytes(&pending)?));
         let voided: Vec<IdRow> = (self.ledger.voided.iter())
             .map(|id| IdRow {
                 id_hex: hex::encode(id),
             })
             .collect();
-        write_all(&path.join("voided.csv"), &voided)?;
+        files.push(("voided.csv", csv_bytes(&voided)?));
         let external_ids: Vec<IdRow> = (self.ledger.external_ids.iter())
             .map(|id| IdRow {
                 id_hex: hex::encode(id),
             })
             .collect();
-        write_all(&path.join("external_ids.csv"), &external_ids)?;
+        files.push(("external_ids.csv", csv_bytes(&external_ids)?));
 
         let sequences: Vec<SequenceRow> = self
             .sequences
@@ -306,7 +314,7 @@ impl State {
                 last: *last,
             })
             .collect();
-        write_all(&path.join("sequences.csv"), &sequences)?;
+        files.push(("sequences.csv", csv_bytes(&sequences)?));
         let anchors: Vec<AnchorRow> = self
             .anchors
             .iter()
@@ -315,7 +323,7 @@ impl State {
                 root_hex: hex::encode(a.anchor.root),
             })
             .collect();
-        write_all(&path.join("anchors.csv"), &anchors)?;
+        files.push(("anchors.csv", csv_bytes(&anchors)?));
         let anchor_rows: Vec<AnchorAccountRow> = self
             .anchors
             .iter()
@@ -326,8 +334,8 @@ impl State {
                 })
             })
             .collect();
-        write_all(&path.join("anchor_rows.csv"), &anchor_rows)?;
-        Ok(())
+        files.push(("anchor_rows.csv", csv_bytes(&anchor_rows)?));
+        write_in_order(path, files)
     }
 
     pub fn space(&self) -> Result<SpaceMeta> {
@@ -383,6 +391,16 @@ impl State {
         keypair.public.0
     }
 
+    /// An account a client's command may move: any but a
+    /// pseudo-account, which only payments move.
+    pub fn user_account(&self, name: &str) -> Result<Account<Value>> {
+        let account = self.account(name)?;
+        if PseudoAccount::of(&account).is_some() {
+            bail!("`{name}` is a pseudo-account: only `pay` and `receive` move it");
+        }
+        Ok(account)
+    }
+
     /// The owners whose authority the named accounts carry; `operator`
     /// names the space's operator.
     pub fn owners_of(&self, names: &[String]) -> Result<Vec<Owner>> {
@@ -390,7 +408,7 @@ impl State {
             .iter()
             .map(|name| match name.as_str() {
                 "operator" => Ok(self.space()?.operator),
-                _ => Ok(self.account(name)?.owner),
+                _ => Ok(self.user_account(name)?.owner),
             })
             .collect()
     }
@@ -429,16 +447,48 @@ impl State {
             .ok_or_else(|| anyhow!("account `{name}` missing after creation"))
     }
 
-    /// Applies `t` under the authority of the accounts `by` names when
-    /// given, and otherwise of the owners the kernel's rule asks of it,
-    /// which the CLI can always give since it holds every key.
+    /// Applies a client's `t` under the authority of the accounts `by`
+    /// names when given, and otherwise of the owners the kernel's rule
+    /// asks of it, which the CLI can always give since it holds every
+    /// key. A transfer that touches a pseudo-account is refused: only
+    /// payments move them, under [`State::apply_as`].
     pub fn apply(&mut self, t: Transfer<Value>, by: &[String]) -> Result<EventResult> {
+        let finalized = t.pending_id.and_then(|id| self.ledger.get_transfer(&id));
+        for entry in t
+            .entries
+            .iter()
+            .chain(finalized.iter().flat_map(|p| &p.entries))
+        {
+            let account = self.ledger.get_account(&entry.account_id);
+            if account.is_some_and(|a| PseudoAccount::of(&a).is_some()) {
+                bail!(
+                    "`{}` is a pseudo-account: only `pay` and `receive` move it, and a \
+                     payment is never voided but paid back the other way",
+                    self.name_of(&entry.account_id)
+                );
+            }
+        }
         let owners = if by.is_empty() {
             self.owners_needed(&t)
         } else {
             self.owners_of(by)?
         };
         let event = self.sign(t, &owners)?;
+        let ts = self.tick();
+        Ok(cipher_clerk::apply_batch(&mut self.ledger, &[event], ts)[0])
+    }
+
+    /// Applies `t` as the agent does for a system flow: signed by
+    /// `owners` and acting only for `accounts`, so the operator's
+    /// authority it carries reaches no other account the operator owns.
+    pub fn apply_as(
+        &mut self,
+        t: Transfer<Value>,
+        owners: &[Owner],
+        accounts: &[AccountId],
+    ) -> Result<EventResult> {
+        let mut event = self.sign(t, owners)?;
+        event.authority = event.authority.limited_to(accounts.iter().copied());
         let ts = self.tick();
         Ok(cipher_clerk::apply_batch(&mut self.ledger, &[event], ts)[0])
     }
@@ -502,12 +552,55 @@ fn read_all<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Vec<T>> {
         .with_context(|| format!("parse {}", path.display()))
 }
 
-fn write_all<T: Serialize>(path: &Path, rows: &[T]) -> Result<()> {
-    let mut writer =
-        csv::Writer::from_path(path).with_context(|| format!("create {}", path.display()))?;
+/// The CSV bytes of `rows`.
+fn csv_bytes<T: Serialize>(rows: &[T]) -> Result<Vec<u8>> {
+    let mut writer = csv::Writer::from_writer(Vec::new());
     for row in rows {
         writer.serialize(row).context("serialize row")?;
     }
-    writer.flush()?;
+    writer.into_inner().context("flush rows")
+}
+
+/// The order files reach their places: the sets a step only adds to
+/// first, the balances and the clock last.
+const SAVE_ORDER: [&str; 10] = [
+    "keys.csv",
+    "external_ids.csv",
+    "voided.csv",
+    "pending.csv",
+    "sequences.csv",
+    "anchors.csv",
+    "anchor_rows.csv",
+    "transfers.csv",
+    "accounts.csv",
+    "meta.csv",
+];
+
+/// Writes each file beside its place, synced, then renames them into
+/// place in [`SAVE_ORDER`].
+fn write_in_order(path: &Path, mut files: Vec<(&str, Vec<u8>)>) -> Result<()> {
+    let rank = |name: &str| {
+        SAVE_ORDER
+            .iter()
+            .position(|n| *n == name)
+            .unwrap_or(SAVE_ORDER.len())
+    };
+    files.sort_by_key(|(name, _)| rank(name));
+    for (name, bytes) in &files {
+        let staged = path.join(format!("{name}.tmp"));
+        let mut file = std::fs::File::create(&staged)
+            .with_context(|| format!("create {}", staged.display()))?;
+        std::io::Write::write_all(&mut file, bytes)
+            .with_context(|| format!("write {}", staged.display()))?;
+        file.sync_all()
+            .with_context(|| format!("sync {}", staged.display()))?;
+    }
+    for (name, _) in &files {
+        std::fs::rename(path.join(format!("{name}.tmp")), path.join(name))
+            .with_context(|| format!("place {name}"))?;
+    }
+    if let Ok(dir) = std::fs::File::open(path) {
+        dir.sync_all().ok();
+    }
     Ok(())
 }

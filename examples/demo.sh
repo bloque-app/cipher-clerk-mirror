@@ -2,7 +2,8 @@
 #
 # The cipherclerk CLI end to end: one space's ledger, then payments
 # between two spaces and the windows that settle them. Every refusal
-# shown is checked: the script fails if one is accepted.
+# shown is checked: the script fails if one is accepted, or refused
+# for another reason than the one it names.
 #
 # Run from the repository root. Scratch goes to $DEMO_DIR
 # (/tmp/cipherclerk-demo by default). Set CC to a built cipherclerk
@@ -20,9 +21,17 @@ B="$DEMO_DIR/space-b"
 
 bold() { printf "\n\033[1;34m=== %s ===\033[0m\n" "$*"; }
 note() { printf "\033[2m  %s\033[0m\n" "$*"; }
+# `refused STATUS command...`: the command must fail, saying STATUS.
 refused() {
-  if "$@"; then
+  local expected="$1" err
+  shift
+  if err=$("$@" 2>&1 >/dev/null); then
     echo "expected a refusal: $*" >&2
+    exit 1
+  fi
+  echo "$err"
+  if [[ "$err" != *"$expected"* ]]; then
+    echo "expected $expected: $*" >&2
     exit 1
   fi
   note "refused, as expected"
@@ -44,7 +53,7 @@ $CC -p "$A" account open chuck --allow-negative
 $CC -p "$A" account open alice-eur --currency EUR --owner-of alice
 $CC -p "$B" account open bob
 note "a user may not hold an asset: its owner would vouch for assets arriving"
-refused $CC -p "$A" account open hoard --kind asset
+refused "may not hold a debit-normal account" $CC -p "$A" account open hoard --kind asset
 
 bold "3. Deposits from the vault, on the operator's authority"
 $CC -p "$A" deposit alice 1000
@@ -53,28 +62,28 @@ $CC -p "$B" deposit bob 500
 bold "4. Transfers: the payer's authority, never a stranger's"
 $CC -p "$A" transfer alice chuck 50
 note "alice's balance may not go below zero"
-refused $CC -p "$A" transfer alice chuck 5000
+refused BalanceMustNotBeNegative $CC -p "$A" transfer alice chuck 5000
 note "chuck cannot move alice's funds"
-refused $CC -p "$A" transfer alice chuck 5 --by chuck
+refused Unauthorized $CC -p "$A" transfer alice chuck 5 --by chuck
 
 bold "5. Two-phase payments: the reservation holds alice's funds"
 OUT=$($CC -p "$A" pending alice chuck 20) && echo "$OUT"
 P1=$(id_in id <<<"$OUT")
 $CC -p "$A" balance alice
 note "the payer cannot capture it; the payee does"
-refused $CC -p "$A" post "$P1" --by alice
+refused Unauthorized $CC -p "$A" post "$P1" --by alice
 $CC -p "$A" post "$P1"
 
 bold "6. A reservation that expires: never posted, and the payer may void it"
 OUT=$($CC -p "$A" pending alice chuck 30 --timeout-ms 1) && echo "$OUT"
 P2=$(id_in id <<<"$OUT")
-refused $CC -p "$A" post "$P2"
+refused PendingTransferExpired $CC -p "$A" post "$P2"
 $CC -p "$A" void "$P2" --by alice
 
 bold "7. Voiding a settled transfer with its mirror: the payee gives it back"
 OUT=$($CC -p "$A" transfer alice chuck 7) && echo "$OUT"
 T1=$(id_in transfer <<<"$OUT")
-refused $CC -p "$A" reverse "$T1" --by alice
+refused Unauthorized $CC -p "$A" reverse "$T1" --by alice
 $CC -p "$A" reverse "$T1"
 
 bold "8. Predicates over an account's available balance"
@@ -86,7 +95,7 @@ $CC -p "$A" exchange alice alice-eur 100 90 --fee 2
 $CC -p "$A" account open dave
 $CC -p "$A" deposit dave 10
 $CC -p "$A" close dave alice 10
-refused $CC -p "$A" deposit dave 1
+refused CreditAccountAlreadyClosed $CC -p "$A" deposit dave 1
 
 bold "10. Payments between the spaces, from the shared anchor 1"
 $CC -p "$A" anchor 1
@@ -96,9 +105,9 @@ ALICE=$($CC -p "$A" account id alice)
 $CC -p "$A" pay alice --to "$SB" --recipient "$BOB" 100 -o "$DEMO_DIR/pay-1.hex"
 $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SA"
 note "a second delivery of the same sequence"
-refused $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SA"
+refused ExternalIdAlreadyUsed $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SA"
 note "a message whose source is not the authenticated sender"
-refused $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SB"
+refused NotFromSender $CC -p "$B" receive "$DEMO_DIR/pay-1.hex" --from "$SB"
 $CC -p "$B" pay bob --to "$SA" --recipient "$ALICE" 30 -o "$DEMO_DIR/pay-2.hex"
 $CC -p "$A" receive "$DEMO_DIR/pay-2.hex" --from "$SB"
 
@@ -115,7 +124,7 @@ $CC -p "$A" anchor 3
 $CC -p "$B" anchor 3
 $CC -p "$A" window "$SB" 2 3 -o "$DEMO_DIR/a-2-3.hex"
 $CC -p "$B" window "$SA" 2 3 -o "$DEMO_DIR/b-2-3.hex"
-refused $CC reconcile "$DEMO_DIR/a-2-3.hex" "$DEMO_DIR/b-2-3.hex"
+refused NetsDoNotCancel $CC reconcile "$DEMO_DIR/a-2-3.hex" "$DEMO_DIR/b-2-3.hex"
 $CC -p "$B" receive "$DEMO_DIR/pay-3.hex" --from "$SA"
 $CC -p "$A" anchor 4
 $CC -p "$B" anchor 4

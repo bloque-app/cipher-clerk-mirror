@@ -26,15 +26,26 @@ cipherclerk -p ./b receive pay-1.hex --from "$SA"
 ```
 
 - `pay` runs `payment::send`: it debits alice and credits A's
-  `outgoing_to(B)`, under alice's authority and the operator's, since
-  that pseudo-account refuses pushes. The sequence is A's next for B.
+  `outgoing_to(B)`, signed by alice and the operator, since that
+  pseudo-account refuses pushes, and acting only for those two
+  accounts: the operator's authority reaches no other account it owns.
+  The sequence is A's next for B. The space is saved before the message
+  is written, so a message never leaves without its debit.
 - `receive` runs `payment::receive`: it debits B's `incoming_from(A)`
-  and credits bob, under the operator's authority.
+  and credits bob, signed by the operator alone and acting only for
+  `incoming_from(A)`.
 - Each pseudo-account opens on first use, so a space holds only the
-  halves it has used.
+  halves it has used. Only `pay` and `receive` move one: every other
+  command refuses a pseudo-account, and a payment is never voided but
+  paid back the other way.
 - B credits a payment once: a second delivery is refused as
-  `ExternalIdAlreadyUsed`, and a message whose source is not the sender
-  as `NotFromSender`.
+  `ExternalIdAlreadyUsed`, a message whose source is not the sender as
+  `NotFromSender`, one naming one of B's pseudo-accounts as recipient
+  as `PseudoAccountAsParty`, and one for an account that refuses pushes
+  as `RecipientRefusesPushes`.
+- Saving writes each file whole and renames it into place, the
+  external-id set before the balances, so after a crash a payment B
+  credited is never credited again.
 
 ## A settled window
 

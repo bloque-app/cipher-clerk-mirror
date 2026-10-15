@@ -148,8 +148,9 @@ enum Cmd {
         to: String,
         amount: u64,
     },
-    /// Exchange between currencies through the vaults, each currency
-    /// balanced on its own; `--fee` takes a fee in the source currency.
+    /// Exchange between currencies through the operator's
+    /// `fx_position` accounts, each currency balanced on its own;
+    /// `--fee` takes a fee in the source currency.
     Exchange {
         from: String,
         to: String,
@@ -230,7 +231,7 @@ enum AccountCmd {
         #[arg(long, value_enum, default_value_t = Kind::Liability)]
         kind: Kind,
         /// Held by the operator, who may hold any kind.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "owner_of")]
         operator: bool,
         /// Held by the owner of this account rather than a new user.
         #[arg(long)]
@@ -271,7 +272,7 @@ fn main() -> Result<()> {
         return repl(&mut state, &args.path);
     }
     let mutates = mutates(&args.cmd);
-    dispatch(args.cmd, &mut state)?;
+    dispatch(args.cmd, &mut state, &args.path)?;
     if mutates {
         state.save(&args.path).context("save state")?;
     }
@@ -295,7 +296,10 @@ fn mutates(cmd: &Cmd) -> bool {
     )
 }
 
-fn dispatch(cmd: Cmd, state: &mut State) -> Result<()> {
+/// Runs `cmd` on `state`. A payment saves the space at `path` before
+/// its message leaves, in the shell too, so a crash cannot send a
+/// message whose debit was lost.
+fn dispatch(cmd: Cmd, state: &mut State, path: &Path) -> Result<()> {
     match cmd {
         Cmd::Init { code, space } => {
             let space = space.as_deref().map(spaces::space_id).transpose()?;
@@ -385,7 +389,17 @@ fn dispatch(cmd: Cmd, state: &mut State) -> Result<()> {
             out,
         } => {
             let (peer, recipient) = (spaces::space_id(&to)?, spaces::account_id(&recipient)?);
-            spaces::pay(state, &payer, peer, recipient, amount, out.as_deref())
+            let message = spaces::pay(state, &payer, peer, recipient, amount)?;
+            state.save(path).context("save state")?;
+            match out {
+                Some(out) => {
+                    std::fs::write(&out, &message)
+                        .with_context(|| format!("write {}", out.display()))?;
+                    println!("  message → {}", out.display());
+                }
+                None => println!("  message {message}"),
+            }
+            Ok(())
         }
         Cmd::Receive { message, from } => {
             spaces::receive(state, &message, spaces::space_id(&from)?)
@@ -463,7 +477,7 @@ fn repl(state: &mut State, path: &Path) -> Result<()> {
             Ok(parsed) if matches!(parsed.cmd, Cmd::Repl) => println!("already in the shell"),
             Ok(parsed) => {
                 let changes = mutates(&parsed.cmd);
-                match dispatch(parsed.cmd, state) {
+                match dispatch(parsed.cmd, state, path) {
                     Ok(()) => dirty |= changes,
                     Err(e) => println!("error: {e:#}"),
                 }
